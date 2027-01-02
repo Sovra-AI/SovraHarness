@@ -707,6 +707,104 @@ fn a_skill_its_person_picks_is_not_a_quiet_built_in() {
     assert!(!own.open_to_the_model(&[]), "off is off");
 }
 
+/// The catalogue with `/pay-bills` (also `/bills`) and `/test-pay-bills`, which only the
+/// person starts, and `/meal-plan`, which Sovra may use by itself.
+fn with_own_skills() -> SkillCatalog {
+    let own = |name: &str, title: &str| {
+        let mut skill = installed(name, "Use for the bills.", &[]);
+        skill.title = title.into();
+        skill.auto_apply = false;
+        skill
+    };
+    let mut pay = own("pay-bills", "Pay the bills");
+    pay.aliases = vec!["bills".into()];
+    let mut skills = builtin_skills();
+    skills.extend([
+        pay,
+        own("test-pay-bills", "Try the payments"),
+        installed("meal-plan", "Use when planning meals.", &[]),
+    ]);
+    SkillCatalog::new(skills).unwrap()
+}
+
+#[test]
+fn a_skill_kept_for_the_person_is_found_wherever_a_text_writes_its_shortcut() {
+    let catalog = with_own_skills();
+    for starts in ["/pay-bills now", "  /PAY-BILLS", "/bills\nfor May"] {
+        let skill = catalog.picked_skill_started_by(starts);
+        assert_eq!(
+            skill.map(|s| s.name.as_str()),
+            Some("pay-bills"),
+            "{starts}"
+        );
+    }
+    for does_not in [
+        "Pay the bills",
+        "Then /pay-bills",
+        "/meal-plan for May",
+        "/web-search bills",
+        "/pay-bills/notes.txt",
+        "/no-such-skill",
+    ] {
+        assert_eq!(
+            catalog.picked_skill_started_by(does_not),
+            None,
+            "{does_not}"
+        );
+    }
+    let written = |text: &str| {
+        catalog
+            .picked_skills_in(text)
+            .map(|skill| skill.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        written("First (/bills), then \"/test-pay-bills\"."),
+        ["pay-bills", "test-pay-bills"]
+    );
+    assert_eq!(written("每周五运行/pay-bills。"), ["pay-bills"]);
+    for not_one in [
+        "the pay-bills skill",
+        "either/pay-bills",
+        "https://example.com/pay-bills",
+        "~/pay-bills",
+        "/home/me/pay-bills",
+        "/pay-bills/notes",
+        "/pay-bills.txt",
+        "/meal-plan",
+    ] {
+        assert_eq!(written(not_one), Vec::<String>::new(), "{not_one}");
+    }
+}
+
+#[test]
+fn the_person_names_a_skill_by_its_shortcut_or_beside_the_word_skill() {
+    let catalog = with_own_skills();
+    let pay = catalog.find("pay-bills").unwrap();
+    for named in [
+        "/pay-bills now",
+        "Every Friday run /pay-bills, please",
+        "Run /bills at nine",
+        "Run my pay bills skill every Friday",
+        "Use the \"Pay the bills\" skill",
+        "Use the skill pay-bills",
+        "the PAY-BILLS skill",
+    ] {
+        assert!(catalog.names(named, pay), "{named}");
+    }
+    for not_named in [
+        "",
+        "Look at my tasks and sort out the boiler bill",
+        "Pay the bills every Friday",
+        "Is there a skill that can pay bills?",
+        "my test pay bills skill",
+        "/test-pay-bills now",
+        "See /home/me/pay-bills",
+    ] {
+        assert!(!catalog.names(not_named, pay), "{not_named}");
+    }
+}
+
 #[test]
 fn automatic_guide_is_bounded_and_cannot_impersonate_a_selected_skill() {
     let mut skills: Vec<_> = (0..200)

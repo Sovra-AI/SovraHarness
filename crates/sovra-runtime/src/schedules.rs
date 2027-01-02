@@ -35,6 +35,9 @@ enum Message {
     Command {
         command: ScheduleCommand,
         reply: Option<oneshot::Sender<Result<ScheduleReading, String>>>,
+        /// From a helper's tools, with the message it is answering. `None`: from the
+        /// person, on the Schedules page or a paired phone.
+        helper: Option<Arc<str>>,
     },
     RunFinished {
         session_id: String,
@@ -417,6 +420,7 @@ impl SchedulesRuntime {
             let _ = self.results.try_send(Message::Command {
                 command,
                 reply: None,
+                helper: None,
             });
             return;
         }
@@ -425,6 +429,7 @@ impl SchedulesRuntime {
             .try_send(Message::Command {
                 command,
                 reply: None,
+                helper: None,
             })
             .is_err()
         {
@@ -445,16 +450,18 @@ impl SchedulesRuntime {
     /// The schedule tools for the turn in `session_id`. A run a task started by
     /// itself may only read the list: it cannot add, start, pause or resume
     /// tasks, so one task can never grow into many while nobody is looking.
-    pub(crate) fn tools_for(&self, session_id: &str) -> ScheduleTools {
+    /// `asked` is the message the turn answers, as the person wrote it: only a skill
+    /// named there may go into a task when the person keeps it for themselves.
+    pub(crate) fn tools_for(&self, session_id: &str, asked: &str) -> ScheduleTools {
         let unattended = self
             .unattended
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(session_id);
         if unattended {
-            self.tools().listing_only()
+            self.tools(asked).listing_only()
         } else {
-            self.tools()
+            self.tools(asked)
         }
     }
 
@@ -470,6 +477,7 @@ impl SchedulesRuntime {
                     .send(Message::Command {
                         command: ScheduleCommand::Load,
                         reply: Some(reply),
+                        helper: None,
                     })
                     .await
                     .map_err(|_| "Schedules are not running in this session.".to_owned())?;
@@ -479,10 +487,12 @@ impl SchedulesRuntime {
         })
     }
 
-    pub(crate) fn tools(&self) -> ScheduleTools {
+    fn tools(&self, asked: &str) -> ScheduleTools {
         let messages = self.messages.clone();
+        let asked: Arc<str> = asked.into();
         ScheduleTools::from_fn(move |command| {
             let messages = messages.clone();
+            let asked = Arc::clone(&asked);
             let makes_look_up = matches!(command, ScheduleCommand::CreateResearch { .. });
             async move {
                 let (reply, wait) = oneshot::channel();
@@ -490,6 +500,7 @@ impl SchedulesRuntime {
                     .send(Message::Command {
                         command,
                         reply: Some(reply),
+                        helper: Some(asked),
                     })
                     .await
                     .map_err(|_| "Schedules are not running in this session.".to_owned())?;
@@ -783,19 +794,14 @@ impl Worker {
                     Found::SwitchedOff => self.wait_for_switch(&fire.session_id).await,
                 }
             }
-            Message::Command { command, reply } => {
-                // Only the helper tools wait for a reply; the page does not.
-                // A helper may not switch a paused message task back on.
-                let refused = match (&reply, &command) {
-                    (Some(_), ScheduleCommand::Resume { id }) => {
-                        if !self.loaded {
-                            self.load().await;
-                        }
-                        sovra_core::check_helper_may_resume(&self.book, id).err()
-                    }
-                    _ => None,
-                };
-                if let Some(error) = refused {
+            Message::Command {
+                command,
+                reply,
+                helper,
+            } => {
+                if let Some(asked) = helper
+                    && let Err(error) = self.helper_may(&command, &asked).await
+                {
                     if let Some(reply) = reply {
                         let _ = reply.send(Err(error.to_string()));
                     }
@@ -811,6 +817,23 @@ impl Worker {
                 }
             }
         }
+    }
+
+    /// What only the person may do: switch a paused message task back on, and have a
+    /// task start a skill they keep for themselves. `asked` is their message.
+    async fn helper_may(
+        &mut self,
+        command: &ScheduleCommand,
+        asked: &str,
+    ) -> Result<(), ScheduleError> {
+        if !self.loaded {
+            self.load().await;
+        }
+        if let ScheduleCommand::Resume { id } = command {
+            sovra_core::check_helper_may_resume(&self.book, id)?;
+        }
+        let skills = Arc::clone(&*self.skills.read().await);
+        sovra_core::check_helper_may_start_skill(&self.book, &skills, command, asked)
     }
 
     async fn apply_command(&mut self, command: ScheduleCommand) -> Result<ScheduleBook, String> {
@@ -2179,7 +2202,7 @@ mod tests {
             &tokio::runtime::Handle::current(),
             surroundings(Arc::new(|| Some(LocalZone::utc())), search),
         );
-        assert!(!runtime.tools_for("a-chat").is_listing_only());
+        assert!(!runtime.tools_for("a-chat", "Hi").is_listing_only());
 
         runtime.send(ScheduleCommand::Tick {
             now: Timestamp(HOUR),
@@ -2192,13 +2215,13 @@ mod tests {
             panic!("{dispatched:?}");
         };
         assert!(
-            runtime.tools_for(&session_id).is_listing_only(),
+            runtime.tools_for(&session_id, "Hi").is_listing_only(),
             "a run nobody is watching may only read the list"
         );
-        assert!(!runtime.tools_for("a-chat").is_listing_only());
+        assert!(!runtime.tools_for("a-chat", "Hi").is_listing_only());
 
         let refused = runtime
-            .tools()
+            .tools_for("a-chat", "Switch it back on")
             .call(ScheduleCommand::Resume {
                 id: send.id.clone(),
             })
@@ -2209,5 +2232,119 @@ mod tests {
             store.load().expect("book").schedules[1].status,
             sovra_core::ScheduleStatus::Paused
         );
+    }
+
+    /// A skill set to run only when its person picks it cannot be started by a task the
+    /// AI writes or starts, unless the person named it in the message being answered.
+    /// Their own tasks with it, also those saved earlier, run as before.
+    #[tokio::test]
+    async fn a_helper_cannot_use_a_task_to_start_a_skill_only_the_person_starts() {
+        const HOUR: i64 = 3_600_000;
+        const ASKED: &str = "Look at my tasks and sort out the boiler bill";
+        let mut skills = sovra_core::skills::builtin_skills();
+        let mut pay = skills
+            .iter()
+            .find(|skill| skill.name == "table")
+            .expect("a built-in procedure")
+            .clone();
+        "pay-bills".clone_into(&mut pay.name);
+        "Pay the bills".clone_into(&mut pay.title);
+        pay.aliases = Vec::new();
+        pay.builtin = false;
+        pay.auto_apply = false;
+        skills.push(pay);
+        let skills = sovra_core::skills::SkillCatalog::new(skills).expect("skills");
+        // A task saved before this rule.
+        let mut book = ScheduleBook::default();
+        let saved = create_in_book(
+            &mut book,
+            "Bills",
+            "every hour",
+            "/pay-bills now",
+            None,
+            Timestamp(0),
+            &LocalZone::utc(),
+        )
+        .expect("create");
+        let store = Arc::new(MemoryScheduleStore::default());
+        store.save(&book).expect("seed");
+
+        let (events_tx, _events) = async_channel::unbounded();
+        let (commands_tx, commands) = async_channel::unbounded();
+        let (runtime, _tapped) = SchedulesRuntime::start(
+            Some(store.clone()),
+            events_tx,
+            commands_tx,
+            &tokio::runtime::Handle::current(),
+            Surroundings {
+                skills: Arc::new(RwLock::new(Arc::new(skills))),
+                ..surroundings(
+                    Arc::new(|| Some(LocalZone::utc())),
+                    SearchClient::from_fn(|_| std::future::pending()),
+                )
+            },
+        );
+        let create = |prompt: &str| ScheduleCommand::Create {
+            name: "Mine".into(),
+            cadence: "every day at 9".into(),
+            prompt: prompt.into(),
+            send: None,
+        };
+        let run = || ScheduleCommand::RunNow {
+            id: saved.id.clone(),
+            session_id: None,
+        };
+        let resume = || ScheduleCommand::Resume {
+            id: saved.id.clone(),
+        };
+        let helper = runtime.tools_for("a-chat", ASKED);
+        for command in [create("/pay-bills now"), run(), resume()] {
+            let refused = helper
+                .call(command.clone())
+                .await
+                .expect_err("only the person starts it");
+            assert!(refused.contains("Schedules page"), "{refused}");
+            assert!(commands.try_recv().is_err(), "{command:?} ran something");
+            assert_eq!(store.load().expect("book"), book, "{command:?}");
+        }
+        let started = || async {
+            let command = tokio::time::timeout(Duration::from_secs(5), commands.recv())
+                .await
+                .expect("the task runs")
+                .expect("command");
+            match command {
+                Command::RunPrompt {
+                    prompt, session_id, ..
+                } => (prompt, session_id),
+                other => panic!("{other:?}"),
+            }
+        };
+        // It comes due, and the person presses Run now and makes one on the page.
+        runtime.send(ScheduleCommand::Tick {
+            now: Timestamp(HOUR),
+        });
+        let (prompt, session_id) = started().await;
+        assert_eq!(prompt, "/pay-bills now");
+        runtime.run_finished(session_id, true, None);
+        runtime.send(run());
+        let (prompt, _) = started().await;
+        assert_eq!(prompt, "/pay-bills now");
+        runtime.send(create("/pay-bills each morning"));
+        // The person named it: the AI may write that task for them.
+        let named = runtime.tools_for("a-chat", "Please run /pay-bills every evening");
+        named
+            .call(create("/pay-bills each evening"))
+            .await
+            .expect("the person asked for this skill");
+        let prompts: Vec<_> = store
+            .load()
+            .expect("book")
+            .schedules
+            .into_iter()
+            .map(|item| item.prompt)
+            .collect();
+        for made in ["/pay-bills each morning", "/pay-bills each evening"] {
+            assert!(prompts.iter().any(|prompt| prompt == made), "{prompts:?}");
+        }
     }
 }

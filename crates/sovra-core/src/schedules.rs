@@ -1095,6 +1095,62 @@ pub fn check_helper_may_resume(book: &ScheduleBook, id: &str) -> Result<(), Sche
     Ok(())
 }
 
+/// Refuses a helper that would start a skill only its person starts
+/// ([`crate::skills::Skill::only_when_picked`]) by way of a task. A task runs its words
+/// as if the person had typed them, so a helper may not write one that names such a
+/// skill, nor start or switch on a saved one that begins with it. `asked` is the message
+/// the helper is answering: a skill the person named there is theirs to have started.
+///
+/// Only for helpers. What the person does on the Schedules page, and tasks that come
+/// due, are never asked this.
+pub fn check_helper_may_start_skill(
+    book: &ScheduleBook,
+    catalog: &crate::skills::SkillCatalog,
+    command: &ScheduleCommand,
+    asked: &str,
+) -> Result<(), ScheduleError> {
+    let unnamed = |skill: &&crate::skills::Skill| !catalog.names(asked, skill);
+    let skill = match command {
+        ScheduleCommand::Create { prompt, send, .. } => {
+            // A message to the person's own chat can come back as their words on another
+            // computer of theirs, so it may not begin with one either.
+            let messages = send
+                .iter()
+                .flat_map(|send| std::iter::once(&send.text).chain(&send.alternatives))
+                .filter_map(|text| catalog.picked_skill_started_by(text));
+            catalog
+                .picked_skills_in(prompt)
+                .chain(messages)
+                .find(unnamed)
+        }
+        ScheduleCommand::CreateResearch { prompt, .. } => {
+            catalog.picked_skills_in(prompt).find(unnamed)
+        }
+        ScheduleCommand::Resume { id } | ScheduleCommand::RunNow { id, .. } => book
+            .schedules
+            .iter()
+            .find(|item| item.id == *id)
+            .and_then(|item| catalog.picked_skill_started_by(&item.prompt))
+            .filter(unnamed),
+        // Nothing starts: an unknown id is reported by the command itself.
+        ScheduleCommand::Load
+        | ScheduleCommand::Pause { .. }
+        | ScheduleCommand::Delete { .. }
+        | ScheduleCommand::Tick { .. }
+        | ScheduleCommand::FinishRun { .. } => None,
+    };
+    match skill {
+        None => Ok(()),
+        Some(skill) => Err(ScheduleError(format!(
+            "/{name} is a skill that only the person starts, so you cannot put it in a task or \
+             start a task that uses it. Nothing was changed. Ask them to add that task, or to \
+             press Run now on it, on the Schedules page. Or they can ask you again with /{name} \
+             in their message.",
+            name = skill.name
+        ))),
+    }
+}
+
 /// Adds a schedule. Empty name or prompt is rejected. A timed send must name
 /// a recipient and have sendable text.
 pub fn create_in_book(
@@ -4334,6 +4390,109 @@ mod tests {
             .expect_err("empty")
             .0;
         assert!(empty.contains("Say what your team should do"), "{empty}");
+    }
+
+    /// The person's `/pay-bills` beside the built-in skills, and a book with one task of
+    /// theirs that begins with it.
+    fn bills() -> (crate::skills::SkillCatalog, ScheduleBook, String) {
+        let mut skills = crate::skills::builtin_skills();
+        let mut pay = skills
+            .iter()
+            .find(|skill| skill.name == "table")
+            .expect("a built-in procedure")
+            .clone();
+        "pay-bills".clone_into(&mut pay.name);
+        "Pay the bills".clone_into(&mut pay.title);
+        pay.aliases = vec!["bills".into()];
+        pay.builtin = false;
+        pay.auto_apply = false;
+        skills.push(pay);
+        let mut book = ScheduleBook::default();
+        let task = create_in_book(
+            &mut book,
+            "Bills",
+            "every hour",
+            "/pay-bills now",
+            None,
+            Timestamp(0),
+            &utc(),
+        )
+        .expect("create");
+        let catalog = crate::skills::SkillCatalog::new(skills).expect("skills");
+        (catalog, book, task.id)
+    }
+
+    #[test]
+    fn a_helper_may_not_write_or_start_a_task_with_a_skill_only_the_person_starts() {
+        let (catalog, book, id) = bills();
+        let task = |prompt: &str| ScheduleCommand::Create {
+            name: "Bills".into(),
+            cadence: "every day at 9".into(),
+            prompt: prompt.into(),
+            send: None,
+        };
+        let message = |text: &str, alternatives: &[&str]| ScheduleCommand::Create {
+            name: "Note".into(),
+            cadence: "every day at 9".into(),
+            prompt: "Send a note".into(),
+            send: Some(ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "me".into(),
+                text: text.into(),
+                alternatives: alternatives.iter().map(|text| (*text).into()).collect(),
+                stop_after_last: false,
+            }),
+        };
+        let look_up = |prompt: &str| ScheduleCommand::CreateResearch {
+            name: "News".into(),
+            cadence: "every day at 9".into(),
+            prompt: prompt.into(),
+            request: ResearchRequest {
+                channel: ChannelKind::WhatsApp,
+                recipient: "Family".into(),
+                query: "news".into(),
+            },
+        };
+        let run = ScheduleCommand::RunNow {
+            id: id.clone(),
+            session_id: None,
+        };
+        let resume = ScheduleCommand::Resume { id: id.clone() };
+        let may = |command: &ScheduleCommand, asked: &str| {
+            check_helper_may_start_skill(&book, &catalog, command, asked)
+        };
+        for command in [
+            task("/pay-bills now"),
+            task("  /PAY-BILLS"),
+            task("/bills for May"),
+            task("/team /pay-bills now"),
+            task("When the person asks, schedule /pay-bills"),
+            message("/pay-bills now", &[]),
+            message("Good morning", &["/bills"]),
+            look_up("/pay-bills"),
+            run,
+            resume,
+        ] {
+            let refused = may(&command, "Sort out the boiler bill")
+                .expect_err("not without the person")
+                .0;
+            assert!(refused.contains("/pay-bills"), "{refused}");
+            assert!(refused.contains("Schedules page"), "{refused}");
+            // The person asked for that very skill.
+            assert_eq!(may(&command, "Use /pay-bills at nine"), Ok(()));
+            assert_eq!(may(&command, "Run my pay bills skill at nine"), Ok(()));
+        }
+        for fine in [
+            task("Remind me to pay the bills"),
+            task("/web-search today's headlines"),
+            message("Did you pay the bills with /pay-bills?", &[]),
+            look_up("News"),
+            ScheduleCommand::Load,
+            // Stopping it starts nothing.
+            ScheduleCommand::Pause { id },
+        ] {
+            assert_eq!(may(&fine, "Sort out the boiler bill"), Ok(()), "{fine:?}");
+        }
     }
 
     /// A message reaches someone else, so it is not sent long after its time.

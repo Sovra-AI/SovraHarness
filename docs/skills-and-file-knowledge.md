@@ -178,8 +178,11 @@ skills or their resources. Package metadata can disable automatic use with
 A skill of your own, or from someone else, with automatic use off is yours alone to
 start. `load_skill` neither lists it nor returns its steps or its files, except its
 files in the message in which you picked it. If the AI asks for it by name, it is
-told that you start this skill with its shortcut, so that it can tell you. In Code
-the same skill is used only in a request that names it with `@`. Some built-in
+told that you start this skill with its shortcut, so that it can tell you. Nor can it
+start the skill through a [scheduled task](schedules.md#use-a-skill-in-a-task) unless
+you named the skill in your message. In Code the same skill is used only in a request in
+which you name it with `@` yourself. A skill you switch off is not used there at all.
+Some built-in
 skills are also left out of the list above, but only to keep the list short: the AI
 can still look those up.
 

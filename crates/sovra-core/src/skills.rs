@@ -509,6 +509,62 @@ impl SkillCatalog {
         Ok(Some(SkillInvocation { skill, arguments }))
     }
 
+    /// The skill `text` would start as a message of its own, when it is one that only its
+    /// person starts ([`Skill::only_when_picked`]).
+    pub fn picked_skill_started_by(&self, text: &str) -> Option<&Skill> {
+        leading_shortcut(text)
+            .and_then(|(name, _)| self.find(name))
+            .filter(|skill| skill.only_when_picked())
+    }
+
+    /// The skills only their person starts whose `/name` stands anywhere in `text`.
+    pub fn picked_skills_in<'a>(&'a self, text: &'a str) -> impl Iterator<Item = &'a Skill> {
+        shortcuts(text)
+            .filter_map(|name| self.find(name))
+            .filter(|skill| skill.only_when_picked())
+    }
+
+    /// Whether `words`, which the person wrote, name `skill`: by its shortcut, or by its
+    /// name or title right beside the word "skill" ("my pay bills skill"). Words that
+    /// only resemble it do not count: asking about the bills does not ask for
+    /// `/pay-bills`. Nor do words that fit another skill as well or better.
+    pub fn names(&self, words: &str, skill: &Skill) -> bool {
+        if shortcuts(words)
+            .filter_map(|name| self.find(name))
+            .any(|found| found.name == skill.name)
+        {
+            return true;
+        }
+        let spoken = plain_words(words);
+        let meant = |fits: &dyn Fn(&[String]) -> bool| {
+            let longest = |one: &Skill| {
+                std::iter::once(&one.name)
+                    .chain(&one.aliases)
+                    .chain(std::iter::once(&one.title))
+                    .map(|name| plain_words(name))
+                    .filter(|name| !name.is_empty() && fits(name))
+                    .map(|name| name.len())
+                    .max()
+                    .unwrap_or(0)
+            };
+            let own = longest(skill);
+            own > 0
+                && self
+                    .skills
+                    .iter()
+                    .filter(|other| other.name != skill.name)
+                    .all(|other| longest(other) < own)
+        };
+        spoken
+            .iter()
+            .enumerate()
+            .filter(|(_, word)| *word == "skill")
+            .any(|(at, _)| {
+                meant(&|name| spoken[..at].ends_with(name))
+                    || meant(&|name| spoken[at + 1..].starts_with(name))
+            })
+    }
+
     /// Standing instruction naming the procedures the model may apply without a `/` command.
     ///
     /// Only names and descriptions are disclosed; bodies load through `load_skill` when a
@@ -719,6 +775,37 @@ pub(crate) fn leading_shortcut(text: &str) -> Option<(&str, &str)> {
     let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
     let (name, after) = tail.split_at(end);
     valid_name(&name.to_ascii_lowercase()).then(|| (name, after.trim()))
+}
+
+/// Every `/name` that stands on its own in `text`, wherever it is. The location of a
+/// folder or file and the address of a page have none.
+fn shortcuts(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices('/').filter_map(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        if before.is_some_and(|c| c.is_ascii_alphanumeric() || "/\\._-~:".contains(c)) {
+            return None;
+        }
+        let tail = &text[at + 1..];
+        let end = tail
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .unwrap_or(tail.len());
+        let (name, after) = tail.split_at(end);
+        let mut after = after.chars();
+        let goes_on = match after.next() {
+            Some('/' | '\\' | '_') => true,
+            Some('.') => after.next().is_some_and(|c| c.is_ascii_alphanumeric()),
+            _ => false,
+        };
+        (!name.is_empty() && !goes_on).then_some(name)
+    })
+}
+
+/// The words of `text` in lower case, without what stands between them.
+fn plain_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
 }
 
 /// What `text` asks the research team to look into. Only a direct request
