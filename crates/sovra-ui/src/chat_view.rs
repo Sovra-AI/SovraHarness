@@ -1085,29 +1085,20 @@ pub(crate) fn render_first_step(
     );
     let local = text(FirstRunKey::LocalAction);
     Some(
-        v_flex()
-            .id("chat-first-step")
-            .test_support()
-            .w_full()
-            .min_w_0()
-            .gap(t.space.small)
-            .p(t.space.medium)
-            .sovra_surface(Surface::Elevated, cx)
-            .child(
-                div()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
-                    .child(step),
-            )
+        // The card that asks, with the edge of something that waits for the
+        // person: the step as its label, what to do, then why.
+        design::ask_card("chat-first-step", design::Standing::Needs, cx)
+            .child(design::ask_label(step, design::Standing::Needs, cx))
             .child(
                 div()
                     .id("chat-first-step-title")
                     .test_support()
                     .aria_label(title)
-                    .sovra_text(TextRole::SectionTitle, cx)
+                    .sovra_text(TextRole::Body, cx)
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .child(div().min_w_0().sovra_text(TextRole::Body, cx).child(body))
+            .child(design::ask_why(body, cx))
             .child(
                 h_flex()
                     .flex_wrap()

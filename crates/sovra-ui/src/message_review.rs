@@ -1,9 +1,9 @@
 //! Exact recipient/content review in the chat transcript. Only real button input
 //! sends approval commands; model-generated widgets cannot call these controls.
 
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, SovraStyled as _, TextRole};
 use crate::{RuntimeClient, Shell};
-use gpui_kit::component::{button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -99,6 +99,11 @@ pub(crate) fn render(
             if short {
                 button = button.flex_1().min_w_0();
             }
+            // Send and Cancel weigh the same. Cancel stands at the far end, so
+            // the answer that sends nothing is never beside the one that does.
+            if !send && !short {
+                actions = actions.child(div().flex_1().min_w_0());
+            }
             actions = actions.child(
                 button
                     .on_click(move |_, _, cx| {
@@ -149,7 +154,8 @@ pub(crate) fn render(
                     .id(("message-trust-question", index))
                     .test_support()
                     .aria_label(question.clone())
-                    .sovra_text(TextRole::Caption, cx)
+                    .sovra_text(TextRole::Note, cx)
+                    .text_color(t.text_secondary)
                     .whitespace_normal()
                     .child(question),
             )
@@ -210,47 +216,66 @@ pub(crate) fn render(
             }))
             .map(design::in_sight),
     );
-    v_flex()
-        .id(("message-review", index))
-        .test_support()
-        .w_full()
-        .min_w_0()
-        .sovra_surface(Surface::Subtle, cx)
-        .p(if short { t.space.small } else { t.space.medium })
-        .gap(if short {
-            t.space.compact
-        } else {
-            t.space.small
-        })
+    // The edge says how the message stands: waiting for the person, not
+    // sent, or sent.
+    let standing = match message.delivery {
+        MessageDelivery::Review => design::Standing::Needs,
+        MessageDelivery::Sending => design::Standing::Working,
+        MessageDelivery::Accepted { .. } | MessageDelivery::Delivered { .. } => {
+            design::Standing::Ready
+        }
+        MessageDelivery::Expired | MessageDelivery::NotSent | MessageDelivery::Uncertain => {
+            design::Standing::Stuck
+        }
+        MessageDelivery::Cancelled => design::Standing::Idle,
+    };
+    design::ask_card(("message-review", index), standing, cx)
+        .when(short, |card| card.py(t.space.small).gap(t.space.compact))
+        .child(design::ask_label(
+            format!("{} message", message.channel.label()),
+            standing,
+            cx,
+        ))
         .child(
             div()
-                .sovra_text(TextRole::SectionTitle, cx)
-                .child(format!("{} message", message.channel.label())),
-        )
-        .child(
-            div()
-                .sovra_text(TextRole::Caption, cx)
-                .child(format!("From: {}", message.sender)),
-        )
-        .child(div().sovra_text(TextRole::Body, cx).child(format!(
-            "To: {} ({})",
-            message.recipient_label,
-            message.recipient_display()
-        )))
-        .child(
-            div()
-                .id(("message-review-text", index))
-                .test_support()
-                .sovra_text(TextRole::Body, cx)
+                .w_full()
+                .min_w_0()
                 .whitespace_normal()
-                .child(message.text.clone()),
+                .sovra_text(TextRole::Body, cx)
+                .child(format!(
+                    "To: {} ({})",
+                    message.recipient_label,
+                    message.recipient_display()
+                )),
         )
+        .child(
+            // The exact words that go out, set apart on a rail and never cut.
+            design::rail(
+                [div()
+                    .id(("message-review-text", index))
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .sovra_text(TextRole::Body, cx)
+                    .text_color(cx.theme().foreground)
+                    .whitespace_normal()
+                    .child(message.text.clone())],
+                cx,
+            )
+            .flex_none()
+            .w_full(),
+        )
+        .child(design::ask_why(format!("From: {}", message.sender), cx))
         .child(
             div()
                 .id(("message-review-status", index))
                 .test_support()
                 .aria_label(status)
-                .sovra_text(TextRole::Caption, cx)
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .sovra_text(TextRole::Note, cx)
+                .text_color(t.text_secondary)
                 .child(status),
         )
         .child(actions)

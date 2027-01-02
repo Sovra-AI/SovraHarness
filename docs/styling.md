@@ -353,7 +353,7 @@ better on the page, in both themes (`design/cockpit_tests.rs`).
 | Round plain button | `design::round_fill_button(id, icon, size, name, cx)` | 191-192 |
 | Card button | `design::card_button(id, label, key, cx)`; **Deny**: `danger_words_button`; **Stop**: `stop_button` | 112-122, 840-857, 872 |
 | Message pill | `design::message_pill(id, focused, cx)` with `message_chip` and `send_button`; where a press without words still says something: `send_button_pressable` | 287-298, 920-924 |
-| Status line | `design::status_line(id, LineKind, lead, rest, cx)` | 232-237, 903-907 |
+| Status line | `design::status_line(id, LineKind, lead, rest, cx)`; one that asks, over a message box: `status_line_asking(.., one_line, cx)`, whose words keep a readable width so its buttons go under them in a narrow pane, or stay on one cut line in a short window | 232-237, 903-907 |
 | Round tinted mark | `design::round_mark(RoundMark::{Done, Problem, Held, Quiet}, size, cx)` | 232-237, 262 |
 
 - **Program mark.** The letters come from the session's engine id through
@@ -559,6 +559,38 @@ let yours = design::own_bubble(("bubble", key), words)
     .under(design::action_row(cx).justify_end().child(copy));
 design::chat_gutters(cx).child(design::chat_frame(cx).child(reply).child(yours))
 ```
+
+The cards and answer boxes that stand in a conversation are drawn from the same pieces:
+
+- **A workflow's question** (`workflow_panel/questions.rs`): in a chat it is a `reply_row`
+  with the workflow's round mark, a caption of its name in semibold then "asks you",
+  "needs you" or "test run", and its words at 15 / 1.6. The caption wraps, so a long name
+  is never cut. In the Workflow pane the same caption stands in the card, and a tight
+  pane has neither mark nor caption. Answers are pills on the plain button ground, all
+  the same weight; a field for your own words is a bordered field on the canvas ground
+  (radius 10, at least 36 high) with the round `send_button_pressable` beside it. "Sovra
+  does exactly this" is an `ask_card` with the needs edge whose values always wrap in
+  full. The line about the last question is an `event_row`: a tick for an answer that
+  was given, the plain dot for a question that only went away.
+- **The plan of a workflow** (`workflow_plan_card.rs`) and **the form before a screen**
+  (`screen_questions.rs`) are `ask_card`s, with the needs edge while they wait and a quiet
+  one afterwards. The form's choices are `choice_row`s, two side by side where the card
+  has room for both and one under the other where it has not; a chosen one has a tick
+  and a deeper ground.
+- **The review of an outgoing message** (`message_review.rs`): an `ask_card` whose edge
+  follows the delivery (needs while it waits, stuck when it expired or failed, ready once
+  sent), the channel as its `ask_label`, the recipient and the exact words in full at 14
+  with the words on a `rail`, and **Send** and **Cancel** of equal weight with **Cancel**
+  at the far end.
+- **A project brief and the first step** (`project_prep.rs`, `chat_view::render_first_step`):
+  what goes on by itself is a `status_line`; what asks is an `ask_card`, and each folder
+  to choose from is a `choice_row` with its whole path.
+- **A message that was typed and not sent** (`unsent.rs`, in Chat and in Code): a held
+  `status_line_asking` over the box, with **Keep my message** and **Replace it** at its
+  end. It is announced as one sentence.
+- **The menu under `/` and `@`** (`skill_menu.rs`, `workflow_shortcuts::menu_line`): a
+  `menu_panel` of `menu_panel_row`s, with `/name` in the muted colour at the end of the row.
+- **Shared with a group** (`chat_share.rs`): an `event_row` with the tick.
 
 ## Workflow picture
 

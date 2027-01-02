@@ -219,8 +219,7 @@ pub(crate) fn menu_line(
     let title = in_quotes(&workflow.title);
     let label = format!("/{name}. {MARK} {title}. Runs when you send it");
     let t = design::tokens(cx);
-    design::button(("skill-command", index), "", cx)
-        .ghost()
+    design::menu_panel_row(("skill-command", index), cx)
         .selected(selected)
         .w_full()
         .justify_start()

@@ -41,7 +41,8 @@ pub use chat::{
 pub use cockpit::{
     Avatar, AvatarSize, ChipKind, KeyOn, LineKind, Piece, RoundMark, Standing, StateMark, avatar,
     key_cap, message_chip, message_pill, program_tone, round_fill_button, round_mark, send_button,
-    send_button_pressable, state_mark, status_line, tone_pill, tone_pill_button,
+    send_button_pressable, state_mark, status_line, status_line_asking, tone_pill,
+    tone_pill_button,
 };
 pub use cockpit::{card_button, danger_words_button, stop_button};
 pub(crate) use logo::logo;

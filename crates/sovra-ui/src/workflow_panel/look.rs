@@ -145,12 +145,16 @@ pub(crate) fn speaker(cx: &App) -> Div {
         .flex_shrink_0()
         .justify_center()
         .w(t.chat.avatar)
-        .child(tile(
-            &Face::Icon(IconName::Workflow),
-            Hue::Start,
-            TileSize::Small,
-            cx,
-        ))
+        // Round, as every mark in a conversation is.
+        .child(
+            tile(
+                &Face::Icon(IconName::Workflow),
+                Hue::Start,
+                TileSize::Small,
+                cx,
+            )
+            .rounded(t.radius.pill),
+        )
 }
 
 /// A card about a workflow in a chat: what is planned, and what it needs.

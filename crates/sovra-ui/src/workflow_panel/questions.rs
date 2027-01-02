@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::FontWeight;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -383,14 +384,19 @@ fn answer_button(
     cx: &App,
 ) -> Button {
     let t = design::tokens(cx);
-    design::with_soft_corners(parts::wrapping(id, label, name, cx), cx)
+    // The pill of every button in a conversation, on the plain button ground:
+    // two answers that weigh the same look the same.
+    parts::wrapping(id, label, name, cx)
         .ghost()
+        .rounded(t.radius.button)
         .min_h(t.board.action)
         // So Yes and No are the same size.
         .min_w(t.board.answer_width)
         .px(t.space.large)
-        .bg(t.board.hover)
+        .bg(cx.theme().button)
         .text_color(cx.theme().foreground)
+        .sovra_text(TextRole::Detail, cx)
+        .font_weight(FontWeight::MEDIUM)
 }
 
 const fn show_words(trial: bool) -> &'static str {
@@ -1005,11 +1011,45 @@ impl Questions {
             .not_taken
             .as_ref()
             .filter(|not_taken| not_taken.question == key);
+        // The caption of a reply (11.5, the workflow's name in semibold, then
+        // what it wants), which wraps: a long name is never cut. Who only
+        // hears it is told by the heading that it asks.
+        let asks = match (question.trial, &question.kind) {
+            (true, _) => "test run",
+            (
+                false,
+                QuestionKind::YesOrNo | QuestionKind::Choice { .. } | QuestionKind::Form { .. },
+            ) => "asks you",
+            (false, QuestionKind::Decision { .. }) => "needs you",
+        };
+        let caption = |heading: String| {
+            design::caption_line(cx)
+                .w_full()
+                .flex_shrink_0()
+                .flex_wrap()
+                .whitespace_normal()
+                .child(
+                    design::caption_lead(name.clone(), cx)
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .id(id_of(at, "title"))
+                        .test_support()
+                        .role(Role::Heading)
+                        .aria_label(heading),
+                )
+                .child(design::caption_rest(format!("· {asks}")))
+                .children(
+                    question
+                        .trial
+                        .then(|| parts::tag(id_of(at, "simulated"), "Test run", true, cx)),
+                )
+        };
         let card = v_flex()
             .id(("workflow-question", at))
             .test_support()
             .role(Role::Group)
             .aria_label(SharedString::from(heading.clone()))
+            .w_full()
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -1018,34 +1058,9 @@ impl Questions {
             } else {
                 t.space.small
             })
-            .children((!tight).then(|| {
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_shrink_0()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(t.space.small)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(t.text_secondary)
-                            .child(
-                                design::paragraph(name)
-                                    .id(id_of(at, "title"))
-                                    .test_support()
-                                    .role(Role::Heading)
-                                    .aria_label(heading),
-                            ),
-                    )
-                    .children(
-                        question
-                            .trial
-                            .then(|| parts::tag(id_of(at, "simulated"), "Test run", true, cx)),
-                    )
-            }));
+            // In the pane the name stands in the card. In a chat it is the
+            // caption over the words, as over any reply.
+            .children((in_pane && !tight).then(|| caption(heading.clone()).into_any_element()));
         let mut lines = Vec::new();
         if question.trial {
             lines.push(
@@ -1156,21 +1171,28 @@ impl Questions {
         // The next question comes to the place of the one that was answered. Its
         // buttons are others: the keyboard must not be on its Yes already, where a
         // second Enter would answer what nobody has read.
-        h_flex()
+        let row = h_flex()
             .id(SharedString::from(format!("question {key}")))
             .w_full()
-            .min_w_0()
-            .map(|row| {
-                if in_pane {
-                    row.min_h_0().items_stretch()
-                } else {
-                    row.flex_shrink_0().items_start()
-                }
-            })
-            .gap(t.chat.row_gap)
-            .children((!tight).then(|| look::speaker(cx)))
-            .child(card)
-            .into_any_element()
+            .min_w_0();
+        if in_pane {
+            // The pane scrolls the words inside the card, so the card is as
+            // tall as the row: the shape of a reply with its own heights.
+            row.min_h_0()
+                .items_stretch()
+                .gap(t.cockpit.inset)
+                .children((!tight).then(|| look::speaker(cx)))
+                .child(card)
+                .into_any_element()
+        } else {
+            // In a chat it is a reply: the round mark, the caption, the words.
+            // The transcript keeps the room between its rows.
+            // Its lines are read, so they are no longer than a reply's.
+            let card = card.max_w(design::chat_measures(cx).prose);
+            row.flex_shrink_0()
+                .child(design::reply_row(look::speaker(cx), caption(heading), card, cx).my_0())
+                .into_any_element()
+        }
     }
 
     /// Whether the answer is on its way, and why the last one was not taken.
@@ -1234,7 +1256,7 @@ impl Questions {
         let size = if tight {
             TextRole::Body
         } else {
-            TextRole::Reading
+            TextRole::Reply
         };
         let (own_words, about) = match &question.kind {
             QuestionKind::YesOrNo => (true, "If you say yes, Sovra does exactly this:"),
@@ -1418,12 +1440,17 @@ impl Questions {
                 };
                 let key = question.key();
                 if in_own_words(fields) {
-                    let send = design::action_button(id_of(at, "send"), "", cx)
-                        .icon(Icon::new(IconName::ArrowUp).size(t.board.icon))
-                        .size(t.board.send)
-                        .min_h(t.board.send)
-                        .p_0()
-                        .flex_shrink_0()
+                    // The round arrow of every message box: solid once there
+                    // are words. A press without words says what is missing.
+                    let written = fields.first().is_some_and(|field| {
+                        match self.drafts.get(&(key.clone(), field.name.clone())) {
+                            Some(Draft::Typed { input, .. }) => {
+                                !input.read(cx).value().trim().is_empty()
+                            }
+                            Some(Draft::Picked(_)) | None => false,
+                        }
+                    });
+                    let send = design::send_button_pressable(id_of(at, "send"), written, cx)
                         .tooltip("Send");
                     let line = fields.first().map(|field| {
                         h_flex()
@@ -1478,9 +1505,11 @@ impl Questions {
                 Input::new(input)
                     .id(id_of(at, &format!("field-{n}")))
                     .aria_label(label)
-                    .min_h(t.board.send)
+                    // A field on a card: the canvas ground inside its edge,
+                    // never the glass of the page's one message box.
+                    .min_h(t.layout.control_height)
                     .bg(t.board.canvas)
-                    .rounded(t.board.field_radius)
+                    .rounded(t.cockpit.line_radius)
                     .disabled(waiting)
                     .into_any_element(),
             ),
@@ -1637,71 +1666,69 @@ impl Questions {
             trial,
             ..
         } = settled.of.clone();
+        // Something that happened, in the one quiet line of an event. The tick
+        // is for an answer that was given; a question that merely went away
+        // has the plain dot.
+        let mark = match &settled.how {
+            How::Here { .. } => design::RoundMark::Done,
+            How::Elsewhere => design::RoundMark::Quiet,
+        };
+        let said = v_flex()
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .child(
+                parts::said(
+                    "workflow-answered-words",
+                    words,
+                    Role::Status,
+                    Tone::Quiet,
+                    cx,
+                )
+                .sovra_text(TextRole::Small, cx),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .children((!on_screen).then(|| {
+                        design::quiet_button(
+                            "workflow-answered-show",
+                            Some(IconName::Workflow),
+                            show_words(trial),
+                            None,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| {
+                            let (workflow, run) = (workflow.clone(), run.clone());
+                            shell
+                                .update(cx, |shell, cx| {
+                                    shell.open_run(workflow, run, trial, cx);
+                                })
+                                .ok();
+                        })
+                        .map(design::in_sight)
+                    }))
+                    .children((!in_pane).then(|| {
+                        design::quiet_button("workflow-answered-close", None, "Close", None, cx)
+                            .accessibility_label("Close this line about the last question")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.settled = None;
+                                cx.notify();
+                            }))
+                            .map(design::in_sight)
+                    })),
+            );
         Some(
-            h_flex()
-                .id("workflow-answered")
-                .test_support()
+            design::event_row("workflow-answered", mark, said, cx)
                 .role(Role::Group)
                 .aria_label("The last question")
-                .w_full()
-                .min_w_0()
+                .flex_shrink_0()
                 .items_start()
-                .gap(t.chat.row_gap)
-                .child(look::speaker(cx))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_start()
-                        .gap(t.space.compact)
-                        .child(parts::said(
-                            "workflow-answered-words",
-                            words,
-                            Role::Status,
-                            Tone::Quiet,
-                            cx,
-                        ))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .min_w_0()
-                                .flex_wrap()
-                                .gap(t.space.medium)
-                                .children((!on_screen).then(|| {
-                                    design::quiet_button(
-                                        "workflow-answered-show",
-                                        Some(IconName::Workflow),
-                                        show_words(trial),
-                                        None,
-                                        cx,
-                                    )
-                                    .on_click(move |_, _, cx| {
-                                        let (workflow, run) = (workflow.clone(), run.clone());
-                                        shell
-                                            .update(cx, |shell, cx| {
-                                                shell.open_run(workflow, run, trial, cx);
-                                            })
-                                            .ok();
-                                    })
-                                    .map(design::in_sight)
-                                }))
-                                .children((!in_pane).then(|| {
-                                    design::quiet_button(
-                                        "workflow-answered-close",
-                                        None,
-                                        "Close",
-                                        None,
-                                        cx,
-                                    )
-                                    .accessibility_label("Close this line about the last question")
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        view.settled = None;
-                                        cx.notify();
-                                    }))
-                                    .map(design::in_sight)
-                                })),
-                        ),
-                )
+                // Over the board there is no column of marks to stand clear of.
+                .when(in_pane, |line| line.pl_0().pr_0())
                 .into_any_element(),
         )
     }
@@ -1823,7 +1850,7 @@ fn goes_to(at: usize, question: &QuestionRow, cx: &App) -> Option<AnyElement> {
             .min_w_0()
             .items_start()
             .gap(t.space.compact)
-            .sovra_text(TextRole::Detail, cx)
+            .sovra_text(TextRole::Note, cx)
             .text_color(t.text_secondary)
             .child(
                 Icon::new(IconName::Send)
@@ -1859,23 +1886,22 @@ fn covered(at: usize, about: &'static str, covers: &CoveredRow, cx: &App) -> Any
             )
             .child(div().flex_1().min_w_0().whitespace_normal().child(words))
     };
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(t.space.compact)
-        .p(t.board.card_padding)
-        .rounded(t.board.field_radius)
-        .bg(t.board.surface)
-        .border_1()
-        .border_color(t.board.line)
-        .child(parts::words(
-            id_of(at, "about"),
-            about,
-            Role::Note,
-            TextRole::Detail,
-            Tone::Quiet,
-            cx,
-        ))
+    // The card that asks: what a yes sets going, with the edge of something
+    // that waits for the person. Every value wraps in full.
+    let needs = design::Standing::Needs;
+    design::ask_card(id_of(at, "covered"), needs, cx)
+        .child(
+            parts::words(
+                id_of(at, "about"),
+                about,
+                Role::Note,
+                TextRole::Small,
+                Tone::Quiet,
+                cx,
+            )
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(needs.tone(cx).ink),
+        )
         .child(parts::words(
             id_of(at, "covers"),
             covers.words.clone(),

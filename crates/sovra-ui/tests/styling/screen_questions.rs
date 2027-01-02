@@ -71,6 +71,29 @@ fn questions_fit_any_window_and_send_what_was_chosen(cx: &mut TestAppContext) {
                 .unwrap();
                 settle(cx);
             };
+            // Two choices stand side by side where the card has room for both,
+            // and one under the other in a small window with large text.
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let first = window.find(("screen-choice", 0usize)).bounds();
+                let second = window.find(("screen-choice", 1usize)).bounds();
+                if width > 2000. {
+                    assert!(
+                        second.left() >= first.right() && second.top() < first.bottom(),
+                        "two columns at {where_}: {first:?} {second:?}"
+                    );
+                    assert!(
+                        (first.size.width - second.size.width).abs() <= px(1.),
+                        "equal columns at {where_}: {first:?} {second:?}"
+                    );
+                } else if scale == 200 {
+                    assert!(
+                        second.top() >= first.bottom(),
+                        "one column at {where_}: {first:?} {second:?}"
+                    );
+                }
+            })
+            .unwrap();
             // One answer only: the second press replaces the first.
             if height > 1000. {
                 press(0, cx);

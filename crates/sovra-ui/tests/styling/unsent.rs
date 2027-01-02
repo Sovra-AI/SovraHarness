@@ -73,6 +73,29 @@ fn asks_about(desk: &mut Desk, cx: &mut TestAppContext, words: &str) -> bool {
     asked
 }
 
+/// The line that asks is one status line over the box: its two answers are
+/// inside it, and it is inside the window.
+fn answers_are_in_the_line(desk: &Desk, cx: &mut TestAppContext, id: &'static str) {
+    window(desk, cx, |window, _| {
+        let line = window.find(id).bounds();
+        let wide = window.viewport_size().width;
+        assert!(
+            line.left() >= px(0.) && line.right() <= wide + px(1.),
+            "{line:?}"
+        );
+        for answer in [1_usize, 2] {
+            let button = window.find((id, answer)).bounds();
+            assert!(
+                button.left() >= line.left()
+                    && button.right() <= line.right() + px(1.)
+                    && button.top() >= line.top() - px(1.)
+                    && button.bottom() <= line.bottom() + px(1.),
+                "answer {answer}: {button:?} in {line:?}"
+            );
+        }
+    });
+}
+
 fn show(desk: &Desk, cx: &mut TestAppContext, tab: NavTab) {
     let shell = desk.shell.clone();
     window(desk, cx, |_, cx| {
@@ -141,6 +164,7 @@ fn an_example_waits_for_an_answer(cx: &mut TestAppContext) {
     on_its_card(&mut desk, cx, "table", "skill-try-example");
     assert_eq!(held(&desk, cx, CHAT_BOX), MINE);
     assert!(asks_about(&mut desk, cx, "/table"));
+    answers_are_in_the_line(&desk, cx, "composer-unsent");
 
     // Kept: the question goes, and the person writes on where they were.
     click(&desk, cx, ("composer-unsent", 1_usize));
@@ -233,6 +257,7 @@ fn the_same_holds_for_the_box_on_code(cx: &mut TestAppContext) {
     on_its_card(&mut desk, cx, GOAL, "skill-use");
     assert_eq!(held(&desk, cx, CODE_BOX), HEADER);
     assert!(asks_about(&mut desk, cx, "/goal"));
+    answers_are_in_the_line(&desk, cx, "code-unsent");
     click(&desk, cx, ("code-unsent", 1_usize));
     assert!(!asks_about(&mut desk, cx, "/goal"));
     assert_eq!(held(&desk, cx, CODE_BOX), HEADER);

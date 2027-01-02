@@ -894,6 +894,53 @@ pub fn status_line(
     rest: impl Into<SharedString>,
     cx: &App,
 ) -> Piece {
+    line_with(id, kind, lead, rest, LineWords::Beside, cx)
+}
+
+/// A status line that asks something, over a message box: the same line, whose
+/// words keep a width they can be read at, so the buttons added to it go under
+/// them where the pane is narrow. With `one_line` (a short window) the words
+/// stay on one line and are cut at its end; give the line the whole sentence
+/// as its accessible name then.
+pub fn status_line_asking(
+    id: impl Into<ElementId>,
+    kind: LineKind,
+    lead: impl Into<SharedString>,
+    rest: impl Into<SharedString>,
+    one_line: bool,
+    cx: &App,
+) -> Piece {
+    let words = if one_line {
+        LineWords::Cut
+    } else {
+        LineWords::Roomy
+    };
+    line_with(id, kind, lead, rest, words, cx)
+}
+
+/// How the words of a status line share it with its buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LineWords {
+    /// They wrap in whatever the buttons leave.
+    Beside,
+    /// They wrap and keep `ASKING_WORDS`; the buttons go under them before
+    /// they get narrower.
+    Roomy,
+    /// One line, cut at its end.
+    Cut,
+}
+
+/// The least width the words of a line that asks are read at.
+const ASKING_WORDS: Rems = Rems(200. / 16.);
+
+fn line_with(
+    id: impl Into<ElementId>,
+    kind: LineKind,
+    lead: impl Into<SharedString>,
+    rest: impl Into<SharedString>,
+    fit: LineWords,
+    cx: &App,
+) -> Piece {
     let t = tokens(cx);
     let (lead, rest) = (lead.into(), rest.into());
     let mark = match kind {
@@ -972,7 +1019,20 @@ pub fn status_line(
                 })
         }))
         .child(mark)
-        .child(div().flex_1().min_w_0().whitespace_normal().child(words))
+        .map(|line| match fit {
+            LineWords::Beside => {
+                line.child(div().flex_1().min_w_0().whitespace_normal().child(words))
+            }
+            LineWords::Roomy => line.flex_wrap().child(
+                div()
+                    .flex_1()
+                    .min_w(ASKING_WORDS)
+                    .max_w_full()
+                    .whitespace_normal()
+                    .child(words),
+            ),
+            LineWords::Cut => line.child(div().flex_1().min_w_0().truncate().child(words)),
+        })
 }
 
 /// A button of the decision card, with the key that does the same at its end

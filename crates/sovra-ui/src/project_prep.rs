@@ -1,13 +1,9 @@
 //! Chat keeps ownership of a multi-step request until its project brief is ready.
-use crate::{
-    RuntimeClient,
-    design::{self, SovraStyled as _, Surface, TextRole},
-    shell::Shell,
-};
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use crate::{RuntimeClient, design, shell::Shell};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex};
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window, div,
+    Context, IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _,
+    Task, Window,
 };
 use sovra_core::{
     Command, NavTab,
@@ -223,15 +219,42 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui_kit:
         ),
         Step::Ready { folder, .. } => ("Ready to review", folder.clone()),
     };
-    let mut card = v_flex()
-        .id("chat-project-preparation")
-        .test_support()
+    let cancel = design::button("chat-project-cancel", "Cancel", cx)
+        .accessibility_label("Cancel project preparation")
+        .on_click(cx.listener(|shell, _, window, cx| {
+            let text = shell.preparation.active.as_ref().map(|j| j.prompt.clone());
+            shell.cancel_preparation(cx);
+            if shell.composer_input.read(cx).value().is_empty()
+                && let Some(text) = text
+            {
+                shell.fill_composer_draft(&text, window, cx);
+            }
+        }));
+    let says = format!("{title} {detail}");
+    // What goes on by itself is one status line; what asks is a card with the
+    // edge of how it stands.
+    let standing = match &job.step {
+        Step::Looking | Step::Preparing => {
+            return Some(
+                design::status_line(
+                    "chat-project-preparation",
+                    design::LineKind::About(design::Standing::Working),
+                    title,
+                    format!(" {detail}"),
+                    cx,
+                )
+                .aria_label(says)
+                .child(cancel.small().flex_shrink_0())
+                .into_any_element(),
+            );
+        }
+        Step::Choose(_) => design::Standing::Needs,
+        Step::Failed(_) => design::Standing::Stuck,
+        Step::Ready { .. } => design::Standing::Ready,
+    };
+    let mut card = design::ask_card("chat-project-preparation", standing, cx)
         .role(Role::Status)
-        .aria_label(format!("{title} {detail}"))
-        .w_full()
-        .min_w_0()
-        .gap(t.space.small)
-        .p(t.space.medium)
+        .aria_label(says)
         .max_h(if shell.short_window {
             t.layout.composer_menu_compact_max_height
         } else {
@@ -239,19 +262,15 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui_kit:
         })
         .min_h_0()
         .overflow_y_scroll()
-        .sovra_surface(Surface::Elevated, cx)
-        .child(div().sovra_text(TextRole::SectionTitle, cx).child(title))
-        .child(
-            div()
-                .whitespace_normal()
-                .sovra_text(TextRole::Body, cx)
-                .child(detail),
-        );
+        .child(design::ask_label(title, standing, cx))
+        .child(design::ask_why(detail, cx).flex_shrink_0());
     if let Step::Choose(choices) = &job.step {
         for (i, path) in choices.iter().enumerate() {
             let path = path.clone();
             card = card.child(
-                design::button(format!("chat-project-folder-{i}"), path.clone(), cx)
+                // A folder is a choice: its whole path, which wraps.
+                design::choice_row(format!("chat-project-folder-{i}"), path.clone(), None, cx)
+                    .flex_shrink_0()
                     .accessibility_label(format!("Use folder {path}"))
                     .tooltip(path.clone())
                     .disabled(picking)
@@ -286,21 +305,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui_kit:
             );
     }
     Some(
-        card.child(
-            actions.child(
-                design::button("chat-project-cancel", "Cancel", cx)
-                    .accessibility_label("Cancel project preparation")
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        let text = shell.preparation.active.as_ref().map(|j| j.prompt.clone());
-                        shell.cancel_preparation(cx);
-                        if shell.composer_input.read(cx).value().is_empty()
-                            && let Some(text) = text
-                        {
-                            shell.fill_composer_draft(&text, window, cx);
-                        }
-                    })),
-            ),
-        )
-        .into_any_element(),
+        card.child(actions.flex_shrink_0().child(cancel))
+            .into_any_element(),
     )
 }

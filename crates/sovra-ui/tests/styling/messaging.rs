@@ -121,6 +121,19 @@ fn messaging_review_and_settings_work_at_minimum_wide_and_double_size(cx: &mut T
                     window.find("chat-scroll-area").bounds()
                 );
                 assert!(send.bounds().right() <= px(width));
+                // The answer that sends nothing is in the window too, and the
+                // exact words are whole inside the card.
+                let cancel = window.find(("message-review-cancel", 0usize)).bounds();
+                assert!(
+                    cancel.left() >= px(0.) && cancel.right() <= px(width),
+                    "{mode:?} {width}x{height} at {scale}%: cancel {cancel:?}"
+                );
+                let card = window.find(("message-review", 0usize)).bounds();
+                let words = window.find(("message-review-text", 0usize)).bounds();
+                assert!(
+                    words.left() >= card.left() && words.right() <= card.right() + px(1.),
+                    "{mode:?} {width}x{height} at {scale}%: {words:?} in {card:?}"
+                );
                 let pane = window.find("chat-scroll-area").bounds();
                 assert!(send.bounds().top() >= pane.top());
                 assert!(send.bounds().bottom() <= pane.bottom());

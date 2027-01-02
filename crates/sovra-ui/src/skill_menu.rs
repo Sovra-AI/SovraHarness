@@ -4,12 +4,11 @@
 mod projects;
 
 use gpui_kit::component::{
-    Icon, Selectable as _, Sizable as _, button::ButtonVariants as _, input::InlineToken, v_flex,
+    ActiveTheme as _, Icon, Selectable as _, Sizable as _, input::InlineToken,
 };
 use gpui_kit::{
-    Context, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, div,
+    Context, Focusable as _, IntoElement, KeyDownEvent, ParentElement as _, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use sovra_core::NavTab;
 use sovra_core::skills::{Offered, Skill, SkillAction, SkillKind, slash_query};
@@ -1139,29 +1138,25 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
     let selected = shell.skill_menu.selected;
     let t = design::tokens(cx);
     Some(
-        v_flex()
-            .id(id)
-            .test_support()
-            .w_full()
+        // The panel of every menu that opens from the message box: glass, at
+        // most 380 wide at the start of the column, and narrower with its pane.
+        design::menu_panel(id, cx)
             .flex_1()
             .min_h_0()
-            .min_w_0()
             .max_h(t.layout.command_menu_height)
             .overflow_y_scroll()
             .track_scroll(&shell.skill_menu.scroll)
-            .p(t.space.compact)
             .gap(t.space.hair)
-            .sovra_surface(design::Surface::Glass, cx)
             .children((projects.is_none() && matches.is_empty()).then(|| {
                 div()
                     .p(t.space.small)
-                    .sovra_text(TextRole::Caption, cx)
+                    .sovra_text(TextRole::Small, cx)
                     .child("No matching skills. Escape closes this menu.")
             }))
             .children(projects.as_ref().filter(|rows| rows.is_empty()).map(|_| {
                 div()
                     .p(t.space.small)
-                    .sovra_text(TextRole::Caption, cx)
+                    .sovra_text(TextRole::Small, cx)
                     .child(if shell.state.projects.loaded {
                         "Open Projects to create your first project."
                     } else {
@@ -1176,12 +1171,12 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
                     .map(|(index, project)| {
                         let name = project.name.clone();
                         let label = format!("Mention project {name}");
-                        design::button(("project-mention", index), "", cx)
-                            .ghost()
+                        design::menu_panel_row(("project-mention", index), cx)
                             .selected(index == selected)
-                            .w_full()
                             .child(
                                 design::row_line(cx)
+                                    .w_full()
+                                    .min_w_0()
                                     .child(
                                         Icon::new(gpui_kit::assets::IconName::Folder)
                                             .small()
@@ -1210,19 +1205,29 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
                 };
                 let (name, title, description) = shell.skill_suggestion(skill, cx);
                 let name = name.to_owned();
-                design::button(("skill-command", index), "", cx)
-                    .ghost()
+                design::menu_panel_row(("skill-command", index), cx)
                     .selected(index == selected)
-                    .w_full()
                     .child(
+                        // The skill's title gives way first; what is typed
+                        // for it stands whole at the end of the row.
                         design::row_line(cx)
-                            .child(crate::widgets::skill_pill::pill(
-                                ("menu-skill-pill", index),
-                                title,
-                                crate::skill_library::skill_icon(skill),
-                                cx,
+                            .w_full()
+                            .min_w_0()
+                            .child(div().flex_1().min_w_0().overflow_hidden().child(
+                                crate::widgets::skill_pill::pill(
+                                    ("menu-skill-pill", index),
+                                    title,
+                                    crate::skill_library::skill_icon(skill),
+                                    cx,
+                                ),
                             ))
-                            .child(format!("/{name}")),
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .sovra_text(TextRole::Caption, cx)
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("/{name}")),
+                            ),
                     )
                     .accessibility_label(format!(
                         "/{}. {} {}",
@@ -2787,6 +2792,17 @@ for two";
                     assert!(
                         bounds.top() >= px(0.) && bounds.bottom() <= dimensions.height,
                         "{scale}%: {bounds:?}"
+                    );
+                    // The panel of a menu from the message box: never wider
+                    // than 380 at the text size that shows.
+                    let widest = px(380.) * (f32::from(scale) / 100.);
+                    assert!(bounds.size.width <= widest + px(1.), "{scale}%: {bounds:?}");
+                    // What is typed for a skill stands whole at the end of
+                    // its row, inside the panel.
+                    let row = window.find(("skill-command", 0_usize)).bounds();
+                    assert!(
+                        row.left() >= bounds.left() && row.right() <= bounds.right() + px(1.),
+                        "{scale}%: {row:?} in {bounds:?}"
                     );
                     assert!(window.find("chat-composer-input").visible());
                 }
