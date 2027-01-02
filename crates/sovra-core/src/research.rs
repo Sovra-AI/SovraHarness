@@ -9,6 +9,15 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 
 pub mod quality;
+pub mod team;
+
+pub use team::{
+    ResearchCommand, ResearchCountdown, ResearchHelperBadge, ResearchHelperMode,
+    ResearchHelperOrigin, ResearchHelperProfile, ResearchLaunchConfig, ResearchPreferences,
+    ResearchTeamSize, active_research_helper_pool, available_research_helpers,
+    builtin_research_angles, count_finding_facts, helper_profile_from_team_member,
+    pick_helpers_for_goals, source_domain,
+};
 
 /// Skill name and specialist id that always take the parallel research path.
 pub const DEEP_RESEARCH_SKILL: &str = "deep-research";
@@ -117,6 +126,45 @@ pub struct ResearchGoal {
     pub note: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<ResearchSource>,
+    /// Assigned research helper (built-in angle or saved team helper).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper: Option<ResearchHelperBadge>,
+    /// Set true when the person unticks this step on the review card before starting.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub skipped: bool,
+    /// Domain currently being opened/read live (e.g. `"energy.gov"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_site: Option<String>,
+    /// Count of web searches issued for this step.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub searches_run: u32,
+    /// Count of factual points or sentences gathered in this step.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub facts_noted: u32,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if passes a reference"
+)]
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if passes a reference"
+)]
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if passes a reference"
+)]
+fn is_zero_usize(value: &usize) -> bool {
+    *value == 0
 }
 
 impl ResearchGoal {
@@ -172,6 +220,8 @@ impl ResearchGoal {
 #[serde(rename_all = "snake_case")]
 pub enum ResearchPhase {
     Planning,
+    /// Highlighted plan is shown with optional auto-start countdown before any search runs.
+    Reviewing,
     Researching,
     Writing,
     Done,
@@ -186,6 +236,36 @@ pub struct ResearchBoard {
     pub phase: ResearchPhase,
     pub goals: Vec<ResearchGoal>,
     pub finished: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub run_id: String,
+    #[serde(default)]
+    pub depth: ResearchDepth,
+    #[serde(default)]
+    pub team_size: ResearchTeamSize,
+    #[serde(default)]
+    pub helper_mode: ResearchHelperMode,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selected_helpers: Vec<String>,
+    /// Snapshot of selectable built-in angles + active team helpers for the Customize panel.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available_helpers: Vec<ResearchHelperBadge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub countdown: Option<ResearchCountdown>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub focus_note: String,
+    /// Deduplicated domains currently being fetched/read across active steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub active_sites: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub searches_run: u32,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub pages_read: usize,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub sites_found: usize,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub domains_count: usize,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub facts_count: u32,
 }
 
 impl ResearchBoard {
@@ -196,17 +276,55 @@ impl ResearchBoard {
             phase: ResearchPhase::Planning,
             goals: Vec::new(),
             finished: false,
+            run_id: String::new(),
+            depth: ResearchDepth::Detailed,
+            team_size: ResearchTeamSize::Auto,
+            helper_mode: ResearchHelperMode::Auto,
+            selected_helpers: Vec::new(),
+            available_helpers: Vec::new(),
+            countdown: None,
+            focus_note: String::new(),
+            active_sites: Vec::new(),
+            searches_run: 0,
+            pages_read: 0,
+            sites_found: 0,
+            domains_count: 0,
+            facts_count: 0,
         }
+    }
+
+    /// Enters the highlighted Plan Review stage before any web searches run.
+    pub fn enter_review(&mut self, goals: Vec<ResearchGoal>, countdown: ResearchCountdown) {
+        self.goals = goals;
+        self.phase = ResearchPhase::Reviewing;
+        self.countdown = Some(countdown);
+        let research = self
+            .goals
+            .iter()
+            .filter(|g| g.kind == ResearchGoalKind::Research && !g.skipped)
+            .count();
+        self.status = if countdown.paused {
+            "Plan ready — press Start when you're ready".to_owned()
+        } else if research == 1 {
+            format!("Plan ready · starting in {}s…", countdown.remaining_secs)
+        } else {
+            format!(
+                "{research} steps ready · starting in {}s…",
+                countdown.remaining_secs
+            )
+        };
+        self.recompute_telemetry();
     }
 
     /// Replaces goals from a parsed plan; every goal starts Waiting.
     pub fn with_plan(&mut self, goals: Vec<ResearchGoal>) {
         self.goals = goals;
         self.phase = ResearchPhase::Researching;
+        self.countdown = None;
         let research = self
             .goals
             .iter()
-            .filter(|g| g.kind == ResearchGoalKind::Research)
+            .filter(|g| g.kind == ResearchGoalKind::Research && !g.skipped)
             .count();
         self.status = if research == 0 {
             "No research goals yet".to_owned()
@@ -215,6 +333,64 @@ impl ResearchBoard {
         } else {
             format!("{research} research goals ready…")
         };
+        self.recompute_telemetry();
+    }
+
+    /// Recomputes live site/domain/search/fact counters from the goals.
+    pub fn recompute_telemetry(&mut self) {
+        let mut urls = HashSet::new();
+        let mut read_urls = HashSet::new();
+        let mut domains = HashSet::new();
+        let mut active_sites = Vec::new();
+        let mut searches = 0u32;
+        let mut facts = 0u32;
+        for goal in &self.goals {
+            searches = searches.saturating_add(goal.searches_run);
+            facts = facts.saturating_add(goal.facts_noted);
+            if goal.state == ResearchGoalState::Working
+                && let Some(site) = &goal.active_site
+                && !site.is_empty()
+                && !active_sites.iter().any(|existing| existing == site)
+            {
+                active_sites.push(site.clone());
+            }
+            for source in &goal.sources {
+                if !safe_source_url(&source.url) {
+                    continue;
+                }
+                urls.insert(source.url.as_str());
+                if source.read {
+                    read_urls.insert(source.url.as_str());
+                }
+                if let Some(domain) = source_domain(&source.url) {
+                    domains.insert(domain);
+                }
+            }
+        }
+        self.active_sites = active_sites;
+        self.searches_run = searches;
+        self.sites_found = urls.len();
+        self.pages_read = read_urls.len();
+        self.domains_count = domains.len();
+        self.facts_count = facts;
+    }
+
+    /// Distinct hostnames seen across all goals, paired with whether any page on
+    /// that site returned readable text.
+    #[must_use]
+    pub fn distinct_domains(&self) -> Vec<(String, bool)> {
+        let mut domains: Vec<(String, bool)> = Vec::new();
+        for source in self.goals.iter().flat_map(|g| &g.sources) {
+            let Some(domain) = source_domain(&source.url) else {
+                continue;
+            };
+            if let Some(existing) = domains.iter_mut().find(|(d, _)| *d == domain) {
+                existing.1 |= source.read;
+            } else {
+                domains.push((domain, source.read));
+            }
+        }
+        domains
     }
 
     pub fn set(&mut self, goal_id: &str, state: ResearchGoalState) {
@@ -284,15 +460,21 @@ impl ResearchBoard {
         self.finished = true;
         self.phase = ResearchPhase::Done;
         self.status = status.into();
+        self.countdown = None;
+        self.active_sites.clear();
         for goal in &mut self.goals {
-            if matches!(
-                goal.state,
-                ResearchGoalState::Waiting | ResearchGoalState::Working
-            ) {
+            goal.active_site = None;
+            if !goal.skipped
+                && matches!(
+                    goal.state,
+                    ResearchGoalState::Waiting | ResearchGoalState::Working
+                )
+            {
                 goal.note.clear();
                 goal.state = ResearchGoalState::Failed;
             }
         }
+        self.recompute_telemetry();
     }
 
     /// Goals grouped by whether they are waiting, active or finished.
@@ -336,6 +518,8 @@ pub struct ParsedResearchGoal {
     pub index: usize,
     pub kind: ResearchGoalKind,
     pub text: String,
+    /// Optional helper id suggested by the planner (`[RESEARCH | helper=priya]`).
+    pub helper_hint: Option<String>,
 }
 
 impl ParsedResearchGoal {
@@ -347,11 +531,17 @@ impl ParsedResearchGoal {
             state: ResearchGoalState::Waiting,
             note: String::new(),
             sources: Vec::new(),
+            helper: None,
+            skipped: false,
+            active_site: None,
+            searches_run: 0,
+            facts_noted: 0,
         }
     }
 }
 
-/// Extract typed goals from a plan (bullets with `[RESEARCH]` / `[DELIVERABLE]`).
+/// Extract typed goals from a plan (bullets with `[RESEARCH]` / `[DELIVERABLE]`,
+/// optionally carrying `| helper=<id>`).
 ///
 /// Falls back to plain bullet/numbered lines as research goals when tags are absent.
 pub fn parse_research_plan(plan_text: &str) -> Vec<ParsedResearchGoal> {
@@ -361,11 +551,12 @@ pub fn parse_research_plan(plan_text: &str) -> Vec<ParsedResearchGoal> {
         if stripped.is_empty() {
             continue;
         }
-        if let Some(goal) = parse_tagged_line(stripped) {
+        if let Some((kind, helper_hint, text)) = parse_tagged_line(stripped) {
             goals.push(ParsedResearchGoal {
                 index: goals.len(),
-                kind: goal.0,
-                text: goal.1,
+                kind,
+                text,
+                helper_hint,
             });
         }
     }
@@ -377,6 +568,7 @@ pub fn parse_research_plan(plan_text: &str) -> Vec<ParsedResearchGoal> {
                     index: goals.len(),
                     kind: ResearchGoalKind::Research,
                     text: cleaned,
+                    helper_hint: None,
                 });
             }
         }
@@ -384,19 +576,38 @@ pub fn parse_research_plan(plan_text: &str) -> Vec<ParsedResearchGoal> {
     goals
 }
 
-fn parse_tagged_line(line: &str) -> Option<(ResearchGoalKind, String)> {
+fn parse_tagged_line(line: &str) -> Option<(ResearchGoalKind, Option<String>, String)> {
     let cleaned = strip_bullet(line);
+    if let Some(rest) = cleaned.strip_prefix('[')
+        && let Some((tag, after)) = rest.split_once(']')
+    {
+        let mut parts = tag.split('|').map(str::trim);
+        let head = parts.next()?.to_ascii_uppercase();
+        let kind = match head.as_str() {
+            "RESEARCH" => ResearchGoalKind::Research,
+            "DELIVERABLE" => ResearchGoalKind::Deliverable,
+            _ => return None,
+        };
+        let helper_hint = parts.find_map(|part| {
+            let (k, v) = part.split_once('=')?;
+            k.trim()
+                .eq_ignore_ascii_case("helper")
+                .then(|| v.trim())
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+        });
+        let text = after.trim();
+        return (text.chars().count() > 5).then(|| (kind, helper_hint, text.to_owned()));
+    }
     let upper = cleaned.to_ascii_uppercase();
     let (prefix, kind) = [
-        ("[RESEARCH]", ResearchGoalKind::Research),
-        ("[DELIVERABLE]", ResearchGoalKind::Deliverable),
         ("RESEARCH:", ResearchGoalKind::Research),
         ("DELIVERABLE:", ResearchGoalKind::Deliverable),
     ]
     .into_iter()
     .find(|(prefix, _)| upper.starts_with(prefix))?;
     let rest = cleaned.get(prefix.len()..)?.trim();
-    (rest.chars().count() > 5).then(|| (kind, rest.to_owned()))
+    (rest.chars().count() > 5).then(|| (kind, None, rest.to_owned()))
 }
 
 fn strip_bullet(line: &str) -> String {
@@ -441,14 +652,56 @@ pub fn research_board_title(prompt: &str) -> String {
 }
 
 /// How long the saved research report should be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ResearchDepth {
     /// A brief overview and only the sources that were actually found.
     Short,
     /// A multi-section report that keeps every gathered finding.
+    #[default]
     Detailed,
     /// The detailed report, plus what was uncertain, disagreed, or not found.
     VeryDetailed,
+}
+
+impl ResearchDepth {
+    pub const ALL: [Self; 3] = [Self::Short, Self::Detailed, Self::VeryDetailed];
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Short => "Short",
+            Self::Detailed => "Detailed",
+            Self::VeryDetailed => "Very detailed",
+        }
+    }
+
+    #[must_use]
+    pub fn summary(self) -> &'static str {
+        match self {
+            Self::Short => "Quick overview with the key links found",
+            Self::Detailed => "Multi-section report keeping every finding",
+            Self::VeryDetailed => "Full chapters, comparisons, and open questions",
+        }
+    }
+}
+
+/// Resolves the research depth immediately using any cue written in `prompt`,
+/// falling back to the user's saved `default_depth` so the plan review card can
+/// appear without a separate blocking question.
+#[must_use]
+pub fn resolve_research_depth(
+    prompt: &str,
+    default_depth: ResearchDepth,
+) -> (String, ResearchDepth) {
+    let trimmed = prompt.trim();
+    if let Some((question, depth)) = peel_appended_depth(trimmed) {
+        return (question.to_owned(), depth);
+    }
+    if let Some(depth) = stated_depth(trimmed) {
+        return (trimmed.to_owned(), depth);
+    }
+    (trimmed.to_owned(), default_depth)
 }
 
 /// One clickable way to continue the same research question.
@@ -484,6 +737,8 @@ pub struct ResearchFinding {
     pub sources: Vec<ResearchSource>,
     pub goal: String,
     pub text: String,
+    /// Display label for the helper/angle that gathered this finding.
+    pub helper_label: Option<String>,
 }
 
 /// Gathered notes the report is built from. A short model rewrite cannot replace them.
@@ -859,6 +1114,11 @@ fn assemble_long(
         let start = document.len();
         push_section(&mut document, &section, body, &finding.sources, &mut seen);
         if document.len() > start {
+            if let Some(helper) = &finding.helper_label
+                && !helper.trim().is_empty()
+            {
+                let _ = writeln!(document, "*Perspective: {}*\n", single_line(helper));
+            }
             push_section_sources(&mut document, finding, body, sources);
         }
     }
@@ -1360,6 +1620,7 @@ mod tests {
             goal: goal.text,
             text: "Finding [1](https://made-up.test/claim).".into(),
             sources: goal.sources,
+            helper_label: None,
         }];
         let report = assemble_research_document(ResearchReportInput {
             question: "Review evidence",
@@ -1619,11 +1880,13 @@ mod tests {
                 sources: vec![ResearchSource {title:"Efficiency Lab".into(),url:"https://example.test/cop-cold".into(),read:true}],
                 goal: "Investigate heat pump efficiency ratings".into(),
                 text: "Cold-climate heat pumps keep a COP of 2.4 at -7C. It is uncertain whether subsidies cover installation.\n\nSources:\n- Efficiency Lab — https://example.test/cop-cold\n".into(),
+                helper_label: Some("Fact-checker".into()),
             },
             ResearchFinding {
                 sources: vec![ResearchSource {title:"Home Energy".into(),url:"https://example.test/running-cost".into(),read:true}],
                 goal: "Compare running costs versus gas boilers".into(),
                 text: "A heat pump costs about 40 percent less to run than a gas boiler. Researchers disagree on the payback year.\n\nSources:\n- Home Energy — https://example.test/running-cost\n".into(),
+                helper_label: Some("Analyst".into()),
             },
         ]
     }
@@ -1838,5 +2101,72 @@ mod tests {
         assert!(research_closing(&long).contains(&long));
         assert!(!closing.to_ascii_lowercase().contains("persona"));
         assert!(!closing.to_ascii_lowercase().contains("export"));
+    }
+
+    #[test]
+    fn tagged_plan_parses_optional_helper_hints() {
+        let plan = "\
+- [RESEARCH | helper=priya] Check cold-climate COP ratings
+- [RESEARCH | helper=angle:skeptic] Look for hidden installation costs
+- [DELIVERABLE | helper=angle:editor] Write the summary
+";
+        let goals = parse_research_plan(plan);
+        assert_eq!(goals.len(), 3);
+        assert_eq!(goals[0].helper_hint.as_deref(), Some("priya"));
+        assert_eq!(goals[0].text, "Check cold-climate COP ratings");
+        assert_eq!(goals[1].helper_hint.as_deref(), Some("angle:skeptic"));
+        assert_eq!(goals[2].kind, ResearchGoalKind::Deliverable);
+        assert_eq!(goals[2].helper_hint.as_deref(), Some("angle:editor"));
+    }
+
+    #[test]
+    fn old_board_json_loads_with_defaults_and_telemetry_recomputes() {
+        let mut board: ResearchBoard = serde_json::from_str(
+            r#"{"title":"Old","status":"Working","phase":"researching","goals":[{"id":"goal-0","kind":"research","text":"Check efficiency","state":"working"}],"finished":false}"#,
+        )
+        .expect("backwards compatible board");
+        assert_eq!(board.depth, ResearchDepth::Detailed);
+        assert_eq!(board.team_size, ResearchTeamSize::Auto);
+        assert_eq!(board.sites_found, 0);
+        board.goals[0].active_site = Some("energy.gov".into());
+        board.goals[0].searches_run = 2;
+        board.goals[0].facts_noted = 5;
+        board.goals[0].record_source("Energy", "https://www.energy.gov/hp", true);
+        board.goals[0].record_source("Energy 2", "https://www.energy.gov/costs", false);
+        board.goals[0].record_source("IEA", "https://iea.org/heat-pumps", true);
+        board.recompute_telemetry();
+        assert_eq!(board.active_sites, ["energy.gov"]);
+        assert_eq!(board.searches_run, 2);
+        assert_eq!(board.facts_count, 5);
+        assert_eq!(board.sites_found, 3);
+        assert_eq!(board.pages_read, 2);
+        assert_eq!(board.domains_count, 2);
+        assert_eq!(
+            board.distinct_domains(),
+            [("energy.gov".into(), true), ("iea.org".into(), true)]
+        );
+    }
+
+    #[test]
+    fn review_phase_transitions_and_finish_clears_countdown() {
+        let mut board = ResearchBoard::planning("Heat pumps");
+        let goals = parse_research_plan("- [RESEARCH] Compare efficiency ratings")
+            .into_iter()
+            .map(ParsedResearchGoal::into_goal)
+            .collect();
+        board.enter_review(
+            goals,
+            ResearchCountdown {
+                remaining_secs: 10,
+                total_secs: 10,
+                paused: false,
+            },
+        );
+        assert_eq!(board.phase, ResearchPhase::Reviewing);
+        assert!(board.status.contains("10s"));
+        board.finish("Stopped");
+        assert!(board.countdown.is_none());
+        assert_eq!(board.active_sites, Vec::<String>::new());
+        assert!(board.finished);
     }
 }

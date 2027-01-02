@@ -153,7 +153,7 @@ impl Skill {
         .to_owned();
 
         let summary = if self.name == "deep-research" {
-            "Follow each step and open the sources behind the findings. Choose a short overview, a detailed report, or a very detailed report with chapters and comparisons. Read it in chat or open the copy in Artifacts.".to_owned()
+            "Builds a highlighted research plan first, pauses with a short countdown so you can choose your team size, research helpers, report length, or save your defaults, then tracks live sites and pages read before saving a sourced report.".to_owned()
         } else {
             self.description
                 .strip_prefix("Consult this specialist when you need help with: ")

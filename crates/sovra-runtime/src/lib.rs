@@ -1102,6 +1102,7 @@ async fn serve(
         events.clone(),
     );
     let team = teams::TeamRuntime::new(memory.clone(), events.clone());
+    let research_gates: ResearchGates = Arc::default();
     connections.attach_store(memory.clone());
     tracing::info!(
         %version,
@@ -1332,6 +1333,7 @@ async fn serve(
                 searcher: explorer.searcher(),
                 commands: commands_tx.clone(),
             }),
+            research: Some(commands_tx.clone()),
             vault: vault_cipher,
             workspace_locked_or_signed_out: access_gate.flag(),
             live_attachments: live_attachments.clone(),
@@ -1943,6 +1945,39 @@ async fn serve(
                 runs.insert(session_id, run);
             }
             Command::Teams(command) => team.handle(&handle, command),
+            Command::Research(command) => {
+                use sovra_adk::ResearchReviewAction;
+                use sovra_core::ResearchCommand;
+                let (key, action) = match command {
+                    ResearchCommand::PauseCountdown { session_id, run_id } => {
+                        ((session_id, run_id), ResearchReviewAction::PauseCountdown)
+                    }
+                    ResearchCommand::StartNow {
+                        session_id,
+                        run_id,
+                        config,
+                    } => ((session_id, run_id), ResearchReviewAction::StartNow(config)),
+                    ResearchCommand::RegeneratePlan {
+                        session_id,
+                        run_id,
+                        config,
+                    } => (
+                        (session_id, run_id),
+                        ResearchReviewAction::RegeneratePlan(config),
+                    ),
+                    ResearchCommand::Cancel { session_id, run_id } => {
+                        ((session_id, run_id), ResearchReviewAction::Cancel)
+                    }
+                };
+                let sender = research_gates
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&key)
+                    .cloned();
+                if let Some(sender) = sender {
+                    let _ = sender.try_send(action);
+                }
+            }
             Command::KnowledgeMap(request) => explorer.map(&handle, request),
             Command::FetchMapTiles { tiles } => map_tiles.fetch(&handle, tiles),
             Command::PrepareProject(request) => {
@@ -2465,6 +2500,16 @@ async fn serve(
                         },
                         unattended: schedules.is_unattended(&session_id)
                             || sovra_core::channel_of_session(&session_id).is_some(),
+                        research_preferences: if let Some(models) = &models {
+                            models.research_preferences.read().await.clone()
+                        } else {
+                            sovra_core::ResearchPreferences::default()
+                        },
+                        research_save_hook: models
+                            .as_ref()
+                            .map(models::ModelsRuntime::save_research_hook),
+                        research_team: team.clone(),
+                        research_gates: Arc::clone(&research_gates),
                     },
                 );
                 writing(&run);
@@ -2476,6 +2521,22 @@ async fn serve(
                     false,
                     Some("Stopped before it finished.".to_owned()),
                 );
+                let cancelled: Vec<_> = {
+                    let mut gates = research_gates
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let keys: Vec<_> = gates
+                        .keys()
+                        .filter(|(sid, _)| sid == &session_id)
+                        .cloned()
+                        .collect();
+                    keys.into_iter()
+                        .filter_map(|key| gates.remove(&key))
+                        .collect()
+                };
+                for sender in cancelled {
+                    let _ = sender.try_send(sovra_adk::ResearchReviewAction::Cancel);
+                }
                 if let Some(run) = runs.remove(&session_id) {
                     run.interrupt(&session_id);
                     run.task.abort();
@@ -2669,6 +2730,13 @@ impl ActiveRun {
 /// Adds the tools a turn may use to the AI that answers it.
 type Equip = Box<dyn FnOnce(AdkHarness) -> AdkHarness + Send>;
 
+/// Active deep-research review channels keyed by `(session_id, run_id)`.
+type ResearchGates = Arc<
+    std::sync::Mutex<
+        std::collections::HashMap<(String, String), Sender<sovra_adk::ResearchReviewAction>>,
+    >,
+>;
+
 struct PromptJob {
     private_access: bool,
     /// Where to look up the project this chat is in; `None` for other senders.
@@ -2700,6 +2768,10 @@ struct PromptJob {
     pi_deployment: Option<Arc<dyn sovra_core::raspberry_pi::PiDeployment>>,
     /// A scheduled task, or a chat on a linked phone service, cannot click a choice.
     unattended: bool,
+    research_preferences: sovra_core::ResearchPreferences,
+    research_save_hook: Option<sovra_adk::SaveResearchPreferencesHook>,
+    research_team: teams::TeamRuntime,
+    research_gates: ResearchGates,
 }
 
 fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
@@ -2729,6 +2801,10 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         approvals,
         pi_deployment,
         unattended,
+        research_preferences,
+        research_save_hook,
+        research_team,
+        research_gates,
     } = job;
     let asking = {
         let session_id = session_id.clone();
@@ -2992,15 +3068,34 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             *guard = Some(adk.clone());
         }
         if deep_research {
+            let run_id = sovra_adk::new_research_run_id();
+            let team_members = research_team.snapshot().await;
+            let available_helpers = sovra_core::available_research_helpers(&team_members);
+            let (actions_tx, actions_rx) = async_channel::bounded(8);
+            let gate_key = (session_id.clone(), run_id.clone());
+            if !unattended && research_preferences.countdown_secs != Some(0) {
+                research_gates
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(gate_key.clone(), actions_tx);
+            }
             let turn = sovra_adk::DeepResearchTurn {
                 session_id: session_id.clone(),
-                run_id: sovra_adk::new_research_run_id(),
+                run_id,
                 prompt,
                 unattended,
+                preferences: research_preferences,
+                available_helpers,
+                review_actions: (!unattended).then_some(actions_rx),
+                on_save_preferences: research_save_hook,
             };
             // A quiet helper must never discard another helper's completed work.
             let sleep: sovra_adk::RetrySleep = Arc::new(|delay| Box::pin(tokio::time::sleep(delay)));
             adk.run_deep_research(&turn, &events, &sleep).await;
+            research_gates
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&gate_key);
             return;
         }
         if coding {

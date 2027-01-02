@@ -55,7 +55,8 @@ pub(super) async fn serve(
         let deadline = match &incoming.request.operation {
             RemoteOperation::Data { .. }
             | RemoteOperation::Agent { .. }
-            | RemoteOperation::Workflow { .. } => DATA_TIMEOUT + grace,
+            | RemoteOperation::Workflow { .. }
+            | RemoteOperation::Research { .. } => DATA_TIMEOUT + grace,
             RemoteOperation::Workspace { .. } => WORKSPACE_TIMEOUT + grace,
             RemoteOperation::Control { .. } => UI_TIMEOUT + grace,
             RemoteOperation::Pair { .. }

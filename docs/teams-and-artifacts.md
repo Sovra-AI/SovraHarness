@@ -49,6 +49,8 @@ and are designed for someone with no technical experience.
    in the chat box) to interrupt a run.
 4. Choose **Save** on a reply or code block to keep it in Artifacts.
 
+Active helpers you configure on **Team** (except the team lead) can also be chosen alongside the built-in research angles during **Deep research** from the Plan review card's **Customize** panel.
+
 Helpers use the model selected in Models. Up to three helpers answer at a time,
 then Alex decides whether another round is needed. If the connection drops before
 a helper’s model call produces output, Sovra [retries that call](models.md#if-your-internet-drops-during-a-reply)
