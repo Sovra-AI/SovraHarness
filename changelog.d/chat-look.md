@@ -72,3 +72,6 @@
   and **Show the run** goes under it where there is no room beside it. The main message
   box is 52 high with one line, as drawn. The talk with a taught model stays on its
   last line.
+- **The group choice above the message box is a chip like the others.** "Just me" and
+  "Uses Family" keep their names and what they do. In a short window with a group
+  chosen, the message box grows to two lines before it scrolls, so **Send** stays in view.
