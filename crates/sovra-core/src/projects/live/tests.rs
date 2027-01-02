@@ -579,6 +579,28 @@ fn tasks_made_out_of_annas_meeting_are_annas() {
 }
 
 #[test]
+fn a_text_sent_by_hand_keeps_the_mark_of_whoever_wrote_it() {
+    let (mut garden, ..) = Garden::with_anna_and_bob();
+    let of = |project: &Project, item| {
+        (project.words_from(&item)).map(|from| (from.group, from.seen_by))
+    };
+    assert_eq!(
+        of(&garden.project(), LiveItem::About),
+        Some((FAMILY, SeenBy::Everyone)),
+        "the person's own words, in a project that is for Family"
+    );
+    garden.brought(with(ANNA), |garden| {
+        let now = garden.tick();
+        (garden.book.set_about("garden", "As Anna says", now)).expect("instructions");
+    });
+    assert_eq!(
+        of(&garden.project(), LiveItem::About),
+        Some((FAMILY, SeenBy::Only(with(ANNA))))
+    );
+    assert_eq!(of(&Garden::new().project(), LiveItem::About), None);
+}
+
+#[test]
 fn a_project_shared_by_others_first_goes_on_without_their_words() {
     let mut garden = Garden::new();
     garden.share_with(FAMILY, with(ANNA), LiveChoice::default());

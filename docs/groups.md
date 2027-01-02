@@ -132,6 +132,15 @@ locally. `Artifacts` and `Projects` show only a subtle hint pointing to
   something saved comes from a chat that uses it. Which group you looked at last,
   or shared with last, does not count. Choosing another group starts again with **Everyone in this
   group**: nobody you chose in the group before stays chosen.
+- **Sharing says whose words something can hold.** An answer, something saved or a
+  schedule that the AI wrote with what Family shares can hold Family's words. If you
+  choose people who may not have seen that, the sheet says so above the button: "This was
+  written with what Family shares. Work has not seen that." The button then reads **Share
+  with Work anyway**. It stays your decision, and nothing goes before you press it. The
+  same holds inside one group, when only some people there have seen what something was
+  written with. A button that shares in one press opens the sheet first then. Sovra cannot
+  say it for answers and saved work from before it kept this, or for a copy you saved
+  from **Groups → Shared**.
 - **One press only with one group.** **Share with my group** on a helper or a
   skill, **Share with <group>** on something saved, and the quick share on a saved
   detail are there when you are in one group. With more, **Share…** asks which
@@ -343,7 +352,8 @@ disk (`AuditEvent::Purged`).
   you wrote. With several groups the button is **Share with a group** and
   opens the list. The message goes to everyone in that group and the button
   becomes **✓ Shared with <group>**; if it could not be shared, the reason is
-  shown there. A message of at most 2,000 characters becomes a shared note.
+  shown there. An answer written with what not everyone in that group has seen opens the
+  share sheet instead, which says so. A message of at most 2,000 characters becomes a shared note.
   A longer one becomes a shared document titled with its first line, cut to
   59 characters plus an ellipsis when that line is longer than 60.
 

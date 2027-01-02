@@ -81,6 +81,10 @@ fn letter(id: &str, from: Option<FromGroup>) -> Artifact {
 }
 
 fn shared_letter(id: &str) -> ShareItem {
+    letter_from(id, None)
+}
+
+fn letter_from(id: &str, from: Option<FromGroup>) -> ShareItem {
     ShareItem::Artifact {
         title: "Letter".into(),
         kind: ArtifactKind::Document,
@@ -88,6 +92,7 @@ fn shared_letter(id: &str) -> ShareItem {
         content: "Dear all".into(),
         local_id: id.into(),
         new_version_of: None,
+        from,
     }
 }
 
@@ -97,6 +102,7 @@ fn the_trip(live: bool) -> ShareItem {
         name: "Summer trip".into(),
         about: "Two weeks by the sea".into(),
         live,
+        from: None,
     }
 }
 
@@ -105,6 +111,7 @@ fn a_reply(as_document: bool) -> ShareItem {
         message_id: "m1".into(),
         text: "The ferry leaves at nine.".into(),
         as_document,
+        from: None,
     }
 }
 
@@ -131,6 +138,7 @@ fn everything() -> Vec<(&'static str, ShareItem)> {
                     cadence: "Every day".into(),
                     prompt: "Say that the bins go out.".into(),
                 },
+                from: None,
             },
         ),
         ("a live project", the_trip(true)),
@@ -365,7 +373,7 @@ fn what_came_from_a_groups_chat_opens_on_that_group(cx: &mut TestAppContext) {
         let desk = Desk::open((1280., 900.), groups, cx);
         let saved = vec![letter("familys", Some(familys)), letter("mine", None)];
         desk.tell(Event::Artifacts(ArtifactEvent::Loaded(saved)), cx);
-        desk.share(shared_letter("familys"), cx);
+        desk.share(letter_from("familys", Some(familys)), cx);
         assert_eq!(desk.can_press_share(cx), opens_on_family);
         desk.click("share-sheet-submit", cx);
         let expected: &[(GroupId, Space)] = if opens_on_family {
@@ -421,14 +429,65 @@ fn another_group_starts_with_everyone_and_keeps_nobody_from_the_last(cx: &mut Te
     }
 }
 
+/// A one-time copy takes the instructions along, whoever in Family wrote them. What a live
+/// project sends is refused for Work before it comes to that.
 #[gpui_kit::test]
-fn choosing_a_group_fits_the_smallest_window_and_large_text(cx: &mut TestAppContext) {
-    for (width, height, scale) in [(640., 420., 100), (640., 420., 200), (2560., 1440., 100)] {
-        let desk = Desk::open((width, height), family_and_work(), cx);
+fn a_copy_of_a_project_says_whose_words_it_can_hold(cx: &mut TestAppContext) {
+    let mut familys = the_trip(false);
+    let ShareItem::Project { from, .. } = &mut familys else {
+        unreachable!()
+    };
+    *from = Some(FromGroup {
+        group: FAMILY,
+        seen_by: SeenBy::Everyone,
+    });
+    let desk = Desk::open((1280., 900.), family_and_work(), cx);
+    desk.share(familys, cx);
+    desk.click(("share-sheet-group", WORK_BUTTON), cx);
+    assert_eq!(
+        desk.label("share-sheet-not-seen", cx),
+        "This was written with what Family shares. Work has not seen that."
+    );
+    for (who, name) in [
+        ("share-sheet-person", "Dad"),
+        ("share-sheet-circle", "Legal"),
+    ] {
+        desk.click((who, 0usize), cx);
+        assert_eq!(
+            desk.label("share-sheet-not-seen", cx),
+            format!("This was written with what Family shares. {name} may not have seen that.")
+        );
+        assert_eq!(
+            desk.label("share-sheet-submit", cx),
+            format!("Share with {name} anyway")
+        );
+    }
+    desk.click("share-sheet-project-live", cx);
+    assert!(!desk.shows("share-sheet-not-seen", cx));
+    desk.click("share-sheet-project-snap", cx);
+    desk.click(("share-sheet-group", FAMILY_BUTTON), cx);
+    assert!(!desk.shows("share-sheet-not-seen", cx));
+    assert_eq!(desk.label("share-sheet-submit", cx), "Share");
+}
+
+const SIZES: [(f32, f32, u16); 3] = [(640., 420., 100), (640., 420., 200), (2560., 1440., 100)];
+
+impl Desk {
+    fn sized((width, height, scale): (f32, f32, u16), cx: &mut TestAppContext) -> Self {
+        let desk = Self::open((width, height), family_and_work(), cx);
         cx.update(|cx| design::set_interface_scale(InterfaceScale::from_percent(scale), cx));
-        desk.share(the_trip(true), cx);
+        desk
+    }
+
+    /// Everything is reached by scrolling down, and nothing is cut off.
+    fn all_in_reach(
+        &self,
+        (width, height, scale): (f32, f32, u16),
+        parts: &[gpui_kit::ElementId],
+        cx: &mut TestAppContext,
+    ) {
         let what = format!("{width}x{height}@{scale}");
-        desk.act(cx, |window, cx| {
+        self.act(cx, |window, cx| {
             let panel = window.find("group-share-sheet-panel").bounds();
             assert!(
                 panel.left() >= Pixels::ZERO
@@ -437,14 +496,7 @@ fn choosing_a_group_fits_the_smallest_window_and_large_text(cx: &mut TestAppCont
                     && panel.bottom() <= Pixels::from(height),
                 "{what}: {panel:?}"
             );
-            let parts: [gpui_kit::ElementId; 4] = [
-                ("share-sheet-group", WORK_BUTTON).into(),
-                ("share-sheet-group", FAMILY_BUTTON).into(),
-                "share-sheet-choose-group".into(),
-                "share-sheet-submit".into(),
-            ];
             for id in parts {
-                // Everything is reached by scrolling down, and nothing is cut off.
                 for _ in 0..40 {
                     if window.find(id.clone()).bounds().bottom() <= panel.bottom() {
                         break;
@@ -465,5 +517,45 @@ fn choosing_a_group_fits_the_smallest_window_and_large_text(cx: &mut TestAppCont
                 );
             }
         });
+    }
+}
+
+#[gpui_kit::test]
+fn choosing_a_group_fits_the_smallest_window_and_large_text(cx: &mut TestAppContext) {
+    for size in SIZES {
+        let desk = Desk::sized(size, cx);
+        desk.share(the_trip(true), cx);
+        let parts = [
+            ("share-sheet-group", WORK_BUTTON).into(),
+            ("share-sheet-group", FAMILY_BUTTON).into(),
+            "share-sheet-choose-group".into(),
+            "share-sheet-submit".into(),
+        ];
+        desk.all_in_reach(size, &parts, cx);
+    }
+}
+
+/// Also for the group with a name as long as one may be.
+#[gpui_kit::test]
+fn the_reason_and_the_button_fit_the_smallest_window_and_large_text(cx: &mut TestAppContext) {
+    let familys = FromGroup {
+        group: FAMILY,
+        seen_by: SeenBy::Everyone,
+    };
+    let long = "The people who look after the community garden behind the old mills by the river";
+    assert_eq!(long.chars().count(), 80);
+    for size in SIZES {
+        for name in ["Work", long] {
+            let desk = Desk::sized(size, cx);
+            let groups = vec![group(FAMILY, "Family", false), group(WORK, name, true)];
+            let known = Event::Group(Box::new(GroupEvent::Memberships(groups)));
+            desk.tell(known, cx);
+            desk.share(letter_from("familys", Some(familys)), cx);
+            desk.click(("share-sheet-group", WORK_BUTTON), cx);
+            let parts = ["share-sheet-not-seen".into(), "share-sheet-submit".into()];
+            desk.all_in_reach(size, &parts, cx);
+            desk.click("share-sheet-submit", cx);
+            assert_eq!(desk.went(), [(WORK, Space::Group)], "{size:?} {name}");
+        }
     }
 }

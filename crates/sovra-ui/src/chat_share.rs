@@ -9,12 +9,14 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, button::ButtonVariants
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 use sovra_core::Command;
+use sovra_core::chat_group::{FromGroup, ShareTo, Who};
 use sovra_core::group::{GroupCommand, GroupEvent, GroupId, GroupSummary, share_from_chat};
 
 use crate::design;
+use crate::group_share_sheet::ShareItem;
 use crate::models_view::caption;
 use crate::shell::Shell;
 
@@ -115,8 +117,8 @@ impl ChatShare {
         }
         let send = |group: GroupId| {
             let message = message.to_owned();
-            cx.listener(move |shell: &mut Shell, _, _, cx| {
-                shell.share_message_with_group(group, &message, cx);
+            cx.listener(move |shell: &mut Shell, _, window, cx| {
+                shell.share_message_with_group(group, &message, window, cx);
             })
         };
         let sheet_message = message.to_owned();
@@ -182,15 +184,13 @@ impl ChatShare {
                     if let Some(text) =
                         crate::chat_view::message_words(&shell.state, &sheet_message)
                     {
-                        shell.open_share_sheet(
-                            crate::group_share_sheet::ShareItem::ChatMessage {
-                                message_id: sheet_message.clone(),
-                                text,
-                                as_document: false,
-                            },
-                            window,
-                            cx,
-                        );
+                        let item = ShareItem::ChatMessage {
+                            message_id: sheet_message.clone(),
+                            text,
+                            as_document: false,
+                            from: shell.from_group_of(&sheet_message),
+                        };
+                        shell.open_share_sheet(item, window, cx);
                     }
                 })),
         );
@@ -211,17 +211,44 @@ impl ChatShare {
 
 impl Shell {
     /// Shares the chat message `message` with `group`: its words are looked up
-    /// now, as the reader sees them (without the hidden memory references).
+    /// now, as the reader sees them (without the hidden memory references). One that was
+    /// written with what not everyone there has seen opens the sheet, which says so.
     pub(crate) fn share_message_with_group(
         &mut self,
         group: GroupId,
         message: &str,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(text) = crate::chat_view::message_words(&self.state, message) else {
             return;
         };
+        let from = self.from_group_of(message);
+        let to = ShareTo {
+            group,
+            who: Who::Everyone,
+        };
+        if !to.have_seen(from) {
+            self.chat.share.choosing = None;
+            let item = ShareItem::ChatMessage {
+                message_id: message.to_owned(),
+                as_document: matches!(
+                    share_from_chat(&text, message),
+                    GroupCommand::ShareArtifact { .. }
+                ),
+                text,
+                from,
+            };
+            self.share_sheet.open_for(item, Some(to), window, cx);
+            return;
+        }
         self.share_with_group(group, message, &text, cx);
+    }
+
+    /// What the message can hold of a group.
+    fn from_group_of(&self, message: &str) -> Option<FromGroup> {
+        let index = (self.state.messages.iter()).rposition(|known| known.id == message)?;
+        self.state.from_group_at(index)
     }
 
     /// Sends one chat message to `group` and waits to hear it was saved there.

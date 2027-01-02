@@ -4,6 +4,7 @@ use super::*;
 use gpui_kit::FontWeight;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::popover::Popover;
+use sovra_core::projects::LiveItem;
 
 /// A menu open under its button. Only one of them is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -348,6 +349,7 @@ impl ProjectsView {
                             name: project.name.clone(),
                             about: project.about.clone(),
                             live: true,
+                            from: project.words_from(&LiveItem::About),
                         };
                         let _ = view.shell.update(cx, |shell, cx| {
                             shell.open_share_sheet(item, window, cx);

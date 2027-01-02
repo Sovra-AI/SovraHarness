@@ -20,6 +20,10 @@ use serde::{Deserialize, Serialize};
 use crate::group::{GroupId, Space};
 use crate::projects::{Project, ProjectBook};
 
+mod by_hand;
+
+pub use by_hand::{ShareTo, Who};
+
 /// What nobody's group is called wherever a chat shows its choice.
 pub const JUST_ME: &str = "Just me";
 

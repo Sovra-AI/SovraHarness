@@ -1728,6 +1728,7 @@ fn card(
                     let item = crate::group_share_sheet::ShareItem::Template {
                         label: skill.title.clone(),
                         template: as_template(skill),
+                        from: None,
                     };
                     shell.open_share_sheet(item, window, cx);
                 })),

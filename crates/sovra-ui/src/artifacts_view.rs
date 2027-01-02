@@ -35,6 +35,7 @@ use sovra_core::artifacts::{
     Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactFilter, ArtifactKind,
     ArtifactSort, ArtifactSource, Glance, GlanceLine, KINDS, glance,
 };
+use sovra_core::chat_group::{ShareTo, Who};
 use sovra_core::group::{
     DetailStatus, GroupCommand, GroupId, OpHash, SharedArtifact, SharingState, check_artifact,
     lineage_ids, sharing_state,
@@ -45,6 +46,7 @@ use sovra_core::{Command, LocalZone, Timestamp, format_relative_time};
 use crate::RuntimeClient;
 use crate::design::library::{LIBRARY, MOST_TILES};
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
+use crate::group_share_sheet::ShareItem;
 use crate::shell::Shell;
 use crate::workflow_panel::WorkflowApps;
 
@@ -706,12 +708,15 @@ impl ArtifactsView {
             .map(|artifact| artifact.id.clone())
     }
 
+    /// Shares it in one press. What was written with something these people may not have
+    /// seen opens the sheet instead, which says so.
     fn share_with_group(
         &mut self,
         artifact: &Artifact,
         version_of: Option<OpHash>,
         with: Option<&(sovra_core::group::PersonId, String)>,
         group: &GroupGlance,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.pending_share.is_some() || self.pending_withdraw.is_some() {
@@ -753,6 +758,20 @@ impl ArtifactsView {
                 None => sovra_core::group::Space::Group,
             }
         };
+        let from = artifact.source.from_group();
+        let to = (groups.my_person())
+            .and_then(|me| Who::of(space, &me))
+            .map(|who| ShareTo {
+                group: group.id,
+                who,
+            });
+        if from.is_some() && to.is_none_or(|to| !to.have_seen(from)) {
+            let item = Self::to_share(artifact, version_of);
+            shell.update(cx, |shell, cx| {
+                shell.share_sheet.open_for(item, to, window, cx);
+            });
+            return;
+        }
         let before = groups.artifacts.iter().map(|item| item.id).collect();
         let share = GroupCommand::ShareArtifact {
             title: artifact.title.clone(),
@@ -804,6 +823,19 @@ impl ArtifactsView {
                 Some("Sharing couldn't start. Your saved artifact is safe. Try again.".into());
         }
         cx.notify();
+    }
+
+    /// The artifact as the share sheet takes it.
+    fn to_share(artifact: &Artifact, new_version_of: Option<OpHash>) -> ShareItem {
+        ShareItem::Artifact {
+            title: artifact.title.clone(),
+            kind: artifact.kind,
+            language: artifact.language.clone(),
+            content: artifact.content.clone(),
+            local_id: artifact.id.clone(),
+            new_version_of,
+            from: artifact.source.from_group(),
+        }
     }
 
     fn keep_copy(&mut self, artifact: &SharedArtifact, cx: &mut Context<Self>) {
@@ -1712,22 +1744,15 @@ impl ArtifactsView {
                     SharingState::NotShared | SharingState::UpToDate => None,
                 };
                 let shared = artifact.clone();
-                let sheet_item = crate::group_share_sheet::ShareItem::Artifact {
-                    title: artifact.title.clone(),
-                    kind: artifact.kind,
-                    language: artifact.language.clone(),
-                    content: artifact.content.clone(),
-                    local_id: artifact.id.clone(),
-                    new_version_of: version_of,
-                };
+                let sheet_item = Self::to_share(artifact, version_of);
                 // Changes go back to the group that has it. Anything new goes to a group
                 // in one press only when there is no other group it could be for.
                 let one_press = (version_of.is_some() || group.only).then(|| {
                     design::calm_button("artifact-share-group", label, cx)
                         .disabled(self.pending_share.is_some() || self.pending_withdraw.is_some())
                         .icon(Icon::new(IconName::Users))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.share_with_group(&shared, version_of, None, &group, cx);
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.share_with_group(&shared, version_of, None, &group, window, cx);
                         }))
                 });
                 share_buttons = Some(

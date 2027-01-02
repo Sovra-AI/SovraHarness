@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{JoinedProject, Project, ProjectBook, ProjectError, SharedPlace, refuse};
 use crate::Timestamp;
+use crate::chat_group::{FromGroup, SeenBy};
 use crate::group::{
     ContentHash, GroupId, LiveProjectState, MAX_LIVE_BODY_BYTES, MAX_LIVE_DETAILS_CHARS,
     MAX_LIVE_TITLE_CHARS, MAX_PROJECT_UID_BYTES, OpHash, ProjectSyncBody, Space,
@@ -733,6 +734,18 @@ impl Project {
     pub fn may_read(&self, item: &LiveItem, space: &Space) -> bool {
         (self.from_others.iter())
             .all(|others| others.space == *space || !others.items.contains(item))
+    }
+
+    /// What a text in it can hold of a group when the person sends it by hand. Somebody
+    /// in the project's group can have written it, and those it was written for have
+    /// seen it.
+    pub fn words_from(&self, item: &LiveItem) -> Option<FromGroup> {
+        let seen_by = (self.from_others.iter())
+            .filter(|others| others.items.contains(item))
+            .fold(SeenBy::Everyone, |all, others| {
+                all.and(SeenBy::only(others.space))
+            });
+        FromGroup::of_project(self).map(|of| FromGroup { seen_by, ..of })
     }
 
     /// Whether anything in it that others wrote may not go to the people of `space`.
