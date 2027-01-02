@@ -1,22 +1,55 @@
-//! The conversation under the card: what the session in front was told and what
-//! it wrote, as compact rows. A run of steps is one row that opens; the request
-//! the card shows is not repeated here; what a command printed is never drawn.
+//! The conversation under the card, as the drawing's chat: every session of
+//! the project in time order, or the one in front alone.
 //!
-//! It is drawn from the session's live tail, which Sovra keeps for every
-//! session without opening it. Each session has its own reading place: someone
-//! who scrolled up is left there, someone at the end sees new lines.
+//! The session in front is read in full: what it wrote under its mark and its
+//! name, what the person told it as a bubble at the far side, a run of steps
+//! as one row that opens. Every other session is one line that shows it when
+//! pressed. The request the card shows is not repeated here; what a command
+//! printed is never drawn; a time stands only where one was recorded.
+//!
+//! The rows are `sovra_core::code::cockpit::timeline`, made again only when a
+//! conversation moved. Each session in front has its own reading place:
+//! someone who scrolled up is left there, someone at the end sees new lines.
+//! The rows themselves are drawn in `talk_rows.rs`.
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
 
 use super::*;
 use crate::code_view::agents::caption;
 use crate::code_view::panes::{TailLine, keep_place};
 use gpui_kit::component::button::ButtonVariants;
-use sovra_core::code::cockpit::{TalkRow, fold, steps_words, talk as texts};
-use sovra_core::code::tail::{StepState, TailEntry, TailKind, pane_markdown};
+use sovra_core::code::cockpit::{Row as Told, TalkRow, steps_words, talk as texts};
+use sovra_core::code::tail::{LiveTail, StepState, TailEntry, TailKind, pane_markdown};
 
-/// Rows of a conversation the Cockpit draws; the rest are in the full one.
+#[path = "talk_rows.rs"]
+mod draw;
+
+/// Rows of the session in front the Cockpit draws; the rest are in its full
+/// conversation.
 const MAX_ROWS: usize = 60;
+/// Lines of other sessions among them, the newest.
+const MAX_OTHERS: usize = 60;
+
+/// Whose conversation is shown: every session's, or the one in front alone.
+/// It is kept for the project it was chosen in.
+#[derive(Default)]
+pub(super) struct Chosen {
+    only: bool,
+    project: Option<String>,
+}
+
+/// What a session's rows were made from; they are made again when it differs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    only: bool,
+    /// Every conversation that is shown, as one number that moves when any of
+    /// them does.
+    revisions: u64,
+    tails: usize,
+    /// How the sessions are named.
+    seats: u64,
+}
 
 /// One session's conversation as the Cockpit keeps it between frames.
 pub(super) struct Talk {
@@ -27,8 +60,8 @@ pub(super) struct Talk {
     last_offset: gpui_kit::Pixels,
     /// The runs of steps that are open, by the number of their first step.
     open: BTreeSet<usize>,
-    /// The tail these rows were made from; they are made again when it moves.
-    revision: Option<u64>,
+    /// What these rows were made from.
+    stamp: Option<Stamp>,
     rows: Rc<[Row]>,
     /// Older entries are not drawn here.
     earlier: bool,
@@ -49,7 +82,7 @@ impl Default for Talk {
             follow: true,
             last_offset: gpui_kit::Pixels::ZERO,
             open: BTreeSet::new(),
-            revision: None,
+            stamp: None,
             rows: Rc::from(Vec::new()),
             earlier: false,
             loading: false,
@@ -63,15 +96,18 @@ impl Default for Talk {
 /// One row, ready to draw.
 #[derive(Clone)]
 enum Row {
-    /// A message, a reply, a note or a step that stands alone.
+    /// Of the session in front: a message, a reply, a note or a step that
+    /// stands alone.
     Line {
         line: TailLine,
         /// The person wrote it, not another session.
         you: bool,
         /// Only part of it is kept here.
         clipped: bool,
+        /// When, on the person's clock, if that was recorded.
+        at: Option<SharedString>,
     },
-    /// A run of steps that are over.
+    /// Of the session in front: a run of steps that are over.
     Steps {
         first: usize,
         /// "Took 11 steps · last: Ran npm test".
@@ -82,6 +118,21 @@ enum Row {
     },
     /// The step or question the card shows.
     Above,
+    /// Another session's entry, or run of steps, in one line.
+    Other {
+        session: String,
+        /// Its number among every entry, which names the row.
+        seq: u64,
+        engine: Option<String>,
+        /// "#5 dark-mode", or "You to #5 dark-mode".
+        who: SharedString,
+        /// "#5 Claude": who a press shows.
+        name: SharedString,
+        line: SharedString,
+        at: Option<SharedString>,
+    },
+    /// Words over the rows whose time was not recorded.
+    Divider(&'static str),
 }
 
 fn line_of(key: usize, entry: &TailEntry) -> TailLine {
@@ -90,6 +141,16 @@ fn line_of(key: usize, entry: &TailEntry) -> TailLine {
         kind: entry.kind,
         text: pane_markdown(entry.kind, &entry.words()).into(),
     }
+}
+
+/// How the sessions are named, as one number: a row of another session says
+/// its name, so the rows are made again when one changes.
+fn named(seats: &[Seat]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for seat in seats {
+        (&seat.id, &seat.who, &seat.title, &seat.engine).hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 impl CodeView {
@@ -115,9 +176,45 @@ impl CodeView {
                 .is_some_and(|room| waiting::more_below(&room.scroll, line))
     }
 
-    /// Brings the rows of `id`'s conversation up to date with its tail and
-    /// keeps its reader's place.
-    fn cockpit_sync_talk(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
+    /// Whether the conversation shows the session in front alone. Every
+    /// session is what a project starts with.
+    fn cockpit_only(&mut self) -> bool {
+        let chosen = &mut self.cockpit.chosen;
+        if chosen.project != self.cockpit.project {
+            *chosen = Chosen {
+                only: false,
+                project: self.cockpit.project.clone(),
+            };
+        }
+        chosen.only
+    }
+
+    /// Shows every session's conversation, or the one in front alone. Either
+    /// way the reader is at its end, where the newest row is.
+    fn cockpit_choose_only(&mut self, only: bool, cx: &mut Context<Self>) {
+        if self.cockpit_only() == only {
+            return;
+        }
+        self.cockpit.chosen.only = only;
+        if let Some(talk) = self
+            .cockpit_front()
+            .and_then(|front| self.cockpit.talks.get_mut(&front))
+        {
+            talk.follow = true;
+            talk.scroll.scroll_to_bottom();
+        }
+        cx.notify();
+    }
+
+    /// Brings the rows under the session in front up to date with every
+    /// conversation they are made from and keeps its reader's place.
+    fn cockpit_sync_talk(
+        &mut self,
+        id: &str,
+        seats: &[Seat],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let slack = design::tokens(cx)
             .layout
             .control_height
@@ -125,7 +222,9 @@ impl CodeView {
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
-        let state = &shell.read(cx).state.code;
+        let only = self.cockpit_only();
+        let app = &shell.read(cx).state;
+        let state = &app.code;
         let talk = self.cockpit.talks.entry(id.to_owned()).or_default();
         let tail = state.tails.get(id);
         let answers = tail.map_or(0, |tail| tail.peeks);
@@ -133,81 +232,147 @@ impl CodeView {
         talk.loading = state.wants_peek(id) || talk.again.is_some();
         talk.problem = tail.and_then(|tail| tail.problem.clone());
         keep_place(&talk.scroll, &mut talk.follow, &mut talk.last_offset, slack);
-        let revision = tail.map(sovra_core::code::tail::LiveTail::revision);
-        if talk.revision == revision && revision.is_some() {
-            return;
-        }
-        talk.revision = revision;
-        let Some(tail) = tail else {
-            talk.rows = Rc::from(Vec::new());
-            talk.earlier = false;
-            talk.latest = SharedString::default();
-            return;
+        // Alone, only its own conversation moves its rows; with every session
+        // any of them does.
+        let shown = |seat: &&Seat| !only || seat.id == id;
+        let moving = || {
+            seats
+                .iter()
+                .filter(shown)
+                .filter_map(|seat| state.tails.get(&seat.id))
         };
-        let dropped = tail.dropped();
-        let entries: Vec<&TailEntry> = tail.entries().collect();
-        let folded = fold(tail);
-        let skip = folded.len().saturating_sub(MAX_ROWS);
-        // Where each row's first entry stands among what the tail keeps.
-        let mut at = 0;
-        let mut rows = Vec::with_capacity(folded.len() - skip);
-        for (index, row) in folded.iter().enumerate() {
-            let here = at;
-            at += match row {
-                TalkRow::Entry(_) | TalkRow::WaitingAbove(_) => 1,
-                TalkRow::Steps { count, .. } => *count,
-            };
-            if index < skip {
-                continue;
-            }
-            rows.push(match row {
-                TalkRow::Entry(entry) => Row::Line {
-                    line: line_of(dropped + here, entry),
-                    you: entry.kind == TailKind::Message
-                        && !state.board.is_from_an_agent(&entry.text),
-                    clipped: entry.clipped,
-                },
-                TalkRow::Steps {
-                    first,
-                    count,
-                    last,
-                    failed,
-                } => Row::Steps {
-                    first: *first,
-                    words: steps_words(*count, last, *failed),
-                    steps: talk.open.contains(first).then(|| {
-                        entries
-                            .iter()
-                            .skip(here)
-                            .take(*count)
-                            .map(|step| {
-                                (
-                                    step.words().into(),
-                                    step.kind == TailKind::Step(StepState::Failed),
-                                )
-                            })
-                            .collect()
-                    }),
-                },
-                TalkRow::WaitingAbove(_) => Row::Above,
-            });
+        let stamp = tail.map(|_| Stamp {
+            only,
+            revisions: moving().fold(0, |sum, tail| sum.wrapping_add(tail.revision())),
+            tails: moving().count(),
+            seats: named(seats),
+        });
+        if talk.stamp == stamp && stamp.is_some() {
+            return;
         }
-        talk.latest = folded
+        talk.stamp = stamp;
+        let (told, left_out) = match (only, tail) {
+            (true, Some(tail)) => (rules::only(tail), 0),
+            (true, None) => (Vec::new(), 0),
+            (false, _) => {
+                let all = rules::timeline(&state.tails, seats, Some(id), MAX_OTHERS);
+                (all.rows, all.left_out)
+            }
+        };
+        let dropped = tail.map_or(0, LiveTail::dropped);
+        let entries: Vec<&TailEntry> = tail
+            .map(|tail| tail.entries().collect())
+            .unwrap_or_default();
+        let zone = app.local_zone.as_ref();
+        let time = |at: Option<Timestamp>| {
+            at.zip(zone)
+                .map(|(at, zone)| SharedString::from(rules::clock(at, zone)))
+        };
+        let own = told
             .iter()
-            .rev()
-            .find_map(|row| match row {
-                TalkRow::Entry(entry) => Some(entry.words()),
-                TalkRow::Steps {
-                    count,
-                    last,
-                    failed,
-                    ..
-                } => Some(steps_words(*count, last, *failed)),
-                TalkRow::WaitingAbove(_) => None,
-            })
-            .unwrap_or_default()
-            .into();
-        talk.earlier = skip > 0 || dropped > 0;
+            .filter(|row| matches!(row, Told::Own { .. }))
+            .count();
+        let skip = own.saturating_sub(MAX_ROWS);
+        // How many rows of the session in front were passed, and where the
+        // next one's first entry stands among what its tail keeps.
+        let (mut passed, mut here) = (0, 0);
+        // Said once, over the first row that has no time, if one is drawn.
+        let mut untimed = None;
+        let mut latest = None;
+        let mut rows = Vec::with_capacity(told.len().saturating_sub(skip));
+        for row in &told {
+            let (row, timed) = match row {
+                Told::Divider(words) => {
+                    untimed = Some(*words);
+                    continue;
+                }
+                Told::Other(other) => {
+                    // What came before the rows that are left out is left out
+                    // with them.
+                    if passed < skip {
+                        continue;
+                    }
+                    let tag = other.seat.tag();
+                    let row = Row::Other {
+                        session: other.seat.id.clone(),
+                        seq: other.seq,
+                        engine: other.seat.engine.clone(),
+                        who: if other.from_you {
+                            format!("You to {tag}").into()
+                        } else {
+                            tag.into()
+                        },
+                        name: other.seat.name.clone().into(),
+                        line: other.line.clone().into(),
+                        at: time(other.at),
+                    };
+                    (row, other.at.is_some())
+                }
+                Told::Own { row, at } => {
+                    let start = here;
+                    here += match row {
+                        TalkRow::Entry(_) | TalkRow::WaitingAbove(_) => 1,
+                        TalkRow::Steps { count, .. } => *count,
+                    };
+                    passed += 1;
+                    match row {
+                        TalkRow::Entry(entry) => latest = Some(entry.words()),
+                        TalkRow::Steps {
+                            count,
+                            last,
+                            failed,
+                            ..
+                        } => latest = Some(steps_words(*count, last, *failed)),
+                        TalkRow::WaitingAbove(_) => {}
+                    }
+                    if passed <= skip {
+                        continue;
+                    }
+                    let row = match row {
+                        TalkRow::Entry(entry) => Row::Line {
+                            line: line_of(dropped + start, entry),
+                            you: entry.kind == TailKind::Message
+                                && !state.board.is_from_an_agent(&entry.text),
+                            clipped: entry.clipped,
+                            at: time(*at),
+                        },
+                        TalkRow::Steps {
+                            first,
+                            count,
+                            last,
+                            failed,
+                        } => Row::Steps {
+                            first: *first,
+                            words: steps_words(*count, last, *failed),
+                            steps: talk.open.contains(first).then(|| {
+                                entries
+                                    .iter()
+                                    .skip(start)
+                                    .take(*count)
+                                    .map(|step| {
+                                        (
+                                            step.words().into(),
+                                            step.kind == TailKind::Step(StepState::Failed),
+                                        )
+                                    })
+                                    .collect()
+                            }),
+                        },
+                        TalkRow::WaitingAbove(_) => Row::Above,
+                    };
+                    (row, at.is_some())
+                }
+            };
+            if timed {
+                // From here on the rows are in time order.
+                untimed = None;
+            } else if let Some(words) = untimed.take() {
+                rows.push(Row::Divider(words));
+            }
+            rows.push(row);
+        }
+        talk.latest = latest.unwrap_or_default().into();
+        talk.earlier = skip > 0 || dropped > 0 || left_out > 0;
         talk.rows = Rc::from(rows);
     }
 
@@ -239,11 +404,12 @@ impl CodeView {
             talk.open.insert(first);
         }
         // Its rows are made again on the next frame.
-        talk.revision = None;
+        talk.stamp = None;
         cx.notify();
     }
 
-    /// The conversation of the session in front, under its heading.
+    /// The conversation under the card: its heading with the switch between
+    /// every session and the one in front, the rows, and who is next.
     ///
     /// Where the page has room the rows scroll in a room of their own, so the
     /// message box under them stays in reach. In a `low` room nothing is
@@ -251,42 +417,20 @@ impl CodeView {
     pub(super) fn cockpit_talk(
         &mut self,
         front: &Front,
+        shown: &Shown,
         low: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        self.cockpit_sync_talk(&front.id, window, cx);
+        self.cockpit_sync_talk(&front.id, &shown.seats, window, cx);
+        let only = self.cockpit_only();
         let talk = self.cockpit.talks.entry(front.id.clone()).or_default();
         let (rows, scroll) = (talk.rows.clone(), talk.scroll.clone());
         let (earlier, loading) = (talk.earlier, talk.loading);
         let (latest, problem) = (talk.latest.clone(), talk.problem.clone());
-        let heading = format!("Conversation · only {}", front.name);
-        let head = h_flex()
-            .id("code-cockpit-talk")
-            .test_support()
-            .role(Role::Heading)
-            .aria_label(heading)
-            .w_full()
-            .min_w_0()
-            .flex_shrink_0()
-            .items_center()
-            .gap(t.space.small)
-            .sovra_text(TextRole::Caption, cx)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child("Conversation"),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(t.text_secondary)
-                    .child(format!("only {}", front.name)),
-            );
-        let mut body = v_flex().w_full().min_w_0().gap(t.space.compact);
+        let head = Self::cockpit_talk_head(front, only, cx);
+        let mut body = v_flex().w_full().min_w_0().gap(t.cockpit.gap_small);
         if earlier {
             let id = front.id.clone();
             body = body.child(
@@ -319,7 +463,12 @@ impl CodeView {
                     ),
             );
         }
-        if loading && (rows.is_empty() || problem.is_some()) {
+        // Said of the session in front; lines of the others may stand under it.
+        let nothing = !rows.iter().any(|row| match row {
+            Row::Line { .. } | Row::Steps { .. } | Row::Above => true,
+            Row::Other { .. } | Row::Divider(_) => false,
+        });
+        if loading && (nothing || problem.is_some()) {
             body = body.child(
                 caption(texts::LOADING, cx)
                     .id("code-cockpit-talk-empty")
@@ -329,7 +478,7 @@ impl CodeView {
             );
         } else if let Some(problem) = problem {
             body = body.child(Self::cockpit_talk_problem(front, &problem, cx));
-        } else if rows.is_empty() {
+        } else if nothing {
             body = body.child(
                 caption(texts::NOTHING_SAID, cx)
                     .id("code-cockpit-talk-empty")
@@ -352,7 +501,8 @@ impl CodeView {
             .role(Role::Log)
             .aria_label(label)
             .child(
-                // Rows of one session never take the place of another's.
+                // Rows of one session in front never take the place of
+                // another's.
                 div()
                     .id(SharedString::from(format!(
                         "code-cockpit-talk-of-{}",
@@ -394,9 +544,10 @@ impl CodeView {
             .w_full()
             .min_w_0()
             .when(!low, gpui_kit::Styled::flex_1)
-            .gap(t.space.compact)
+            .gap(t.space.small)
             .child(head)
             .child(room)
+            .children(shown.next.as_ref().map(|next| Self::cockpit_next(next, cx)))
             .into_any_element()
     }
 
@@ -456,120 +607,12 @@ impl CodeView {
             )
             .into_any_element()
     }
-
-    fn cockpit_talk_row(front: &Front, row: &Row, cx: &mut Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
-        let session_id = front.id.as_str();
-        match row {
-            Row::Line { line, you, clipped } => v_flex()
-                .w_full()
-                .min_w_0()
-                // What is said is prose: on a wide page a line of it is no
-                // longer than one is read at, though the column is wider.
-                .max_w(t.chat.column_width)
-                .gap(t.space.hair)
-                .children(you.then(|| {
-                    div()
-                        .sovra_text(TextRole::Caption, cx)
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(t.text_secondary)
-                        .child("You")
-                }))
-                .child(Self::tail_line(line, cx))
-                .items_start()
-                .children(clipped.then(|| {
-                    // What names a way on is the way on: the rest of a long
-                    // reply is one press from the line that says it is cut.
-                    let id = session_id.to_owned();
-                    design::button(
-                        format!("code-cockpit-clipped-{}", line.key),
-                        texts::CLIPPED,
-                        cx,
-                    )
-                    .small()
-                    .ghost()
-                    .accessibility_label(format!(
-                        "{}. It opens the full conversation of {}",
-                        texts::CLIPPED,
-                        front.name
-                    ))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.open_agent(&id, cx);
-                    }))
-                }))
-                .into_any_element(),
-            Row::Steps {
-                first,
-                words,
-                steps,
-            } => {
-                let open = steps.is_some();
-                let (id, first) = (session_id.to_owned(), *first);
-                let fold = design::button(format!("code-cockpit-steps-{first}"), "", cx)
-                    .small()
-                    .ghost()
-                    .h_auto()
-                    .max_w_full()
-                    .icon(if open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .accessibility_label(format!(
-                        "{words}. {}",
-                        if open {
-                            "Hide the steps"
-                        } else {
-                            "Show the steps"
-                        }
-                    ))
-                    .toggled(open)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(t.text_secondary)
-                            .child(words.clone()),
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.cockpit_toggle_steps(&id, first, cx);
-                    }));
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .items_start()
-                    .gap(t.space.hair)
-                    .child(fold)
-                    .children(steps.as_ref().map(|steps| {
-                        v_flex()
-                            .id(SharedString::from(format!(
-                                "code-cockpit-steps-open-{first}"
-                            )))
-                            .test_support()
-                            .role(Role::List)
-                            .aria_label(format!("The steps: {}", steps.len()))
-                            .w_full()
-                            .min_w_0()
-                            .pl(t.space.medium)
-                            .gap(t.space.hair)
-                            .children(steps.iter().map(|(step, failed)| {
-                                caption(step.clone(), cx)
-                                    .when(*failed, |line| line.text_color(cx.theme().danger))
-                            }))
-                    }))
-                    .into_any_element()
-            }
-            Row::Above => caption(texts::WAITING_ABOVE, cx)
-                .id("code-cockpit-talk-above")
-                .test_support()
-                .role(Role::Note)
-                .aria_label(texts::WAITING_ABOVE)
-                .into_any_element(),
-        }
-    }
 }
 
 #[cfg(test)]
 #[path = "talk_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "talk_look_tests.rs"]
+mod look_tests;

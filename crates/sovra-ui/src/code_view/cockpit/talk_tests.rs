@@ -53,7 +53,8 @@ fn worked(shell: &Entity<Shell>, cx: &mut App) {
     );
 }
 
-/// The rows of `id`'s conversation as plain words.
+/// The rows of `id`'s own conversation as plain words, without the lines of
+/// other sessions that stand among them.
 fn rows(shell: &Entity<Shell>, id: &str, cx: &App) -> Vec<String> {
     let view = code(shell, cx);
     let view = view.read(cx);
@@ -62,11 +63,11 @@ fn rows(shell: &Entity<Shell>, id: &str, cx: &App) -> Vec<String> {
     };
     talk.rows
         .iter()
-        .map(|row| match row {
+        .filter_map(|row| match row {
             Row::Line { line, you, .. } => {
-                format!("{}{}", if *you { "You: " } else { "" }, line.text)
+                Some(format!("{}{}", if *you { "You: " } else { "" }, line.text))
             }
-            Row::Steps { words, steps, .. } => match steps {
+            Row::Steps { words, steps, .. } => Some(match steps {
                 Some(steps) => format!(
                     "{words} [{}]",
                     steps
@@ -76,10 +77,36 @@ fn rows(shell: &Entity<Shell>, id: &str, cx: &App) -> Vec<String> {
                         .join(" | ")
                 ),
                 None => words.clone(),
-            },
-            Row::Above => "above".to_owned(),
+            }),
+            Row::Above => Some("above".to_owned()),
+            Row::Other { .. } | Row::Divider(_) => None,
         })
         .collect()
+}
+
+/// Scrolls the conversation until `id` is inside its room, and the page until
+/// that is on it: the rows follow their end, so a row before it can stand
+/// above what the room shows, and under a tall card the room's own end can be
+/// below the page's.
+fn see(window: &mut Window, id: &'static str, cx: &mut App) {
+    for _ in 0..8 {
+        let room = window.find("code-cockpit-conversation").bounds();
+        let row = window.find(id).bounds();
+        let by = if row.top() < room.top() {
+            room.top() - row.top() + Pixels::from(8_u32)
+        } else if row.bottom() > room.bottom() {
+            room.bottom() - row.bottom() - Pixels::from(8_u32)
+        } else {
+            break;
+        };
+        window.scroll(
+            "code-cockpit-conversation",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(Pixels::ZERO, by)),
+            cx,
+        );
+        frames(window, cx);
+    }
+    message_tests::reveal(window, id, cx);
 }
 
 #[gpui_kit::test]
@@ -91,7 +118,7 @@ fn the_conversation_shows_compact_rows_and_no_console_output(cx: &mut TestAppCon
         assert_eq!(front(&shell, cx).as_deref(), Some("one"));
         assert_eq!(
             label(window, "code-cockpit-talk"),
-            "Conversation · only #1 Claude"
+            "Conversation · every session, in time order"
         );
         let shown = rows(&shell, "one", cx);
         assert_eq!(shown.len(), 5, "{shown:?}");
@@ -133,6 +160,7 @@ fn steps_fold_and_open(cx: &mut TestAppContext) {
             "{fold}"
         );
         assert!(window.try_find("code-cockpit-steps-open-2").is_none());
+        see(window, "code-cockpit-steps-2", cx);
         window.click("code-cockpit-steps-2", cx);
         frames(window, cx);
         assert_eq!(label(window, "code-cockpit-steps-open-2"), "The steps: 2");
@@ -144,6 +172,7 @@ fn steps_fold_and_open(cx: &mut TestAppContext) {
         happen(&shell, &[said("one", " And the build is green.")], cx);
         frames(window, cx);
         assert!(window.try_find("code-cockpit-steps-open-2").is_some());
+        see(window, "code-cockpit-steps-2", cx);
         window.click("code-cockpit-steps-2", cx);
         frames(window, cx);
         assert!(window.try_find("code-cockpit-steps-open-2").is_none());
@@ -332,6 +361,7 @@ fn a_reply_kept_only_in_part_opens_the_full_conversation(cx: &mut TestAppContext
             "{way}"
         );
         sent(&commands);
+        see(window, "code-cockpit-clipped-1", cx);
         window.click("code-cockpit-clipped-1", cx);
         assert_eq!(
             sent(&commands),
