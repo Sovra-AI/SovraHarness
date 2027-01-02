@@ -45,7 +45,7 @@
       }
     },
     {
-      "target": "2c35e821dcffafa1",
+      "target": "624574379ddb692c",
       "visible": true,
       "bounds": {
         "x": 0.0,
@@ -77,7 +77,7 @@
       }
     },
     {
-      "target": "87bf8c7d555e5eae",
+      "target": "4b3a0659f7245941",
       "label": "Collapse sidebar",
       "role": "Button",
       "visible": true,
@@ -123,7 +123,7 @@
       }
     },
     {
-      "target": "158892fa5873a61f",
+      "target": "9bfab893ab98bafe",
       "label": "Start a fresh conversation",
       "role": "Button",
       "visible": true,
@@ -135,7 +135,7 @@
       }
     },
     {
-      "target": "efccf13ebc3fd723",
+      "target": "a264e31fc579e78b",
       "label": "Chat",
       "role": "Button",
       "visible": true,
@@ -148,7 +148,7 @@
       }
     },
     {
-      "target": "0741c543e99f7db4",
+      "target": "12b8de3e352cb0e7",
       "label": "Sidebar navigation",
       "role": "ScrollView",
       "visible": true,
@@ -160,7 +160,7 @@
       }
     },
     {
-      "target": "4e81a4e4721c2c6e",
+      "target": "814c31ff2c687590",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -170,7 +170,7 @@
       }
     },
     {
-      "target": "fda678626ec8980b",
+      "target": "fb304ad254220497",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -190,7 +190,7 @@
       }
     },
     {
-      "target": "eeec23d5c926a340",
+      "target": "20c3887990fa326f",
       "label": "Projects",
       "role": "Button",
       "visible": true,
@@ -203,7 +203,7 @@
       }
     },
     {
-      "target": "ac5ca32aea8ddab4",
+      "target": "fa11f35f5f5c052c",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -213,7 +213,7 @@
       }
     },
     {
-      "target": "35a0c327db42392c",
+      "target": "9a009f50dc502a67",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -245,7 +245,7 @@
       }
     },
     {
-      "target": "b00c1d5add2c36e0",
+      "target": "8497059561db289c",
       "label": "Code",
       "role": "Button",
       "visible": true,
@@ -258,7 +258,7 @@
       }
     },
     {
-      "target": "61a77c8a31ffabc0",
+      "target": "90d81538fd7ede7b",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -268,7 +268,7 @@
       }
     },
     {
-      "target": "f4de28c106c7cdc7",
+      "target": "9e90fd72dec1bcdf",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -278,7 +278,7 @@
       }
     },
     {
-      "target": "acb2bc775fb52d90",
+      "target": "9aec412118143353",
       "label": "Skills",
       "role": "Button",
       "visible": true,
@@ -291,7 +291,7 @@
       }
     },
     {
-      "target": "6be229eba95b7a48",
+      "target": "6746acf860e14574",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -301,7 +301,7 @@
       }
     },
     {
-      "target": "b2d2eab97ba057d2",
+      "target": "83879a93bc0c401c",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -311,7 +311,7 @@
       }
     },
     {
-      "target": "ed3d2adfaf9a5572",
+      "target": "491075da78794df7",
       "label": "Plugins",
       "role": "Button",
       "visible": true,
@@ -324,7 +324,7 @@
       }
     },
     {
-      "target": "f96d22bba127557d",
+      "target": "71f4ac7f1243e423",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -334,7 +334,7 @@
       }
     },
     {
-      "target": "fb57248297144b21",
+      "target": "17d4798426a5527c",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -344,7 +344,7 @@
       }
     },
     {
-      "target": "d5ca61f7d6d395bd",
+      "target": "7d031f023776ff46",
       "label": "Team",
       "role": "Button",
       "visible": true,
@@ -357,7 +357,7 @@
       }
     },
     {
-      "target": "de5d4a82d1802dd2",
+      "target": "897c6d885363c059",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -367,7 +367,7 @@
       }
     },
     {
-      "target": "cb9bdd73908bdac6",
+      "target": "8d46e1cc98250264",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -377,7 +377,7 @@
       }
     },
     {
-      "target": "7580cf50f4480a94",
+      "target": "df43b8e9f77c4d07",
       "visible": true,
       "bounds": {
         "x": 384.0,
@@ -387,7 +387,7 @@
       }
     },
     {
-      "target": "fc5a1c7dbc35dbb8",
+      "target": "5410bc1a56279784",
       "visible": true,
       "bounds": {
         "x": 384.0,
@@ -397,7 +397,7 @@
       }
     },
     {
-      "target": "16463d58dd580a41",
+      "target": "5398412bbbc38e6f",
       "label": "How long your chat AI thinks",
       "role": "Heading",
       "visible": true,
@@ -409,7 +409,7 @@
       }
     },
     {
-      "target": "0e0cae98586ced87",
+      "target": "5c94bfdc7bfbc52b",
       "label": "Artifacts",
       "role": "Button",
       "visible": true,
@@ -422,7 +422,7 @@
       }
     },
     {
-      "target": "7267b101c5152c0f",
+      "target": "b34a797390fc7985",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -432,7 +432,7 @@
       }
     },
     {
-      "target": "0df0f0cf3e391089",
+      "target": "9dcbf998fda71911",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -442,7 +442,7 @@
       }
     },
     {
-      "target": "d1462a21cc821be1",
+      "target": "1873367e05312f8b",
       "label": "More thinking gives steadier answers to hard questions, but is slower and costs more.",
       "visible": true,
       "bounds": {
@@ -453,7 +453,7 @@
       }
     },
     {
-      "target": "61618084125e3ed9",
+      "target": "027c4f3c5e9542bd",
       "label": "Schedules",
       "role": "Button",
       "visible": true,
@@ -466,7 +466,7 @@
       }
     },
     {
-      "target": "84b399840446b0cc",
+      "target": "7e3c5f8015264ff8",
       "label": "2",
       "visible": true,
       "bounds": {
@@ -477,7 +477,7 @@
       }
     },
     {
-      "target": "7b1d3182992980c6",
+      "target": "01dd61e8d1888924",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -487,7 +487,7 @@
       }
     },
     {
-      "target": "0029684e8626123a",
+      "target": "f9e634d3290d6926",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -497,7 +497,7 @@
       }
     },
     {
-      "target": "366cb6b11afae95d",
+      "target": "8b4f3a2409741578",
       "visible": true,
       "bounds": {
         "x": 401.0,
@@ -507,7 +507,7 @@
       }
     },
     {
-      "target": "4d2025953d0c0b0f",
+      "target": "980d54ffd823b557",
       "label": "Chat AI thinking: AI decides",
       "role": "ComboBox",
       "visible": true,
@@ -520,7 +520,7 @@
       }
     },
     {
-      "target": "fb34ac26513b8fcb",
+      "target": "79bc31ca1fa4e526",
       "label": "Workflows",
       "role": "Button",
       "visible": true,
@@ -533,7 +533,7 @@
       }
     },
     {
-      "target": "e5587d38b6d65b06",
+      "target": "727489010766a769",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -543,7 +543,7 @@
       }
     },
     {
-      "target": "2139aca991589b40",
+      "target": "1b27e2a32381bee6",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -553,7 +553,7 @@
       }
     },
     {
-      "target": "27ee2bec21707e5c",
+      "target": "698bba22721f8373",
       "label": "Groups",
       "role": "Button",
       "visible": true,
@@ -566,7 +566,7 @@
       }
     },
     {
-      "target": "4eb03def68bc09ee",
+      "target": "db0740f5c0959f0a",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -576,7 +576,7 @@
       }
     },
     {
-      "target": "4133ca484ab8858e",
+      "target": "a68253902a552a4d",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -586,7 +586,7 @@
       }
     },
     {
-      "target": "161d4a7437a1fdee",
+      "target": "1d4dc8705ec38e16",
       "label": "Use the AI's own setting.",
       "visible": true,
       "bounds": {
@@ -597,7 +597,7 @@
       }
     },
     {
-      "target": "83ca75da1b59922f",
+      "target": "454eced1d7cdc0e4",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -607,7 +607,7 @@
       }
     },
     {
-      "target": "ebd81e58b2060134",
+      "target": "b4b873077bd1a597",
       "label": "Models",
       "role": "Button",
       "visible": true,
@@ -620,7 +620,7 @@
       }
     },
     {
-      "target": "9421df00a877df19",
+      "target": "f6fcd2ef2b3e6cbc",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -630,7 +630,7 @@
       }
     },
     {
-      "target": "0bac9d0d6c701e52",
+      "target": "c5e499166f9dd2a3",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -640,7 +640,7 @@
       }
     },
     {
-      "target": "09dd77101f36128a",
+      "target": "f65861486ec74bf5",
       "visible": true,
       "bounds": {
         "x": 384.0,
@@ -650,7 +650,7 @@
       }
     },
     {
-      "target": "f85ad45a656df6a5",
+      "target": "17a80c6bab2ac33d",
       "label": "Choose an AI by how hard the question is",
       "role": "Switch",
       "visible": true,
@@ -664,7 +664,7 @@
       }
     },
     {
-      "target": "f8e1903b067c8b68",
+      "target": "200066ab22f6bab6",
       "label": "Training",
       "role": "Button",
       "visible": true,
@@ -677,7 +677,7 @@
       }
     },
     {
-      "target": "30d183debda8c140",
+      "target": "6d0c34d4ed5564e9",
       "label": "Choose a chat AI first.",
       "visible": true,
       "bounds": {
@@ -688,7 +688,7 @@
       }
     },
     {
-      "target": "8a8570988287a9e5",
+      "target": "4c37807a4c7fe0c8",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -698,7 +698,7 @@
       }
     },
     {
-      "target": "b6fcf4f06303a7ae",
+      "target": "896eb05a0a5d821d",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -708,7 +708,7 @@
       }
     },
     {
-      "target": "83eb0165ff915097",
+      "target": "faa055314c5464e0",
       "label": "Knowledge",
       "role": "Button",
       "visible": true,
@@ -721,7 +721,7 @@
       }
     },
     {
-      "target": "bdd46f0a07684cc6",
+      "target": "2a348c286d78489a",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -731,7 +731,7 @@
       }
     },
     {
-      "target": "136fb55b2287d2fb",
+      "target": "c1359ff475a128d3",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -741,7 +741,7 @@
       }
     },
     {
-      "target": "a1afece3a4c44910",
+      "target": "1c121b632f025250",
       "visible": true,
       "bounds": {
         "x": 384.0,
@@ -751,7 +751,7 @@
       }
     },
     {
-      "target": "c9dc3dc59689a666",
+      "target": "651d6b0633df46c2",
       "visible": true,
       "bounds": {
         "x": 384.0,
@@ -761,7 +761,7 @@
       }
     },
     {
-      "target": "1fae46733dfb2489",
+      "target": "1e91fb7283d63150",
       "visible": true,
       "bounds": {
         "x": 642.5,
@@ -771,7 +771,7 @@
       }
     },
     {
-      "target": "5b81936c136ec4aa",
+      "target": "489b3760db428d15",
       "visible": true,
       "bounds": {
         "x": 901.5,
@@ -781,7 +781,7 @@
       }
     },
     {
-      "target": "6489b76530e89ff8",
+      "target": "b0674e547a9543c8",
       "label": "Connections",
       "role": "Button",
       "visible": true,
@@ -794,7 +794,7 @@
       }
     },
     {
-      "target": "b23195557ebaa356",
+      "target": "2d7954b48150294b",
       "label": "Simple questions",
       "role": "Heading",
       "visible": true,
@@ -806,7 +806,7 @@
       }
     },
     {
-      "target": "b8d66537a7d09cd6",
+      "target": "7b0958f6ffd91f1c",
       "label": "Medium questions",
       "role": "Heading",
       "visible": true,
@@ -818,7 +818,7 @@
       }
     },
     {
-      "target": "5851046accf483e6",
+      "target": "090abed4e50a3bf0",
       "label": "Complex questions",
       "role": "Heading",
       "visible": true,
@@ -830,7 +830,7 @@
       }
     },
     {
-      "target": "6b4a834d61894bc1",
+      "target": "7c16d4d07cb4ef77",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -840,7 +840,7 @@
       }
     },
     {
-      "target": "7fd37291a33424fb",
+      "target": "6472e09202c53264",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -850,7 +850,7 @@
       }
     },
     {
-      "target": "0f82fdc483abe14e",
+      "target": "8f40f7855c88dc28",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -860,7 +860,7 @@
       }
     },
     {
-      "target": "4eb51475dd4d342a",
+      "target": "76900f8c539db5a1",
       "visible": true,
       "bounds": {
         "x": 33.0,
@@ -870,7 +870,7 @@
       }
     },
     {
-      "target": "7499cf525b1303e4",
+      "target": "10d72e3d8b56346f",
       "label": "Greetings, quick facts, short rewrites.",
       "visible": true,
       "bounds": {
@@ -881,7 +881,7 @@
       }
     },
     {
-      "target": "8f945c7119e83a32",
+      "target": "3d683cf6516b9f7e",
       "label": "Emails, summaries, explanations, everyday help.",
       "visible": true,
       "bounds": {
@@ -892,7 +892,7 @@
       }
     },
     {
-      "target": "9bd3ddb94a1f37be",
+      "target": "43309fdbc464c7c4",
       "label": "Code, maths, plans, research and long multi-step work.",
       "visible": true,
       "bounds": {
@@ -903,7 +903,7 @@
       }
     },
     {
-      "target": "7fd393542b5aaeb1",
+      "target": "0af0971574357019",
       "label": "Search chats",
       "role": "TextInput",
       "visible": true,
@@ -915,7 +915,7 @@
       }
     },
     {
-      "target": "e347815b5ec3d3a9",
+      "target": "183affb8add964c3",
       "label": "Filter conversations",
       "role": "RadioGroup",
       "visible": true,
@@ -927,7 +927,7 @@
       }
     },
     {
-      "target": "42c27d86ff0c1c3b",
+      "target": "b5813f51f0f2b207",
       "label": "Chats",
       "role": "Button",
       "visible": true,
@@ -939,7 +939,7 @@
       }
     },
     {
-      "target": "d2248b3edfcf9442",
+      "target": "6cf8fb9486317b98",
       "label": "Scheduled",
       "role": "Button",
       "visible": true,
@@ -951,7 +951,7 @@
       }
     },
     {
-      "target": "ab8fcc490a29259a",
+      "target": "00a3a6348220bcc3",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -961,7 +961,7 @@
       }
     },
     {
-      "target": "fa0a9ff79a66a136",
+      "target": "747a9ac1d4a35b1c",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -971,7 +971,7 @@
       }
     },
     {
-      "target": "f440612181b65970",
+      "target": "166c6d3382ac9bea",
       "visible": true,
       "bounds": {
         "x": 401.0,
@@ -981,7 +981,7 @@
       }
     },
     {
-      "target": "f6ca23fb10e88dda",
+      "target": "12b212321dfff7f3",
       "label": "AI for simple questions: Use my chat AI",
       "role": "ComboBox",
       "visible": true,
@@ -994,7 +994,7 @@
       }
     },
     {
-      "target": "29d1549c95259a3c",
+      "target": "994146fff61239d7",
       "visible": true,
       "bounds": {
         "x": 659.5,
@@ -1004,7 +1004,7 @@
       }
     },
     {
-      "target": "dd0bd2762af02f24",
+      "target": "59f0eab14ac0d0ee",
       "label": "AI for medium questions: Use my chat AI",
       "role": "ComboBox",
       "visible": true,
@@ -1017,7 +1017,7 @@
       }
     },
     {
-      "target": "15a4d439fc65edf9",
+      "target": "c06696ef2f09e92a",
       "visible": true,
       "bounds": {
         "x": 918.5,
@@ -1027,7 +1027,7 @@
       }
     },
     {
-      "target": "277506e82be79831",
+      "target": "e787dc9f6fa230e2",
       "label": "AI for complex questions: Use my chat AI",
       "role": "ComboBox",
       "visible": true,
@@ -1040,7 +1040,7 @@
       }
     },
     {
-      "target": "7352632677f75fae",
+      "target": "47214e6b43e5a5d6",
       "visible": true,
       "bounds": {
         "x": 401.0,
@@ -1050,7 +1050,7 @@
       }
     },
     {
-      "target": "d8654925892f1241",
+      "target": "13f0c414e752ede1",
       "label": "Thinking for simple questions: No thinking",
       "role": "ComboBox",
       "visible": true,
@@ -1063,7 +1063,7 @@
       }
     },
     {
-      "target": "f0b85df058f9277a",
+      "target": "e2562b4b47ab5e8d",
       "visible": true,
       "bounds": {
         "x": 659.5,
@@ -1073,7 +1073,7 @@
       }
     },
     {
-      "target": "b17edcb012cf2518",
+      "target": "ecdb36c58af77f49",
       "label": "Thinking for medium questions: AI decides",
       "role": "ComboBox",
       "visible": true,
@@ -1086,7 +1086,7 @@
       }
     },
     {
-      "target": "2087d54c722de1b9",
+      "target": "042917d9c01b87fa",
       "visible": true,
       "bounds": {
         "x": 918.5,
@@ -1096,7 +1096,7 @@
       }
     },
     {
-      "target": "69ab2ab025ce7ca1",
+      "target": "5533423c7ba84557",
       "label": "Thinking for complex questions: Think hard",
       "role": "ComboBox",
       "visible": true,
@@ -1109,7 +1109,7 @@
       }
     },
     {
-      "target": "4dabb3a429fcd8f2",
+      "target": "d4e40057c6a85bdb",
       "label": "Fastest and cheapest. Best for chat and simple facts.",
       "visible": true,
       "bounds": {
@@ -1120,7 +1120,7 @@
       }
     },
     {
-      "target": "7c2cfbe4985a978c",
+      "target": "bf41f02b9c4a63e2",
       "label": "Use the AI's own setting.",
       "visible": true,
       "bounds": {
@@ -1131,7 +1131,7 @@
       }
     },
     {
-      "target": "a1fd7f2ff66884e8",
+      "target": "0742c2e45fe09ea3",
       "label": "Slower and costs more. Better at plans, code and maths.",
       "visible": true,
       "bounds": {
@@ -1142,7 +1142,7 @@
       }
     },
     {
-      "target": "ec973e3c540ca721",
+      "target": "b03a6b0a5319d41b",
       "label": "Take a guided tour",
       "role": "Button",
       "visible": true,
@@ -1154,7 +1154,7 @@
       }
     },
     {
-      "target": "d7f543863d35d352",
+      "target": "82ec98eb95aa7f57",
       "label": "Account & security",
       "role": "Button",
       "visible": true,
@@ -1231,7 +1231,7 @@
       }
     },
     {
-      "target": "49862b451b07f967",
+      "target": "c03eff81f895bd10",
       "label": "Settings",
       "role": "Button",
       "visible": false,
@@ -1244,7 +1244,7 @@
       }
     },
     {
-      "target": "bad1d197f9b50899",
+      "target": "c1c1e61f843d460b",
       "visible": false,
       "bounds": {
         "x": 38.0,
@@ -1254,7 +1254,7 @@
       }
     },
     {
-      "target": "fa08933e4127e1d0",
+      "target": "98d241dbea202ae8",
       "visible": false,
       "bounds": {
         "x": 16.0,
@@ -1363,6 +1363,6 @@
     }
   ],
   "code_session": null,
-  "revision": "f9b4632f3f7a1f2a",
-  "view": "666e812cf4fa55b0"
+  "revision": "8085615bc61fd298",
+  "view": "3ead14dac3a1293a"
 }
