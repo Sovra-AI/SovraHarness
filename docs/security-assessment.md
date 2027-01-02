@@ -620,7 +620,14 @@ that a button, place, choice or form of a marked answer sent, has that mark too
 as user evidence. `WorkspaceState::put_in_the_box` keeps the mark of words that stand in a
 chat's message box. When such words go to another chat (a message that names a project, a
 workflow asked for beside files, a new chat with helpers), `mark_of_sent` gives the mark they
-take along, and `project_takes_words_of` refuses a project of another group. A request that goes
+take along. `new_chat_takes_words_of` refuses a new chat for another group, for `@Project`, notes
+for a project and workflows asked for beside files; a new chat with helpers is for no group.
+`keep_not_typed` forgets such words once the box no longer holds them as they were, apart from
+spaces and line ends. So changing one letter makes them the person's own, and text before or after them does
+not. A chat that is moved into another group's project later is not refused: its answers keep
+their mark, and `may_read` leaves them out there. A chat that Sovra opens for a workflow asked
+for beside files takes over the choice of the chat it came from (`start_project_chat_for`,
+`start_new_chat_for`), and **Just me** holds for `@Project` as well. A request that goes
 from a chat to Code leaves marked messages out (`crates/sovra-core/src/workspace/for_code.rs`),
 because its folder is chosen afterwards and can belong to another group. Only the kind of board
 on an offer goes along. `starting_nothing` puts a leading `!command` or `/command`, and every
