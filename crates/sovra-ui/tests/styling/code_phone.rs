@@ -332,6 +332,32 @@ impl Desk {
         self.look(cx)
     }
 
+    /// The phone presses a control that only works at the computer. Returns what the
+    /// phone is told.
+    fn refused(&mut self, cx: &mut TestAppContext, role: &str, label: &str) -> String {
+        let view = self.look(cx);
+        let control = found(&view, role, label)
+            .unwrap_or_else(|| panic!("no visible {role} named {label:?}: {}", names(&view)));
+        let target = control["target"].as_str().expect("a target").to_owned();
+        let failure = self
+            .phone(cx, view["revision"].as_str(), UiRequest::Click { target })
+            .expect_err("this takes the person at the computer");
+        assert_eq!(failure.code, ErrorCode::InvalidRequest);
+        settle(cx);
+        failure.message
+    }
+
+    /// The person presses a control at the computer itself.
+    fn here(&self, cx: &mut TestAppContext, id: &str) {
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(gpui_kit::SharedString::from(id.to_owned()), cx);
+            window.render_frame(cx);
+        })
+        .expect("the window is open");
+        settle(cx);
+    }
+
     /// Every Code command sent so far, in order. The Files pane's own requests for a
     /// folder's entries are left out.
     pub(super) fn sent(&mut self) -> Vec<CodeCommand> {
@@ -1801,5 +1827,174 @@ fn a_phone_changes_the_chat_and_code_model_by_pressing_its_name(cx: &mut TestApp
             .sent()
             .iter()
             .any(|command| matches!(command, CodeCommand::SetModel { .. }))
+    );
+}
+
+/// A copy of the garden project whose work is ready to be brought in, in a window tall
+/// enough for the whole question before a starting point.
+fn ready_copy(cx: &mut TestAppContext) -> Desk {
+    let mut desk = Desk::open(cx, 1280., 1600.);
+    cx.update_window(desk.window, |_, window, cx| {
+        desk.shell.update(cx, |shell, cx| {
+            shell.select_tab(sovra_core::NavTab::Code, cx);
+        });
+        window.render_frame(cx);
+    })
+    .expect("the window is open");
+    settle(cx);
+    let garden = project("garden", "Garden site", "/Users/sam/Projects/garden-site");
+    let copy = CodeSessionSummary {
+        number: Some(3),
+        worktree_root: Some("/Users/sam/Projects/garden-copy".into()),
+        project: Some(garden.folder.clone()),
+        ..project(
+            "photos",
+            "Add a photo page",
+            "/Users/sam/Projects/garden-copy",
+        )
+    };
+    desk.load(cx, &[copy, garden]);
+    desk
+}
+
+/// A file with something like a password in it goes into the project only after a yes at
+/// the computer. A phone that controls the window is told so, whether it presses the
+/// offer or the yes of a question that is open there already.
+#[gpui_kit::test]
+fn a_phone_cannot_bring_in_or_save_a_file_with_a_password_in_it(cx: &mut TestAppContext) {
+    use sovra_core::code::bring_in::{Blocked, PASSWORD_AT_THE_COMPUTER};
+    let secret = vec!["config.js".to_owned()];
+    for (blocked, offer, yes, control, sent) in [
+        (
+            Blocked::Secret {
+                files: secret.clone(),
+            },
+            "Bring in the work of Add a photo page anyway",
+            "Bring in the work of Add a photo page, with the files named above",
+            "code-bring-anyway",
+            CodeCommand::BringIn {
+                session_id: "photos".into(),
+                include: secret.clone(),
+            },
+        ),
+        (
+            Blocked::Unsaved {
+                files: secret.clone(),
+                secret: secret.clone(),
+            },
+            "Save the project's unsaved changes so the work of Add a photo page can be brought in",
+            "Save these changes in the project, for Add a photo page",
+            "code-save-project",
+            CodeCommand::SaveProjectChanges {
+                session_id: "photos".into(),
+                files: secret.clone(),
+                secret,
+            },
+        ),
+    ] {
+        let mut desk = ready_copy(cx);
+        desk.code(
+            cx,
+            CodeEvent::NotBroughtIn {
+                session_id: "photos".into(),
+                blocked,
+            },
+        );
+        let _ = desk.sent();
+        assert_eq!(desk.refused(cx, "Button", offer), PASSWORD_AT_THE_COMPUTER);
+        // The person opened the question at the computer. The phone cannot answer it.
+        desk.here(cx, &format!("{control}-open-photos"));
+        assert_eq!(desk.refused(cx, "Button", yes), PASSWORD_AT_THE_COMPUTER);
+        assert_eq!(desk.sent(), Vec::<CodeCommand>::new());
+        desk.here(cx, &format!("{control}-confirm-open-photos"));
+        assert_eq!(desk.sent(), [sent]);
+    }
+
+    // Changes without one can still be saved from the phone, after the same question.
+    let mut desk = ready_copy(cx);
+    desk.code(
+        cx,
+        CodeEvent::NotBroughtIn {
+            session_id: "photos".into(),
+            blocked: Blocked::Unsaved {
+                files: vec!["README.md".into()],
+                secret: Vec::new(),
+            },
+        },
+    );
+    let _ = desk.sent();
+    desk.press(
+        cx,
+        "Button",
+        "Save the project's unsaved changes so the work of Add a photo page can be brought in",
+    );
+    desk.press(
+        cx,
+        "Button",
+        "Save these changes in the project, for Add a photo page",
+    );
+    assert!(matches!(
+        desk.sent().as_slice(),
+        [CodeCommand::SaveProjectChanges { secret, .. }] if secret.is_empty()
+    ));
+}
+
+/// The first saved state of a folder is the computer's to give too, with its ticks for
+/// files that hold something like a password. The question stays open there.
+#[gpui_kit::test]
+fn a_phone_cannot_save_a_starting_point_or_tick_a_file_into_it(cx: &mut TestAppContext) {
+    use sovra_core::code::{
+        AgentStart,
+        bring_in::PASSWORD_AT_THE_COMPUTER,
+        starting_point::{Agreed, SAVE_AT_THE_COMPUTER, StartingPoint, question},
+    };
+    let start = |starting_point| AgentStart {
+        name: None,
+        create_folder: false,
+        feature: None,
+        folder: "/Users/sam/Projects/garden-site".into(),
+        prompt: "Add a photo page".into(),
+        engine: None,
+        mode: PermissionMode::Manual,
+        own_copy: true,
+        starting_point,
+        surface: sovra_core::code::Surface::Transcript,
+        engine_model: None,
+    };
+    let mut desk = ready_copy(cx);
+    desk.code(
+        cx,
+        CodeEvent::StartingPointNeeded {
+            start: start(StartingPoint::Ask),
+            files: 12,
+            private: 0,
+            secret: vec!["config.js".into()],
+        },
+    );
+    let _ = desk.sent();
+    assert_eq!(
+        desk.refused(cx, "CheckBox", "Include config.js anyway"),
+        PASSWORD_AT_THE_COMPUTER
+    );
+    assert_eq!(
+        desk.refused(cx, "Button", "Save a starting point"),
+        SAVE_AT_THE_COMPUTER
+    );
+    assert_eq!(desk.sent(), Vec::<CodeCommand>::new());
+    let open = desk.look(cx);
+    assert!(
+        has(&open, "Heading", &question(12)),
+        "the question is still open, without the file: {}",
+        names(&open)
+    );
+    desk.here(cx, "code-new-agent-answer-save");
+    assert_eq!(
+        desk.sent(),
+        [CodeCommand::StartAgent(start(StartingPoint::Save(
+            Agreed {
+                left_out: vec!["config.js".into()],
+                included: Vec::new(),
+            }
+        )))]
     );
 }

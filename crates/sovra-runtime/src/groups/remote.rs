@@ -82,6 +82,18 @@ async fn find_group(host: &Arc<Host>, group_hex: &str) -> Result<Arc<Groups>, St
     Err("This computer isn't in that group.".into())
 }
 
+/// The group of a request that names none: the only one this computer is in. With more,
+/// the one on the window's screen says nothing about which one the person meant.
+fn the_only<T>(mut joined: Vec<T>) -> Result<T, String> {
+    match (joined.pop(), joined.is_empty()) {
+        (Some(only), true) => Ok(only),
+        (Some(_), false) => {
+            Err("This computer is in more than one group. Choose one first.".into())
+        }
+        (None, _) => Err("Create or join a group first.".into()),
+    }
+}
+
 async fn build_view(host: &Host, target: Option<&Arc<Groups>>) -> GroupsView {
     let state = host.state.lock().await;
     let memberships = host.summaries(&state).await;
@@ -345,10 +357,14 @@ impl GroupRuntime {
                 let target = if let Some(hex) = group.as_deref() {
                     find_group(&host, hex).await?
                 } else {
-                    let state = host.state.lock().await;
-                    state
-                        .at(state.shown)
-                        .ok_or_else(|| "Create or join a group first.".to_owned())?
+                    let groups = host.state.lock().await.groups.clone();
+                    let mut joined = Vec::new();
+                    for entry in groups {
+                        if entry.group().await.is_some() {
+                            joined.push(entry);
+                        }
+                    }
+                    the_only(joined)?
                 };
                 let invite_kind = if kind == "own_device" {
                     InviteKind::OwnDevice
@@ -540,11 +556,11 @@ impl GroupRuntime {
                 text,
             } => {
                 let target = find_group(&host, &group).await?;
-                let hashes: Vec<OpHash> = details
-                    .iter()
-                    .filter_map(|h| OpHash::from_hex(h).ok())
-                    .collect();
-                let space = target.space_of(hashes.first()).await;
+                let hashes = (details.iter())
+                    .map(|h| OpHash::from_hex(h))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| "Invalid item id.".to_owned())?;
+                let space = (target.space_of(&hashes).await).map_err(|p| p.message().to_owned())?;
                 let op = target
                     .save_knowledge_returning_id(
                         space,
@@ -570,7 +586,7 @@ impl GroupRuntime {
             PhoneGroupAction::Agree { group, detail } => {
                 let target = find_group(&host, &group).await?;
                 let hash = OpHash::from_hex(&detail).map_err(|_| "Invalid item id.".to_owned())?;
-                let space = target.space_of(Some(&hash)).await;
+                let space = (target.space_of(&[hash]).await).map_err(|p| p.message().to_owned())?;
                 target
                     .save_knowledge_returning_id(
                         space,
@@ -591,7 +607,7 @@ impl GroupRuntime {
             PhoneGroupAction::Withdraw { group, detail } => {
                 let target = find_group(&host, &group).await?;
                 let hash = OpHash::from_hex(&detail).map_err(|_| "Invalid item id.".to_owned())?;
-                let space = target.space_of(Some(&hash)).await;
+                let space = (target.space_of(&[hash]).await).map_err(|p| p.message().to_owned())?;
                 target
                     .save_knowledge_returning_id(
                         space,
@@ -612,7 +628,7 @@ impl GroupRuntime {
             PhoneGroupAction::Erase { group, detail } => {
                 let target = find_group(&host, &group).await?;
                 let hash = OpHash::from_hex(&detail).map_err(|_| "Invalid item id.".to_owned())?;
-                let space = target.space_of(Some(&hash)).await;
+                let space = (target.space_of(&[hash]).await).map_err(|p| p.message().to_owned())?;
                 target
                     .save_knowledge_returning_id(
                         space,
@@ -633,11 +649,14 @@ impl GroupRuntime {
             PhoneGroupAction::SaveItemLocally { group, op } => {
                 let target = find_group(&host, &group).await?;
                 let hash = OpHash::from_hex(&op).map_err(|_| "Invalid item id.".to_owned())?;
-                target.save_file_locally(hash, None).await;
+                let saved = target.save_file_locally(hash, None).await?;
                 Ok(group_mutate_result(
                     true,
                     target.group().await.as_ref(),
-                    "Saved on the computer.",
+                    &format!(
+                        "{} It is on the computer, not on this phone.",
+                        saved.sentence()
+                    ),
                     Some(&op),
                 ))
             }
@@ -725,12 +744,10 @@ impl GroupRuntime {
                 let target = find_group(&host, &group).await?;
                 {
                     let mut inner = target.inner.lock().await;
-                    if let Some(v) = answer_questions {
-                        inner.record.federated.answer = v;
-                    }
-                    if let Some(v) = ask_group {
-                        inner.record.federated.ask = v;
-                    }
+                    let mut wanted = inner.record.federated.clone();
+                    wanted.answer = answer_questions.unwrap_or(wanted.answer);
+                    wanted.ask = ask_group.unwrap_or(wanted.ask);
+                    inner.record.federated.switch(wanted);
                     if let Some(v) = lend_ai {
                         inner.record.work.help_others = v;
                     }
@@ -746,10 +763,20 @@ impl GroupRuntime {
                     target.persist(&inner).await;
                 }
                 target.publish_loaded().await;
+                // The phone cannot tick details yet, so it says where that is done.
+                let nothing_ticked = answer_questions == Some(true)
+                    && target
+                        .answer_ready()
+                        .await
+                        .is_some_and(|(_, ready)| ready.details == 0);
                 Ok(group_mutate_result(
                     true,
                     target.group().await.as_ref(),
-                    "AI settings saved.",
+                    if nothing_ticked {
+                        "Saved, but Sovra has nothing to answer with yet. On your computer, open Groups, then AI & Settings, and choose what this group may ask about."
+                    } else {
+                        "AI settings saved."
+                    },
                     None,
                 ))
             }
@@ -805,5 +832,21 @@ impl GroupRuntime {
                 ))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::the_only;
+
+    /// Regression: an invitation that named no group was made for the one that the window
+    /// showed last.
+    #[test]
+    fn a_request_without_a_group_is_for_the_only_one_or_for_none() {
+        assert_eq!(the_only(vec!["Family"]), Ok("Family"));
+        let said = the_only(vec!["Family", "Work"]).expect_err("nobody said which");
+        assert!(said.contains("Choose one first"), "{said}");
+        let said = the_only(Vec::<&str>::new()).expect_err("there is none");
+        assert_eq!(said, "Create or join a group first.");
     }
 }

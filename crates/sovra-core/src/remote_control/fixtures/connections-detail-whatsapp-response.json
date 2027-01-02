@@ -1,0 +1,22 @@
+{
+  "computer_only_note": "Linking with a QR code or phone number, managing trusted chats, and unlinking stay on your computer.",
+  "detail": {
+    "auto_reply_enabled": true,
+    "can_reconnect": false,
+    "can_toggle_settings": true,
+    "device_name": "+1 555-0142",
+    "error": null,
+    "online": true,
+    "only_self_chat": true,
+    "status": "connected",
+    "status_label": "Linked",
+    "type": "whatsapp",
+    "waiting_for_reconnect": false
+  },
+  "kind": "whatsapp",
+  "notice": null,
+  "phase": "linked",
+  "phase_label": "Linked",
+  "sentence": "Message Sovra from your own WhatsApp after you link this computer.",
+  "title": "WhatsApp"
+}

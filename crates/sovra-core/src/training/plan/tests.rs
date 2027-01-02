@@ -1,5 +1,5 @@
 use super::*;
-use crate::group::ContentHash;
+use crate::group::{ContentHash, GroupId};
 use crate::swarm::learn::scavenger::GridSyncer;
 use crate::training::{BASE_MODELS, TrainingEngineKind};
 
@@ -46,7 +46,7 @@ fn plan(model: BaseModel) -> TrainingPlan {
         source: TrainingSource::Sample,
         preset: Some(TrainingPreset::Balanced),
         settings: settings(model.architecture()),
-        with_group: false,
+        group: None,
     }
 }
 
@@ -681,7 +681,7 @@ fn a_plan_is_checked_as_a_whole_for_its_model_shape() {
     // The group can help with every shape that fits its messages, not Large.
     for model in BaseModel::ALL {
         let mut shared = plan(model);
-        shared.with_group = true;
+        shared.group = Some(GroupId([1; 32]));
         assert_eq!(
             shared.validate(model.architecture()).is_ok(),
             model.info().group_capable,
@@ -714,12 +714,12 @@ fn the_page_opens_on_a_plan_that_only_needs_start_pressed() {
             BaseModel::Medium,
         ),
     ] {
-        for with_group in [false, true] {
-            let plan = TrainingPlan::recommended(&computer, with_group);
+        for group in [None, Some(GroupId([1; 32]))] {
+            let plan = TrainingPlan::recommended(&computer, group);
             assert_eq!(plan.base, TrainingBase::Fresh(model));
             assert_eq!(plan.source, TrainingSource::Sample);
             assert_eq!(plan.preset, Some(TrainingPreset::Balanced));
-            assert_eq!(plan.with_group, with_group && model.info().group_capable);
+            assert_eq!(plan.group, group.filter(|_| model.info().group_capable));
             assert_eq!(plan.validate(model.architecture()), Ok(()));
             assert_eq!(plan.name, format!("My {} model", model.info().title));
         }
@@ -731,7 +731,7 @@ fn the_summary_shows_the_plan_without_its_text() {
     let secret = "my private diary entry ".repeat(10);
     let mut plan = plan(BaseModel::Small);
     plan.source = TrainingSource::Text(secret.clone());
-    plan.with_group = true;
+    plan.group = Some(GroupId([1; 32]));
     let small = BaseModel::Small.architecture();
     let summary = plan.summary(small, secret.len());
     assert_eq!(summary.name, "Garden notes");

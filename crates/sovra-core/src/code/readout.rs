@@ -298,6 +298,16 @@ pub fn waiting_board(name: &str, address: &str) -> String {
 /// told what to make.
 pub const WAITING_TO_BEGIN: &str = "Once it is saved, tell the helper what you want to make.";
 
+/// Said where words of a chat are missing that can be a group's: the folder can be for
+/// other people.
+pub const NOT_PASSED_ON: &str =
+    "Some of the chat was not passed on, because it can hold what a group shared.";
+
+/// The same on the Start page, where the person can still say it in their own words.
+pub fn left_in_the_chat() -> String {
+    format!("{NOT_PASSED_ON} Tell the helper yourself what it needs from there.")
+}
+
 /// The Start page's title. A request from chat asks where to save its project first.
 pub fn start_title(asking: bool) -> &'static str {
     if asking {

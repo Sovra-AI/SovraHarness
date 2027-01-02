@@ -8,6 +8,7 @@ mod advanced_signin;
 mod ai_tiers;
 mod artifacts;
 mod auth;
+mod chat_group;
 mod chat_history;
 mod chrome;
 #[cfg(unix)]
@@ -64,6 +65,7 @@ mod memory_semantic;
 mod microsoft;
 mod model_priority;
 mod models;
+mod notebooklm;
 mod notifications;
 mod updates;
 pub use updates::UpdatesConfig;
@@ -299,11 +301,17 @@ pub struct LoopbackRun(
 
 /// A harness whose AI is a free computer in the group, when this computer's owner
 /// turned on "Use a free computer's AI when this one has none".
-async fn group_harness(groups: &groups::GroupRuntime, config: &AgentConfig) -> Option<AdkHarness> {
-    let peer = groups.work_peer().await?;
-    AdkHarness::through_group(config, peer)
-        .map_err(|error| tracing::warn!(%error, "group helper unavailable"))
-        .ok()
+/// A chat that is for a group never goes to another group's computers.
+async fn group_harness(
+    groups: &groups::GroupRuntime,
+    config: &AgentConfig,
+    lender: sovra_core::chat_group::Lender,
+) -> Result<AdkHarness, groups::NoLender> {
+    let peer = groups.work_peer(lender).await?;
+    AdkHarness::through_group(config, peer).map_err(|error| {
+        tracing::warn!(%error, "group helper unavailable");
+        groups::NoLender::SwitchedOff
+    })
 }
 
 /// Starts the runtime on its own thread with default [`AgentConfig`] and no persistent
@@ -491,6 +499,7 @@ pub fn start_with_auth(
             auth_plugin: None,
             signin: google,
             google: None,
+            notebooklm: None,
             github: None,
             bug_reports: None,
             storage: None,
@@ -504,6 +513,7 @@ pub fn start_with_auth(
             schedules: None,
             groups: None,
             schedule_search: None,
+            chrome_window: None,
             notifications: None,
             screen_packages: None,
             map_tiles_dir: None,
@@ -547,6 +557,8 @@ pub struct RuntimeServices {
     pub signin: Option<sovra_providers::GoogleOAuthConfig>,
     /// The person's Google account (Connections page and agent tools).
     pub google: Option<Arc<dyn sovra_core::google::GoogleConnector>>,
+    /// The person's Google `NotebookLM` account (Personal or Enterprise).
+    pub notebooklm: Option<Arc<dyn sovra_core::notebooklm::NotebookLmConnector>>,
     /// The person's GitHub account (Connections page and agent tools).
     pub github: Option<Arc<dyn sovra_core::github::GitHubConnector>>,
     pub bug_reports: Option<BugReportStorage>,
@@ -574,6 +586,9 @@ pub struct RuntimeServices {
     /// Search for scheduled research and pre-project research. `None` uses the same
     /// built-in client as chat, so a test can stub this without replacing chat search.
     pub schedule_search: Option<SearchClient>,
+    /// The window that `ChromeHelper` uses. `None` is the person's own Google Chrome; a test
+    /// gives a pretend one, so that none is opened.
+    pub chrome_window: Option<Arc<dyn sovra_core::chrome_helper::ChromeControl>>,
     /// Private folder for the notification list. `None` keeps it for this run only.
     pub notifications: Option<std::path::PathBuf>,
     /// Keeps the libraries and fonts that screens use.
@@ -603,6 +618,7 @@ impl std::fmt::Debug for RuntimeServices {
         f.debug_struct("RuntimeServices")
             .field("messaging", &self.messaging)
             .field("google", &self.google)
+            .field("notebooklm", &self.notebooklm)
             .field("github", &self.github)
             .finish_non_exhaustive()
     }
@@ -706,6 +722,7 @@ async fn serve(
         messaging,
         signin,
         google,
+        notebooklm,
         github,
         bug_reports,
         microsoft,
@@ -719,6 +736,7 @@ async fn serve(
         schedules: schedule_store,
         groups: group_services,
         schedule_search: schedule_search_override,
+        chrome_window,
         notifications: notifications_directory,
         screen_packages,
         map_tiles_dir,
@@ -796,6 +814,11 @@ async fn serve(
     let known_people = Arc::new(tokio::sync::RwLock::new(
         sovra_core::people::PeopleBook::default(),
     ));
+    // Observe all connection events before the window receives them, including
+    // WhatsApp and Telegram, so paired phones can inspect Connections while closed.
+    let mut phone_connections =
+        remote_control::connections::PhoneConnections::new(None, commands_tx.clone());
+    let ui_events = phone_connections.observe_events(ui_events, &handle);
     // Every event passes the connections task first: answers for WhatsApp and Telegram
     // sessions go back to the phone instead of the chat window.
     let connections = connections::ConnectionsRuntime::start(
@@ -808,6 +831,7 @@ async fn serve(
         known_people.clone(),
     );
     let events = connections.route_events(ui_events, &handle);
+    let never_full = events.clone();
     let connector_hub = remote_control::connectors::ConnectorHub::new();
     let events = connector_hub.observe_events(events, &handle);
     let mut auth = auth::AuthRuntime::start_with_gate(
@@ -819,8 +843,18 @@ async fn serve(
         Some(access_gate.clone()),
     );
     auth.configure_plugin(auth_plugin);
-    let google =
-        google::GoogleRuntime::start(google, events.clone(), Some(auth.reloader()), &handle);
+    let notebooklm = notebooklm::NotebookLmRuntime::start(notebooklm, events.clone(), &handle);
+    let google_reload_notebooklm = {
+        let notebooklm_messages = notebooklm.reloader();
+        Arc::new(move || notebooklm_messages())
+    };
+    let google = google::GoogleRuntime::start(
+        google,
+        events.clone(),
+        Some(auth.reloader()),
+        Some(google_reload_notebooklm),
+        &handle,
+    );
     // The plugin reader uses the same connection for private plugin repositories.
     let mut phone_install = phone_install::PhoneInstaller::new(
         github.clone(),
@@ -922,6 +956,7 @@ async fn serve(
         events.clone(),
         &handle,
     );
+    projects.share_live(groups.clone());
     projects.configure_recording(voice.as_ref().map(|v| v.audio.clone()), recording_selector);
     let mut memory_semantic = memory_semantic::SemanticRuntime::start(
         memory.clone(),
@@ -1041,17 +1076,22 @@ async fn serve(
     );
     let mut runs = std::collections::BTreeMap::<String, ActiveRun>::new();
     let mut memory_taps = tokio::task::JoinSet::new();
+    let chat_groups = chat_group::ChatGroups {
+        knowledge: groups.knowledge.clone(),
+        projects: projects.meetings(),
+        events: never_full,
+    };
+    let mut group_looks = tokio::task::JoinSet::new();
     let mut routing_config = RoutingConfig::default();
     let mut specialists = default_sovra_srx_agents();
     auth.attach_store(memory.clone());
-    {
-        // Federated recall answers from this computer's own memory, by keyword, and
-        // only while remembering is on (the reader is `None` when it is paused).
-        let store = memory.clone();
-        let control = memory_control.clone();
-        groups.attach_memory(Arc::new(move || {
-            recalling::reader(store.as_ref(), &control, None, projects::Viewer::Outside)
-        }));
+    if let Some(store) = &memory {
+        // A group is answered from the details ticked for it, and only while
+        // remembering is on.
+        groups.attach_memory(
+            groups::AnswerMemory::new(store.clone(), memory_control.clone()),
+            &handle,
+        );
     }
     {
         // Work handoff answers group members with whichever AI is selected now.
@@ -1084,6 +1124,7 @@ async fn serve(
         index: index.clone(),
         artifacts: artifact_library.clone(),
         memory: memory.clone(),
+        projects: memory_control.projects().clone(),
         personal: models
             .as_ref()
             .map(|models| models.personal_train_ok.clone()),
@@ -1136,15 +1177,15 @@ async fn serve(
     let mut media_playback =
         media_playback::MediaPlaybackRuntime::new(playback.clone(), events.clone());
     let live_attachments = chat_media::LiveChatAttachments::default();
-    let chat_media_provider: Arc<dyn sovra_core::chat_media::ChatMediaProvider> =
-        Arc::new(chat_media::RuntimeChatMediaProvider {
-            meetings: Some(projects.meetings()),
-            artifacts: Some(artifact_library.clone()),
-            memory: memory.clone(),
-            files: files.clone(),
-            live_attachments: live_attachments.clone(),
-            playback: playback.clone(),
-        });
+    let chat_media_provider = chat_media::RuntimeChatMediaProvider {
+        meetings: Some(projects.meetings()),
+        artifacts: Some(artifact_library.clone()),
+        memory: memory.clone(),
+        files: files.clone(),
+        live_attachments: live_attachments.clone(),
+        playback: playback.clone(),
+        turn: chat_group::TurnMark::default(),
+    };
     let mut remembering = memory.as_ref().map(|store| {
         remembering::RememberingRuntime::start(
             store.clone(),
@@ -1222,6 +1263,7 @@ async fn serve(
     let development = development
         .map(|config| development::DevelopmentRuntime::start(config, events.clone(), &handle));
     google.send(sovra_core::google::GoogleCommand::Load);
+    notebooklm.send(sovra_core::notebooklm::NotebookLmCommand::Load);
     github.send(sovra_core::github::GitHubCommand::Load);
     microsoft.send(sovra_core::microsoft::MicrosoftCommand::Load);
     storage.send(sovra_core::storage::StorageCommand::Load);
@@ -1235,6 +1277,10 @@ async fn serve(
             groups: known_groups,
             people: known_people.clone(),
             search: schedule_search_override.unwrap_or_else(|| search.clone()),
+            web: models.as_ref().map_or_else(
+                || tokio::sync::watch::channel(sovra_core::WebLookups::On).1,
+                |models| models.web_lookups.clone(),
+            ),
             skills: Arc::clone(&skills.catalog),
         },
     );
@@ -1281,7 +1327,10 @@ async fn serve(
                 ConnectorId::GitHub => commands_for_install
                     .try_send(Command::GitHub(sovra_core::github::GitHubCommand::Connect))
                     .map_err(|_| "Could not start GitHub sign-in right now.".to_owned()),
-                ConnectorId::Storage | ConnectorId::Messaging | ConnectorId::Voice => {
+                ConnectorId::NotebookLm
+                | ConnectorId::Storage
+                | ConnectorId::Messaging
+                | ConnectorId::Voice => {
                     Err("Open the computer setup page to link this service.".to_owned())
                 }
             }
@@ -1334,6 +1383,10 @@ async fn serve(
                 commands: commands_tx.clone(),
             }),
             research: Some(commands_tx.clone()),
+            connections: Some({
+                phone_connections.attach_desk(workflow_desk.reader());
+                phone_connections
+            }),
             vault: vault_cipher,
             workspace_locked_or_signed_out: access_gate.flag(),
             live_attachments: live_attachments.clone(),
@@ -1434,17 +1487,16 @@ async fn serve(
                 .await;
             continue;
         }
+        // Nobody types what a task asks when it runs by itself, and what an AI wrote for a
+        // group is not the person's to be remembered by.
         let captured_input = if let (Some(worker), Some((session_id, prompt, context))) =
             (&remembering, turn)
             && connections.private_access(session_id)
+            && !schedules.is_unattended(session_id)
+            && let current = context.and_then(sovra_core::ConversationContext::current)
+            && current.is_none_or(|said| said.from.is_none())
         {
-            worker
-                .record_user(
-                    session_id,
-                    prompt,
-                    context.and_then(sovra_core::ConversationContext::current),
-                )
-                .await
+            worker.record_user(session_id, prompt, current).await
         } else {
             None
         };
@@ -1453,6 +1505,7 @@ async fn serve(
         let inherit_files = expected_project.is_none();
         runs.retain(|_, run| !run.task.is_finished());
         while memory_taps.try_join_next().is_some() {}
+        while group_looks.try_join_next().is_some() {}
         let skill_catalog = skills.catalog.read().await.clone();
         // Files stay on the session. An explicit web-search question is still
         // answered by the orchestrator, which delegates to WebSearchAgent.
@@ -1618,6 +1671,7 @@ async fn serve(
                 });
             }
             Command::Google(command) => google.send(command),
+            Command::NotebookLm(command) => notebooklm.send(command),
             Command::GitHub(command) => github.send(command),
             Command::PhoneInstall(command) => phone_install.handle(command).await,
             Command::Storage(command) => storage.send(command),
@@ -1630,169 +1684,46 @@ async fn serve(
             }
             Command::Workflow(command) => workflow_runs.send(command),
             Command::FollowWorkflowRuns { runs } => workflow_runs.follow(runs),
-            Command::Group(command) => match command {
-                sovra_core::group::GroupCommand::ShareProjectLive {
-                    project_id,
-                    name,
-                    about,
-                    space,
-                    request_id,
-                } => {
-                    let project = projects.project(&project_id).await;
-                    let ops = match project {
-                        Some(mut project) => {
-                            if !name.trim().is_empty() {
-                                project.name = name;
-                            }
-                            if !about.is_empty() {
-                                project.about = about;
-                            }
-                            projects_sync::project_sync_ops_from_local(
-                                &project,
-                                &project_id,
-                                &[],
-                                &[],
-                            )
-                        }
-                        None => vec![sovra_core::group::ProjectSyncBody::CreateOrUpdateMeta {
-                            project_uid: project_id,
-                            name,
-                            about,
-                        }],
-                    };
-                    if let Err(problem) = groups
-                        .publish_live_project(None, space, ops, request_id)
-                        .await
-                        && let Some(request_id) = request_id
-                    {
-                        let _ = events
-                            .send(Event::Group(Box::new(
-                                sovra_core::group::GroupEvent::ShareFailed {
-                                    request_id,
-                                    group: None,
-                                    problem,
-                                },
-                            )))
-                            .await;
-                    }
-                }
-                sovra_core::group::GroupCommand::JoinLiveProject { group, project_uid } => {
-                    match groups.live_project(group, &project_uid).await {
-                        Some((live, _)) => {
-                            if let Err(message) = projects.join_live(group, &live).await {
-                                let _ = events
-                                    .send(Event::Group(Box::new(
-                                        sovra_core::group::GroupEvent::Problem(
-                                            sovra_core::group::GroupProblem::Other(message),
-                                        ),
-                                    )))
-                                    .await;
-                            }
-                        }
-                        None => {
-                            let _ = events
-                                .send(Event::Group(Box::new(
-                                    sovra_core::group::GroupEvent::Problem(
-                                        sovra_core::group::GroupProblem::Other(
-                                            "That live project isn't synced yet.".into(),
-                                        ),
-                                    ),
-                                )))
-                                .await;
-                        }
-                    }
-                }
-                sovra_core::group::GroupCommand::In { group, command }
-                    if matches!(
-                        *command,
-                        sovra_core::group::GroupCommand::ShareProjectLive { .. }
-                    ) =>
-                {
-                    if let sovra_core::group::GroupCommand::ShareProjectLive {
-                        project_id,
-                        name,
-                        about,
-                        space,
-                        request_id,
-                    } = *command
-                    {
-                        let project = projects.project(&project_id).await;
-                        let ops = match project {
-                            Some(mut project) => {
-                                if !name.trim().is_empty() {
-                                    project.name = name;
-                                }
-                                if !about.is_empty() {
-                                    project.about = about;
-                                }
-                                projects_sync::project_sync_ops_from_local(
-                                    &project,
-                                    &project_id,
-                                    &[],
-                                    &[],
-                                )
-                            }
-                            None => {
-                                vec![sovra_core::group::ProjectSyncBody::CreateOrUpdateMeta {
-                                    project_uid: project_id,
-                                    name,
-                                    about,
-                                }]
-                            }
+            Command::Group(command) => match groups::live_projects::LiveShare::take(command) {
+                Ok(share) => {
+                    let (group, request_id) = (share.group, share.request_id);
+                    if let Err(problem) = projects.share(share).await {
+                        let failed = match request_id {
+                            Some(request_id) => sovra_core::group::GroupEvent::ShareFailed {
+                                request_id,
+                                group,
+                                problem,
+                            },
+                            None => sovra_core::group::GroupEvent::Problem(problem),
                         };
-                        if let Err(problem) = groups
-                            .publish_live_project(Some(group), space, ops, request_id)
-                            .await
-                            && let Some(request_id) = request_id
-                        {
+                        let _ = events.send(Event::Group(Box::new(failed))).await;
+                    }
+                }
+                Err(command) => match *command {
+                    sovra_core::group::GroupCommand::JoinLiveProject {
+                        group,
+                        space,
+                        project_uid,
+                    } => {
+                        let place =
+                            sovra_core::projects::SharedPlace::new(group, space, project_uid);
+                        if let Err(message) = projects.join_live(place).await {
+                            let problem = sovra_core::group::GroupProblem::Other(message);
                             let _ = events
                                 .send(Event::Group(Box::new(
-                                    sovra_core::group::GroupEvent::ShareFailed {
-                                        request_id,
-                                        group: Some(group),
-                                        problem,
-                                    },
+                                    sovra_core::group::GroupEvent::Problem(problem),
                                 )))
                                 .await;
                         }
                     }
-                }
-                other => {
-                    if let Err(reply) = groups.send(other) {
-                        let _ = events.send(Event::Group(reply)).await;
+                    other => {
+                        if let Err(reply) = groups.send(other) {
+                            let _ = events.send(Event::Group(reply)).await;
+                        }
                     }
-                }
+                },
             },
-            Command::Projects(command) => {
-                let live_before = match &command {
-                    sovra_core::projects::ProjectCommand::Board { id, .. }
-                    | sovra_core::projects::ProjectCommand::CreateBoard { id, .. }
-                    | sovra_core::projects::ProjectCommand::RenameBoard { id, .. }
-                    | sovra_core::projects::ProjectCommand::DeleteBoard { id, .. }
-                    | sovra_core::projects::ProjectCommand::MoveCardToBoard { id, .. }
-                    | sovra_core::projects::ProjectCommand::SetAbout { id, .. }
-                    | sovra_core::projects::ProjectCommand::Rename { id, .. } => {
-                        projects.project(id).await.and_then(|p| {
-                            let shared = p.joined.as_ref()?.shared.strip_prefix("live:")?;
-                            let uid = shared.split(':').next()?.to_owned();
-                            Some((p, uid))
-                        })
-                    }
-                    _ => None,
-                };
-                projects.handle(command, &artifact_library).await;
-                if let Some((before, uid)) = live_before
-                    && let Some(after) = projects.project(&before.id).await
-                    && let Some((group_id, space)) = groups.find_live_project_space(&uid).await
-                {
-                    let deltas = projects_sync::diff_local_project(&before, &after, &uid);
-                    if !deltas.is_empty() {
-                        let _ = groups
-                            .publish_live_project(Some(group_id), space, deltas, None)
-                            .await;
-                    }
-                }
-            }
+            Command::Projects(command) => projects.handle(command, &artifact_library).await,
             Command::FileIndex(command) => {
                 match &command {
                     sovra_core::file_index::IndexCommand::AddRoot { path } => {
@@ -1840,16 +1771,43 @@ async fn serve(
                         .await;
                     continue;
                 };
+                let private_access = connections.private_access(&session_id);
+                let turn_group = chat_groups
+                    .decide(chat_group::Asked {
+                        session_id: &session_id,
+                        prompt: &prompt,
+                        context: Some(&context),
+                        private_access,
+                        unattended: schedules.is_unattended(&session_id),
+                        task_from: schedules.task_holds(&session_id),
+                        remembers: memory_control.enabled(),
+                    })
+                    .await;
+                let mark = turn_group.mark.clone();
                 let base = base
-                    .with_artifact_saver(
-                        artifact_library.saver(&session_id, memory_control.projects()),
-                    )
+                    .with_artifact_saver(artifact_library.saver(
+                        &session_id,
+                        memory_control.projects(),
+                        mark.clone(),
+                    ))
                     .unwrap_or(base);
+                let context = context.only_with(|from| mark.may_read(Some(from)));
                 let capture = memory_capture::Capture::new(Some(&context), captured_input);
+                if mark.holds().is_some() {
+                    capture.inputs.untracked();
+                }
                 let inputs = capture.inputs.clone();
                 let project = projects
                     .chat(&session_id, &artifact_library, file_index.reader.as_ref())
                     .await;
+                let project = turn_group.project(project);
+                let memory_reader = chat_group::ChatMemory {
+                    store: memory.as_ref(),
+                    control: &memory_control,
+                    semantics: memory_semantic.service.clone(),
+                    knowledge: &groups.knowledge,
+                }
+                .reader(&session_id, private_access, turn_group.notes());
                 let recovery = quiet_deadline::recovery(&events, &session_id);
                 let base = match base
                     .with_turn_retries(&recovery)
@@ -1858,16 +1816,7 @@ async fn serve(
                     // and the evidence JSON stays last in the system text.
                     .and_then(|base| base.with_local_time(&user_zone(), now()))
                     .and_then(|base| {
-                        base.with_conversation_memory(
-                            inputs.reader(groups.knowledge.wrap(recalling::reader(
-                                memory.as_ref(),
-                                &memory_control,
-                                memory_semantic.service.clone(),
-                                projects::Viewer::Chat(session_id.clone()),
-                            ))),
-                            &prompt,
-                            now(),
-                        )
+                        base.with_conversation_memory(inputs.reader(memory_reader), &prompt, now())
                     })
                     .and_then(|base| {
                         base.with_chat_project(
@@ -1903,17 +1852,25 @@ async fn serve(
                 let base = base
                     .with_microsoft(microsoft_tools.as_ref())
                     .unwrap_or(base);
+                let notebooklm_tools = if connections.private_access(&session_id) {
+                    notebooklm.tools().await
+                } else {
+                    None
+                };
+                let base = base
+                    .with_notebooklm(notebooklm_tools.as_ref())
+                    .unwrap_or(base);
                 let storage_tools = storage.tools().await;
                 let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
-                let schedule_tools = schedules.tools_for(&session_id);
+                let schedule_tools =
+                    schedules.tools_for(&session_id, context.typed_lately(), mark.clone());
                 let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
-                let base = base.with_chat_media_provider(Arc::clone(&chat_media_provider));
+                let base = base.with_chat_media_provider(chat_media_provider.for_turn(mark));
                 if let Some(previous) = runs.remove(&session_id) {
                     previous.interrupt(&session_id);
                     previous.task.abort();
                 }
-                let output = if connections.private_access(&session_id) && memory_control.enabled()
-                {
+                let output = if private_access && memory_control.enabled() {
                     memory.as_ref().map_or_else(
                         || events.clone(),
                         |store| {
@@ -1929,6 +1886,7 @@ async fn serve(
                 } else {
                     events.clone()
                 };
+                chat_groups.look(&mut group_looks, turn_group);
                 let run = team.with_events(output).spawn_run(
                     &handle,
                     base,
@@ -2071,6 +2029,38 @@ async fn serve(
                     previous.task.abort();
                 }
                 session_files.insert(session_id.clone(), attachment_ids.clone());
+                let private_access = connections.private_access(&session_id);
+                let turn_group = chat_groups
+                    .decide(chat_group::Asked {
+                        session_id: &session_id,
+                        prompt: &prompt,
+                        context: context.as_ref(),
+                        private_access,
+                        unattended: schedules.is_unattended(&session_id),
+                        task_from: schedules.task_holds(&session_id),
+                        remembers: memory_control.enabled(),
+                    })
+                    .await;
+                let mark = turn_group.mark.clone();
+                let context =
+                    context.map(|context| context.only_with(|from| mark.may_read(Some(from))));
+                let memory_reader = chat_group::ChatMemory {
+                    store: memory.as_ref(),
+                    control: &memory_control,
+                    semantics: memory_semantic.service.clone(),
+                    knowledge: &groups.knowledge,
+                }
+                .reader(&session_id, private_access, turn_group.notes());
+                let project = if private_access {
+                    projects
+                        .chat(&session_id, &artifact_library, file_index.reader.as_ref())
+                        .await
+                } else {
+                    None
+                };
+                let project = (turn_group.project(project))
+                    .map(|project| project as Arc<dyn sovra_core::projects::ChatProject>);
+                chat_groups.look(&mut group_looks, turn_group);
                 let capture = memory_capture::Capture::new(context.as_ref(), captured_input);
                 capture.inputs.untracked();
                 let output = if connections.private_access(&session_id) && memory_control.enabled()
@@ -2095,16 +2085,26 @@ async fn serve(
                     files::FilePrompt {
                         messaging: connections.messaging(&session_id),
                         artifact_saver: if connections.private_access(&session_id) {
-                            Some(artifact_library.saver(&session_id, memory_control.projects()))
+                            Some(artifact_library.saver(
+                                &session_id,
+                                memory_control.projects(),
+                                mark,
+                            ))
                         } else {
                             None
                         },
                         google: google.tools().await,
                         github: github.tools().await,
+                        notebooklm: if connections.private_access(&session_id) {
+                            notebooklm.tools().await
+                        } else {
+                            None
+                        },
                         microsoft: microsoft.tools().await,
                         storage: storage.tools().await,
                         terminal: if connections.private_access(&session_id) {
-                            terminal.access()
+                            let by_itself = schedules.is_unattended(&session_id);
+                            terminal.access(&session_id, by_itself && !web_search_enabled)
                         } else {
                             None
                         },
@@ -2118,20 +2118,8 @@ async fn serve(
                         indexed_files: memory_control
                             .projects()
                             .scoped(file_index.reader.as_ref(), Some(&session_id)),
-                        memory_reader: groups.knowledge.wrap(recalling::reader(
-                            memory.as_ref(),
-                            &memory_control,
-                            memory_semantic.service.clone(),
-                            projects::Viewer::Chat(session_id.clone()),
-                        )),
-                        project: if connections.private_access(&session_id) {
-                            projects
-                                .chat(&session_id, &artifact_library, file_index.reader.as_ref())
-                                .await
-                                .map(|p| p as Arc<dyn sovra_core::projects::ChatProject>)
-                        } else {
-                            None
-                        },
+                        memory_reader,
+                        project,
                         models: models.file_models.clone(),
                         events: output,
                         web_search_enabled,
@@ -2258,18 +2246,35 @@ async fn serve(
                 }
                 if !schedules.is_unattended(&session_id)
                     && sovra_core::channel_of_session(&session_id).is_none()
-                    && let Some(run) = project
-                        .as_ref()
-                        .and_then(|p| p.local(&prompt, &handle, &events))
+                    && let Some(project) = &project
+                    && let Some(request) = project.asked(&prompt)
                 {
                     if let Some(previous) = runs.remove(&session_id) {
                         previous.interrupt(&session_id);
                         previous.task.abort();
                     }
+                    let mark = chat_groups.project_answers(&session_id, context.as_ref());
+                    let run = project.local(request, mark.await, &handle, &events);
                     writing(&run);
                     runs.insert(session_id, run);
                     continue;
                 }
+                let turn_group = chat_groups
+                    .decide(chat_group::Asked {
+                        session_id: &session_id,
+                        prompt: &prompt,
+                        context: context.as_ref(),
+                        private_access,
+                        unattended: schedules.is_unattended(&session_id),
+                        task_from: schedules.task_holds(&session_id),
+                        remembers: memory_control.enabled(),
+                    })
+                    .await;
+                let (notes, lender) = (turn_group.notes(), turn_group.lender);
+                let mark = turn_group.mark.clone();
+                let project = turn_group.project(project);
+                let context =
+                    context.map(|context| context.only_with(|from| mark.may_read(Some(from))));
                 // With a chat model ready (the usual case) the AI is chosen by
                 // difficulty in the prompt's own task: sorting a message can
                 // take over a second, and Stop and every other command would
@@ -2293,39 +2298,67 @@ async fn serve(
                     let (selected, timeout) = match execution {
                         models::ModelExecution::Legacy => match harness.clone() {
                             Some(harness) => (Some(harness), None),
-                            None if project.is_none() => {
-                                (group_harness(&groups, &agent_config).await, None)
-                            }
+                            None if project.is_none() => (
+                                group_harness(&groups, &agent_config, lender).await.ok(),
+                                None,
+                            ),
                             None => (None, None),
                         },
                         models::ModelExecution::Selected { harness, timeout } => {
                             (Some(*harness), Some(timeout))
                         }
-                        // No AI here: a free computer in the group may answer instead.
-                        models::ModelExecution::Unavailable(_)
-                            if project.is_none()
-                                && let Some(helper) =
-                                    group_harness(&groups, &agent_config).await =>
-                        {
-                            (Some(helper), None)
-                        }
                         models::ModelExecution::Unavailable(message) => {
-                            // A scheduled run with no AI did nothing; record it as
-                            // not finished before the completion below could count
-                            // it as a success.
-                            schedules.run_finished(
-                                session_id.clone(),
-                                false,
-                                Some(message.clone()),
-                            );
-                            let _ = events
-                                .send(Event::AgUiSurface {
-                                    session_id: session_id.clone(),
-                                    widget: sovra_core::default_llm_setup_widget(Some(&message)),
-                                })
-                                .await;
-                            let _ = events.send(Event::AgentCompleted { session_id }).await;
-                            continue;
+                            // No AI here: a free computer in the group may answer instead.
+                            let helper = if project.is_none() {
+                                group_harness(&groups, &agent_config, lender).await
+                            } else {
+                                Err(groups::NoLender::SwitchedOff)
+                            };
+                            match helper {
+                                Ok(helper) => (Some(helper), None),
+                                Err(none) => {
+                                    let asked = if schedules.is_unattended(&session_id) {
+                                        groups::AskedBy::Task
+                                    } else if private_access {
+                                        groups::AskedBy::Person
+                                    } else {
+                                        groups::AskedBy::SomebodyElse
+                                    };
+                                    let hint = none.hint(asked);
+                                    // The chat window never sees what belongs to a linked
+                                    // chat, so Connections says it.
+                                    if let (groups::AskedBy::SomebodyElse, Some(hint)) =
+                                        (asked, hint)
+                                    {
+                                        let _ = events
+                                            .send(Event::Connections(
+                                                sovra_core::ConnectionEvent::Notice(format!(
+                                                    "Could not answer a message: {hint}"
+                                                )),
+                                            ))
+                                            .await;
+                                    }
+                                    let message = hint.map_or(message, str::to_owned);
+                                    // A scheduled run with no AI did nothing; record it as
+                                    // not finished before the completion below could count
+                                    // it as a success.
+                                    schedules.run_finished(
+                                        session_id.clone(),
+                                        false,
+                                        Some(message.clone()),
+                                    );
+                                    let _ = events
+                                        .send(Event::AgUiSurface {
+                                            session_id: session_id.clone(),
+                                            widget: sovra_core::default_llm_setup_widget(Some(
+                                                &message,
+                                            )),
+                                        })
+                                        .await;
+                                    let _ = events.send(Event::AgentCompleted { session_id }).await;
+                                    continue;
+                                }
+                            }
                         }
                     };
                     (selected, timeout, None)
@@ -2333,7 +2366,8 @@ async fn serve(
                     match harness.clone() {
                         Some(harness) => (Some(harness), None, None),
                         None if project.is_none() => {
-                            (group_harness(&groups, &agent_config).await, None, None)
+                            let helper = group_harness(&groups, &agent_config, lender).await;
+                            (helper.ok(), None, None)
                         }
                         None => (None, None, None),
                     }
@@ -2346,6 +2380,9 @@ async fn serve(
                         .load(std::sync::atomic::Ordering::Relaxed)
                 });
                 let capture = memory_capture::Capture::new(context.as_ref(), captured_input);
+                if mark.holds().is_some() {
+                    capture.inputs.untracked();
+                }
                 let inputs = capture.inputs.clone();
                 let events = if memory_enabled && connections.private_access(&session_id) {
                     memory.as_ref().map_or_else(
@@ -2382,6 +2419,11 @@ async fn serve(
                 } else {
                     None
                 };
+                let notebooklm_tools = if private_access {
+                    notebooklm.tools().await
+                } else {
+                    None
+                };
                 let storage_tools = if private_access {
                     storage.tools().await
                 } else {
@@ -2396,6 +2438,7 @@ async fn serve(
                         schedules.is_unattended(&session_id),
                         &prompt,
                         context.as_ref(),
+                        mark.clone(),
                     )
                 } else {
                     None
@@ -2403,21 +2446,35 @@ async fn serve(
                 // Gives whichever AI answers the owner's own tools. Applied in
                 // the prompt's task, once the AI is chosen.
                 let equip: Equip = if private_access {
-                    let saver = artifact_library.saver(&session_id, memory_control.projects());
-                    let screen_maker = screens.maker();
-                    let terminal_access = terminal.access();
-                    let schedule_tools = schedules.tools_for(&session_id);
+                    let projects = memory_control.projects();
+                    let saver = artifact_library.saver(&session_id, projects, mark.clone());
+                    let screen_maker = screens.maker(mark.clone());
+                    let by_itself = schedules.is_unattended(&session_id);
+                    let terminal_access =
+                        terminal.access(&session_id, by_itself && !web_search_enabled);
+                    // Without the chat's context nobody can say who typed the message.
+                    let typed = (context.as_ref())
+                        .map_or(&[][..], sovra_core::ConversationContext::typed_lately);
+                    let schedule_tools = schedules.tools_for(&session_id, typed, mark.clone());
                     let observer = inputs.clone();
-                    let chrome_control: Arc<dyn sovra_core::chrome_helper::ChromeControl> =
-                        Arc::new(chrome::SessionChromeControl::new(
-                            Arc::clone(&chrome_bridge),
-                            session_id.clone(),
-                            events.clone(),
-                            files.clone(),
-                            live_attachments.clone(),
-                        ));
+                    let may_use_chrome = sovra_core::chrome_helper::may_use_chrome(
+                        web_search_enabled,
+                        by_itself,
+                        context.as_ref(),
+                    );
+                    let chrome_control = may_use_chrome.then(|| {
+                        chrome_window.clone().unwrap_or_else(|| {
+                            Arc::new(chrome::SessionChromeControl::new(
+                                Arc::clone(&chrome_bridge),
+                                session_id.clone(),
+                                events.clone(),
+                                files.clone(),
+                                live_attachments.clone(),
+                            ))
+                        })
+                    });
                     let screen_search = web_search_enabled.then(|| search.clone());
-                    let media_provider = Arc::clone(&chat_media_provider);
+                    let media_provider = chat_media_provider.for_turn(mark);
                     Box::new(move |base: AdkHarness| {
                         let base = base.with_artifact_saver(saver).unwrap_or(base);
                         let base = base
@@ -2428,12 +2485,18 @@ async fn serve(
                         let base = base
                             .with_microsoft(microsoft_tools.as_ref())
                             .unwrap_or(base);
+                        let base = base
+                            .with_notebooklm(notebooklm_tools.as_ref())
+                            .unwrap_or(base);
                         let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
                         let base = match terminal_access {
                             Some(access) => base.with_terminal(access).unwrap_or(base),
                             None => base,
                         };
-                        let base = base.with_chrome(chrome_control).unwrap_or(base);
+                        let base = match chrome_control {
+                            Some(window) => base.with_chrome(window).unwrap_or(base),
+                            None => base,
+                        };
                         let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
                         let base = base.with_chat_media_provider(media_provider);
                         base.with_reply_input_observer(observer).unwrap_or(base)
@@ -2441,6 +2504,7 @@ async fn serve(
                 } else {
                     Box::new(|base| base)
                 };
+                chat_groups.look(&mut group_looks, turn_group);
                 let run = spawn_prompt(
                     &handle,
                     PromptJob {
@@ -2488,16 +2552,15 @@ async fn serve(
                         } else {
                             None
                         },
-                        memory_reader: if private_access {
-                            inputs.reader(groups.knowledge.wrap(recalling::reader(
-                                memory.as_ref(),
-                                &memory_control,
-                                memory_semantic.service.clone(),
-                                projects::Viewer::Chat(session_id.clone()),
-                            )))
-                        } else {
-                            None
-                        },
+                        memory_reader: inputs.reader(
+                            chat_group::ChatMemory {
+                                store: memory.as_ref(),
+                                control: &memory_control,
+                                semantics: memory_semantic.service.clone(),
+                                knowledge: &groups.knowledge,
+                            }
+                            .reader(&session_id, private_access, notes),
+                        ),
                         unattended: schedules.is_unattended(&session_id)
                             || sovra_core::channel_of_session(&session_id).is_some(),
                         research_preferences: if let Some(models) = &models {
@@ -2608,6 +2671,8 @@ async fn serve(
     artifact_library.stop().await;
     memory_taps.abort_all();
     while memory_taps.join_next().await.is_some() {}
+    group_looks.abort_all();
+    while group_looks.join_next().await.is_some() {}
     if let Some(worker) = &mut remembering {
         worker.stop().await;
     }
@@ -2996,6 +3061,18 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 .await;
             return;
         };
+        // A linked chat is unattended too, and somebody waits for its answer.
+        let by_itself = unattended && sovra_core::channel_of_session(&session_id).is_none();
+        let needs_web = if by_itself && !web_search_enabled {
+            sovra_core::TaskNeedsWeb::of(&prompt, skill.as_ref())
+        } else {
+            sovra_core::TaskNeedsWeb::No
+        };
+        if needs_web == sovra_core::TaskNeedsWeb::Yes {
+            let message = sovra_core::TASK_NEEDS_WEB_SEARCH.to_owned();
+            let _ = events.send(Event::AgentError { session_id, message }).await;
+            return;
+        }
         // Every turn is the orchestrator. The setting only adds or removes
         // WebSearchAgent; it does not replace the parent with that specialist.
         // Deep research always needs web search for its parallel goal helpers.
@@ -3004,7 +3081,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 .send(Event::AgUi {
                     session_id,
                     event: sovra_core::AgUiEvent::RunError {
-                        message: "Deep research needs web search switched on in Models.".into(),
+                        message: "Deep research needs web search. Turn on Web search in Settings under Memory & tools.".into(),
                     },
                 })
                 .await;
@@ -3168,6 +3245,12 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                         }
                     }
                 }
+            }
+            _ if needs_web == sovra_core::TaskNeedsWeb::Perhaps => {
+                let (relay, relayed) = quiet_deadline::relay();
+                let run = run(&adk, &relay);
+                let first = sovra_core::NOTHING_WAS_LOOKED_UP;
+                Box::pin(held_words::after(first, run, &relayed, &events)).await
             }
             _ => run(&adk, &events).await,
         };

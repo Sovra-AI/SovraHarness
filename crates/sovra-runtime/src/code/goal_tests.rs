@@ -135,6 +135,15 @@ async fn model_client_on(
     server: &http::Server,
     files: Arc<super::super::turn::tests::Memory>,
 ) -> crate::Client {
+    model_client_with(root, server, files, None).await
+}
+
+async fn model_client_with(
+    root: &Path,
+    server: &http::Server,
+    files: Arc<super::super::turn::tests::Memory>,
+    skill_files: Option<Arc<dyn sovra_core::code::skills::SkillFiles>>,
+) -> crate::Client {
     let mut connection = ModelConnection::new("goal", ProviderKind::OpenAiCompatible);
     connection.base_url = format!("{}/v1", server.url());
     connection.authentication = Authentication::None;
@@ -158,7 +167,7 @@ async fn model_client_on(
                 global_commands: None,
                 global_config: None,
                 projects: None,
-                skill_files: None,
+                skill_files,
                 home: None,
                 skill_library: None,
                 agent_files: None,

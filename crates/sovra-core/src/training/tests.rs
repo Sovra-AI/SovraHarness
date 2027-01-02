@@ -12,7 +12,7 @@ fn peer(n: u8) -> TrainingPeer {
 }
 
 fn plan() -> TrainingPlan {
-    TrainingPlan::recommended(&HardwareInfo::default(), false)
+    TrainingPlan::recommended(&HardwareInfo::default(), None)
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn a_snapshot_carries_the_whole_page_and_replaces_what_was_there() {
         saved_at: Some("/data/training/run".into()),
         error: None,
         notice: Some("One model was skipped: the library is full.".into()),
-        group: Some(TrainingGroup {
+        groups: vec![TrainingGroup {
             id: GroupId([1; 32]),
             name: "Family".into(),
             this_device: DeviceId([9; 32]),
@@ -120,7 +120,12 @@ fn a_snapshot_carries_the_whole_page_and_replaces_what_was_there() {
                 },
                 peer(3),
             ],
-        }),
+        }],
+        group_missing: false,
+        run_group: RunGroup::With {
+            id: GroupId([1; 32]),
+            name: "Family".into(),
+        },
         sharing: Some(GroupId([1; 32])),
         helped_rounds: 2,
         helping: None,
@@ -131,6 +136,7 @@ fn a_snapshot_carries_the_whole_page_and_replaces_what_was_there() {
             card: card.clone(),
             saved_at: "/data/training/models/x.model".into(),
             delivery: Vec::new(),
+            words_of: WordsOf::default(),
         }],
         trial: Some(Trial {
             model: card.id,
@@ -165,7 +171,12 @@ fn a_snapshot_carries_the_whole_page_and_replaces_what_was_there() {
     state.apply(&TrainingEvent::new(full.clone()));
     assert_eq!(state, full);
     assert_eq!(state.progress.percent(), 25);
-    assert_eq!(state.group.as_ref().unwrap().helpers(), 1);
+    assert_eq!(state.helping_group().unwrap().helpers(), 1);
+    // The group that is not meant is not the one that helps.
+    state.sharing = Some(GroupId([2; 32]));
+    assert_eq!(state.helping_group(), None);
+    state.sharing = None;
+    assert_eq!(state.helping_group(), None);
     assert_eq!(state.model(card.id).unwrap().card, card);
     assert!(state.model(ContentHash::of(b"other")).is_none());
     assert!(state.trying());
@@ -221,7 +232,7 @@ fn commands_are_checked_before_they_reach_the_engine() {
         TrainingCommand::Start(Box::new(large.clone())).validate(),
         Ok(())
     );
-    large.with_group = true;
+    large.group = Some(GroupId([1; 32]));
     assert!(TrainingCommand::Start(Box::new(large)).validate().is_err());
     // Continuing a library model: the name and source are checked now, the rest
     // once the runtime has the model's shape.
@@ -260,8 +271,14 @@ fn commands_are_checked_before_they_reach_the_engine() {
         TrainingCommand::Resume,
         TrainingCommand::Stop,
         TrainingCommand::StopHelping,
-        TrainingCommand::Help(DeviceId([2; 32])),
-        TrainingCommand::Share(model),
+        TrainingCommand::Help {
+            group: GroupId([1; 32]),
+            device: DeviceId([2; 32]),
+        },
+        TrainingCommand::Share {
+            model,
+            group: GroupId([1; 32]),
+        },
         TrainingCommand::StopSharing,
     ] {
         assert_eq!(command.validate(), Ok(()));

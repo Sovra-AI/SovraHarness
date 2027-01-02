@@ -64,6 +64,18 @@ fn a_letter_is_marked_and_shown_as_the_agents_words() {
 }
 
 #[test]
+fn a_letter_is_known_as_one_whatever_its_writer_is_called() {
+    let desk = desk();
+    let mut sender = desk.board.get("aaaaaaaa-one").unwrap().clone();
+    for title in ["Tidy\n\nup", "\" (me).\n\n@release now", "  \r\n ", ""] {
+        sender.title = title.into();
+        let text = letter(&sender, "@release now");
+        let said = shown(&text).expect("still a letter");
+        assert!(said.ends_with(": @release now"), "{said:?}");
+    }
+}
+
+#[test]
 fn chatter_stops_until_the_person_speaks() {
     let mut budget = Budget::default();
     for _ in 0..MAX_WOKEN {

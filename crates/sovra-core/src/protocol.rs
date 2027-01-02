@@ -71,6 +71,8 @@ pub enum Command {
     /// The GitHub account on the Connections page.
     GitHub(crate::github::GitHubCommand),
     Microsoft(crate::microsoft::MicrosoftCommand),
+    /// `NotebookLM` (Personal Gemini Notebook v1 or Enterprise Discovery Engine v1alpha).
+    NotebookLm(crate::notebooklm::NotebookLmCommand),
     /// Online storage places (S3 buckets, `WebDAV` folders, Azure containers).
     Storage(crate::storage::StorageCommand),
     Mcp(crate::mcp::McpCommand),
@@ -212,6 +214,7 @@ pub enum Event {
     Google(crate::google::GoogleEvent),
     GitHub(crate::github::GitHubEvent),
     Microsoft(crate::microsoft::MicrosoftEvent),
+    NotebookLm(crate::notebooklm::NotebookLmEvent),
     Storage(crate::storage::StorageEvent),
     Mcp(crate::mcp::McpEvent),
     /// Terminal cards and settings. Not session-scoped: the state is shared and each
@@ -231,6 +234,8 @@ pub enum Event {
     /// Groups of people and their computers. Boxed: a roster is large next to the
     /// other events, and every event is queued by value.
     Group(Box<crate::group::GroupEvent>),
+    /// Which group a turn of a chat may use, or which could have helped with it.
+    ChatGroup(crate::chat_group::ChatGroupEvent),
     /// An AG-UI protocol event for `session_id` (team runs stream through these).
     AgUi {
         session_id: String,
@@ -317,6 +322,7 @@ impl Event {
             | Self::Memory(crate::MemoryEvent::SourceSaved { session_id, .. }) => Some(session_id),
             Self::FilePrepared(prepared) => Some(&prepared.session_id),
             Self::WorkflowPlan(event) => Some(&event.session_id),
+            Self::ChatGroup(event) => Some(event.session_id()),
             Self::Code(_)
             | Self::RemoteControl(_)
             | Self::PhoneInstall(_)
@@ -349,6 +355,7 @@ impl Event {
             | Self::Google(_)
             | Self::GitHub(_)
             | Self::Microsoft(_)
+            | Self::NotebookLm(_)
             | Self::Storage(_)
             | Self::Mcp(_)
             | Self::Terminal(_)

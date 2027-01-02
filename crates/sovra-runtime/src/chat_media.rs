@@ -19,6 +19,7 @@ use sovra_core::projects::{ProjectBook, SavedRecording, SourceKind};
 use sovra_core::remote_control::data::library as phone_library;
 
 use crate::artifacts::ArtifactRuntime;
+use crate::chat_group::TurnMark;
 use crate::projects::Meetings;
 
 /// Hard size cap for streaming/reading a linked project source file.
@@ -564,6 +565,17 @@ pub(crate) struct RuntimeChatMediaProvider {
     pub(crate) files: Option<Arc<dyn FileStore>>,
     pub(crate) live_attachments: LiveChatAttachments,
     pub(crate) playback: Option<Arc<dyn AudioPlaybackDevice>>,
+    /// What the turn that asks may read of a group.
+    pub(crate) turn: TurnMark,
+}
+
+impl RuntimeChatMediaProvider {
+    pub(crate) fn for_turn(&self, turn: TurnMark) -> Arc<dyn ChatMediaProvider> {
+        Arc::new(Self {
+            turn,
+            ..self.clone()
+        })
+    }
 }
 
 impl std::fmt::Debug for RuntimeChatMediaProvider {
@@ -634,7 +646,8 @@ impl ChatMediaProvider for RuntimeChatMediaProvider {
                 for item in library.values() {
                     let allowed = book
                         .as_deref()
-                        .is_none_or(|b| b.may_read_artifact(session_id, item));
+                        .is_none_or(|b| b.may_read_artifact(session_id, item))
+                        && self.turn.may_read(item.source.from_group());
                     if !allowed {
                         continue;
                     }
@@ -817,6 +830,10 @@ impl ChatMediaProvider for RuntimeChatMediaProvider {
                     .get(id)
                     .await
                     .ok_or("This artifact is no longer available.")?;
+                let mark = item.source.from_group();
+                if !self.turn.may_read(mark) {
+                    return Err(self.turn.left_out([mark]).unwrap_or_default());
+                }
                 if let Some(b) = book.as_deref()
                     && !b.may_read_artifact(session_id, &item)
                 {

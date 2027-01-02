@@ -6,8 +6,8 @@ someone saved. Choose who gets each note. You can also share documents,
 helpers, skills and schedules, or borrow another computer's AI.
 
 Type `/groups` or `group` in Chat and press Enter to see your Sovra groups
-and all eight pages right in Chat. **Open Groups** opens the Groups tab, and
-**Open** beside any of the eight pages takes you straight to that page (you can
+and all nine pages right in Chat. **Open Groups** opens the Groups tab, and
+**Open** beside any of the nine pages takes you straight to that page (you can
 also run `/groups people` or another page shortcut directly). Opening a page
 never sends a note or invitation.
 
@@ -125,21 +125,105 @@ locally. `Artifacts` and `Projects` show only a subtle hint pointing to
   any **Circle**, or any 1-on-1 person with live search and no truncation),
   adjust options (Note vs. Document for chat, Live Sync vs. Snapshot for
   projects), and track completion via `ShareRequestId`.
+- **Sovra does not guess the group.** With more than one group, none is chosen
+  when the sheet opens: it says **Choose a group first**, **Share** is off, and
+  the audience and options appear once you choose. A group is chosen for you only
+  when there is just one, when the project is already for it, or when a reply or
+  something saved comes from a chat that uses it. Which group you looked at last,
+  or shared with last, does not count. Choosing another group starts again with **Everyone in this
+  group**: nobody you chose in the group before stays chosen.
+- **One press only with one group.** **Share with my group** on a helper or a
+  skill, **Share with <group>** on something saved, and the quick share on a saved
+  detail are there when you are in one group. With more, **Share…** asks which
+  one. **Train with my group** and **Share with my group** on the **Training** page
+  work the same way: with more than one group you choose it by name, and a run stays
+  with its group. Changes to something a group already has go back to that group, and the
+  button names it. In the sheet, changes go out as a new version only to the same
+  people as before. Anyone else you choose gets a copy of their own.
+- **A button is for the group on its page.** Invitations, roles, circles,
+  **Correct**, **Stop sharing**, **Erase**, the AI and training switches and
+  **Leave** name that group when you press them (`GroupCommand::In`), also when
+  another group is on its way to the screen. With more than one group, Sovra does
+  nothing with a command that names none and says so.
 - **Sidebar badges:** **Groups** displays total unread items across all
   memberships, and **Models** hides its **Setup** badge whenever any joined
   group can answer chat turns.
 
 ## Share a project (live or snapshot)
 
-Open a [project](projects.md#share-it-with-a-group), press **Share** for a
-reviewed static snapshot or **Share Live…** to open the `GroupShareSheet` in
-**Live Sync** mode. Live collaborative projects synchronize board cards, notes,
-meetings, and attached files bi-directionally via causal LWW-element-set
-operations (`ProjectSyncBody`). Private coding repo links, unticked chats, and
-personal reminder settings stay local.
+Open a [project](projects.md#share-it-with-a-group) and press **Share** for a
+one-time copy that you review first. To keep sharing what you change later, open
+**•••** and press **Share a live copy…**. Choose the group and who in it gets the
+project. A project that is for a group already opens on that one. Each person has a
+different ID in each group, so if Sovra cannot tell who you are in the chosen group,
+it sends nothing and says so.
 
-On the recipient's side, open **Groups → Shared** and press **Join Live
-Project** (for live projects) or **Add to my projects** (for snapshots).
+**What will be sent** then lists exactly what goes out, and **See everything that
+will be sent** shows every title:
+
+| Sent | Only if you tick it | Never sent |
+| --- | --- | --- |
+| Name and instructions | Meetings, with their notes | Notes, files, chats and code |
+| Tasks on the first board | Archived tasks | Reminders and your other boards |
+
+Both ticks start off. They are remembered for that group and those people, and
+later changes keep to them: a meeting you write next month stays here unless
+**Meetings with their notes** is ticked. To change a tick, open **Share a live
+copy…** again and choose the same people. Only what you ticked since is sent.
+Unticking stops later changes; what the group has already stays there.
+
+**Where changes go.** Sovra writes down each place a project is shared with: the
+group, the people in it, and the project's name there. A change goes to those
+places and nowhere else, even if another group holds a project with the same name.
+
+**A project is for one group at most.** What a group writes becomes part of the
+project: its chats read it, and it would go out again with your next change. So a
+project you shared live with Family, or added from Family, cannot be shared live with
+Work, also after you stop sharing it. The share window says so as soon as you choose
+Work, and **Send a one-time copy** takes you to the page where you read the exact
+text before Work gets it. Before you share a project live for the first time, the
+window tells you that it will be for that group only.
+
+Sovra writes down the group when you share a project live or add one from a group. For
+a project you added with an earlier version it looks the group up. If it cannot find
+it, the project cannot be shared live, and you can still send a one-time copy.
+
+**Several people in one group.** You can share a project with Anna and, separately,
+with Bob. What you write goes to both. What Anna writes is for you, and does not go on
+to Bob until you change that text yourself. Then it counts as yours, and all of that
+text goes. What a helper writes in the project also counts as yours, so it goes to Bob
+too. While both have the project, a helper is not given what Anna wrote. What it wrote
+before you shared the project with Bob can hold her words, and goes to him. The name, the
+instructions, and the title and details of each task count one by one: when you move a
+task Anna reworded, Bob's copy moves too and keeps the words he already had. A task Bob
+never had, and that Anna wrote, is not sent to him. The share window says how many things
+stay out for that reason. If you then bring Bob's copy up to date here, the words Anna
+wrote stay as they are, and you find Bob's words for the same thing in **Groups → Shared**.
+
+**Archived and removed tasks.** When you archive a task the group already has, the
+group is told to put it away, in the words it already had. Otherwise everybody
+else would keep an old task. An archived task the group never had is not
+mentioned. A task you move to another board is taken out of the group's copy.
+
+**When it does not work.** The project page says **Saved here, not shared yet** with
+the group's name and the reason. Your change is kept. Sovra tries again when your
+groups change and when it starts, or press **Try again**. The line goes away when
+the group has accepted the change. Others receive it when their Sovra is open.
+
+**Stop sharing** is on the project page, beside the group's name. Later changes
+then stay here, and the group keeps what it has. Leaving the group does the same.
+
+On the recipient's side, open **Groups → Shared** and press **Join Live Project**
+(for live projects) or **Add to my projects** (for snapshots). Changes other people
+make show there, and your own copy keeps its words until you press **Update my
+copy** or join again. What you change in your copy is sent to the group you joined
+it from, if your role lets you add things.
+
+**Copies joined before this was written down.** Their ID was made from the group
+and the project's name there, so Sovra works out the right group from it and
+remembers it. If nothing fits exactly, or two places do, nothing is sent and the
+project page says so when you change something. Projects you shared live yourself
+have no such ID. Share them again once to go on sending changes.
 
 ## Who can do what
 
@@ -245,8 +329,11 @@ On **Groups → Shared**, press **Attach File** in the composer (or choose
 **More options…** to send via `GroupShareSheet` to another group or circle).
 Files are encrypted in 256 KiB chunks verified by BLAKE3 `ContentHash` and
 transferred on demand over `sovra/group/3` streams with progress reporting.
-Press **Save to Computer…** on a file card to decrypt and save it locally (100%
-is emitted only after the file is written to disk). Erasing a shared file or
+Press **Save to Computer…** on a file card to decrypt it and save it in your
+Downloads folder (100% is emitted only after the file is written to disk). The
+card then says where the file is and what it is called. Saving never replaces a
+file you already have: when Downloads holds a `Quote.pdf`, the one from the group
+becomes `Quote (2).pdf`, and both stay as they are. Erasing a shared file or
 detached record tombstones the DAG header and purges its ciphertext blob from
 disk (`AuditEvent::Purged`).
 
@@ -266,14 +353,16 @@ disk (`AuditEvent::Purged`).
   sharing fails, your draft stays available. Once confirmed, the composer
   clears automatically without erasing newer words typed in flight.
 - **Correct** under a note opens its words in place. **Save** shares the right
-  words as a correction (`GroupCommand::Correct`): everyone sees the new note
-  and helpers stop using the old one, which stays in history. The inline box
+  words as a correction (`GroupCommand::Correct`): the people who have the note
+  see the new one and helpers stop using the old one, which stays in history. If
+  the note is no longer there, nothing is sent and Sovra says so. The inline box
   stays open until the corrected note is seen saved. Anyone who can add may
   correct; a correction does not change the date a note is about (`valid_at`
   stays unset).
-- In **Knowledge** or **Artifacts**, use **Share…** (or quick share) to open
-  `GroupShareSheet`. Recipients save shared artifacts from **Groups → Shared**
-  with **Save to My Artifacts** (marked **Saved ✓** once saved).
+- In **Knowledge** or **Artifacts**, use **Share…** to open `GroupShareSheet`.
+  If you are in one group only, there is a quick share for it, too. Recipients
+  save shared artifacts from **Groups → Shared** with **Save to My Artifacts**
+  (marked **Saved ✓** once saved).
 - On **Groups → Shared**, helpers, skills, and schedules appear directly in
   the unified feed (filterable by **Helpers & Skills**). Press **Add to Team**,
   **Add to Skills**, or **Add to Schedules** to import locally (**Added ✓**
@@ -284,8 +373,9 @@ disk (`AuditEvent::Purged`).
   records in that circle, and newly added members receive historical lane keys.
 
 Sharing a newer version tells the group **Shared changes with the original
-audience. Their computers receive this version when they connect.** Offline
-computers receive changes on reconnect. **Stop sharing with everyone** on a
+audience. Their computers receive this version when they connect.** If the version
+before is no longer in the group, nothing is sent: choose who gets it with
+**Share…**. Offline computers receive changes on reconnect. **Stop sharing with everyone** on a
 note, and **Stop sharing** on a shared helper, take effect at once. Deleting a
 note asks first (**Delete for everyone…**, then **Yes, delete it from every
 computer**). **Stop sharing** on a shared artifact asks for a second click,
@@ -293,21 +383,183 @@ which reads **Click again to stop sharing**. The list changes when the saved
 result comes back. Copies already kept separately are not recalled.
 Private chat history and files are not automatically copied to **Groups → Shared**.
 
+## Use a group in a chat
+
+A chat uses one group at most, and a question goes to that group at most. An
+ordinary chat is **Just me**: no group's notes reach the AI, and no group is asked.
+
+- **See and change it.** While this computer is in a group, the choice stands
+  above the message box: **Just me**, or **Uses Family**. Press it to choose
+  **Just me** or one group. `/chat-group Family` and `/chat-group just me` do the
+  same, and **Skills** has it as **Use what one of your groups shares in a chat**.
+  The choice belongs to that one chat and is kept after a restart. Leaving the
+  group makes its chats **Just me** again.
+- **Chats in a project.** A project shared live with a group uses that group by
+  itself. In a project shared with nobody, its chats are **Just me** until you choose
+  a group.
+- **A project is for one group at most.** What the AI writes into a project is read by
+  every chat in it. So before a chat in a project reads a group's notes, Sovra saves
+  that the project is for that group. If that cannot be saved, or another chat was
+  first with another group, the message is answered without any group's notes. From
+  then on the choice above the message box offers only that group and **Just me**, and
+  says **This project is for Family**. This stays after you stop sharing the project.
+  To use another group, start a chat outside the project.
+- **Just me in such a project** reads none of the group's notes and asks nobody in it.
+  It still reads what is in the project itself: its files, tasks, meetings, saved work
+  and instructions, and they can hold what the group wrote. Its answers count as that
+  group's for this reason.
+- **Moving a chat.** A chat you set to Work that you then add to a project for Family
+  uses neither group and reads nothing from that project. The button above the message
+  box then says **Choose Family or Just me**. A chat you take out of a project keeps its messages. The
+  answers it got there stay on your screen, and are left out of what the AI is sent
+  unless the chat is for that same group.
+- **Only what everyone there can see.** What the AI writes on a board that is shared
+  live goes out by itself. A chat in that project therefore reads only the notes that
+  everyone it is shared with can see: those for the whole group, and, when it is shared
+  with one circle or one person only, the notes of that circle or person too. A note
+  for Legal does not reach a board that is shared with all of Work. The same goes for
+  what others wrote in the project itself: shared with Anna and, separately, with Bob,
+  the AI there is not given what Anna wrote, and says that something is left out. That
+  goes for the answer it gets after it changes a task, too. You see
+  all of it in the project, and when you type `Show project status`.
+- **"Family has something about this."** When a **Just me** chat asks something and
+  a group's notes or documents already on this computer are clearly about it, Sovra
+  says so above the message box. It looks only on this computer: nobody is asked,
+  and neither the notes nor the group's name goes to the AI. **Use it** sets the
+  chat to that group, and **Ask again** sends your question once more with the
+  group's notes. Nothing is asked again until you press it. When several groups
+  have something, each has its own button. **Not now** keeps the chat **Just me**
+  and stops the offers in it.
+- **After a change.** Answers written with one group's notes are left out of what
+  the AI is sent once the chat is for another group or **Just me**. You still see
+  them in the chat. Other chats do not look them up either. In a project that nobody
+  else sees now, its chats read all that you see there, also their answers from when it
+  was shared. Share it again, and they leave out answers that can hold what not everyone
+  there has seen.
+- **What the AI saves stays with the group too.** A document, a screen, a scheduled
+  task or a workflow that the AI makes or changes in a chat that uses Family remembers
+  that it was for Family. So does a reply you save yourself, and what a workflow or a
+  scheduled task made there writes later. You see and open all of it as before. The AI
+  of any other chat leaves it out, tells you that something was left out, and says what
+  you can do. Mostly that is a chat for that group. When this computer has left the
+  group, no chat can use it, and you can copy what you need into a message. What is
+  remembered here stays on this computer and is not sent to the group or to your phone.
+- **Buttons and choices in an answer.** The AI writes what stands on them, and it can
+  hold the group's words. A message you send by pressing one counts as part of the answer
+  it stands in: it is left out wherever that answer is left out, and Sovra does not
+  remember it as something you said. The same goes for a place you press, for a form the
+  AI asked you to fill in, also where you typed part of it, and for a message that Sovra
+  puts together from a plan, a screen or a workflow. When you press a button from an
+  answer for Family after you set the chat to Work, nothing of Work is read for it. A
+  button in a **Just me** chat without any group's answers is a message from you, as before.
+- **Code.** A coding session uses the one group that every project linked to its
+  folder is shared with. It uses one group's notes at most, also when the folder's
+  projects change later: start a new session to use the other group's. Agents that were
+  given the notes of different groups do not write to each other. When you go on in Code
+  from a chat, its answers and buttons that can hold a group's words stay in the chat,
+  also when the project is for that same group. What you typed goes along, and Code says
+  that something was left out.
+- **Everywhere else.** Messages from a paired phone, scheduled tasks, and your own
+  linked WhatsApp and Telegram chats show no choice, so they use the one group their
+  project is shared with, or none. Other people who write to you on a messaging service
+  get nothing. A workflow's own steps do not look up group notes.
+- **Scheduled tasks** that the AI wrote in a chat for Family can hold Family's words. They
+  read no group's notes when they run by themselves, and what they ask is not remembered
+  as something you said. The chat of such a run is for Family: when you go on there for
+  another group, the AI is not sent the task's words. **Run in chat** opens a new chat for
+  Family, and never uses a chat for Work. What you typed in another chat and did not
+  send stays there. When that chat was still empty, **New chat** opens it again with your
+  words.
+- **Copies from the group's page belong to you.** A schedule you take with **Add to
+  Schedules** under **Groups → Shared** is your own copy. Like a helper, a skill or a file
+  you keep from there, Sovra does not remember which group it came from. What it asks counts
+  as your own words: it can run in any chat of yours, and its question can go to the group
+  that chat uses. Read such a schedule before you run it in a chat for another group.
+
+Sovra started to keep this with answers, documents, screens, tasks, workflows and coding
+sessions when this was added. It cannot tell which older ones were written with a
+group's notes.
+
+Before this, every chat could use the notes of every group this computer is in, and
+**Use group memories in my chats** sent questions to each group that had it on. Your
+chats start as **Just me** after the update, whatever the switches were. Choose the
+group in the chats that should use one.
+
 ## Ask the group or borrow an AI
 
 Open **Groups → AI & Settings**. Type a question and press **Ask group** to
 query participating computers. **Answer questions from my group** lets this
-computer answer from its memory; **Use group memories in my chats** permits
-asking during chat. Both switches start off. Questions answered by this
-computer are listed right below in **Recent questions asked to this computer**
-and persisted across restarts (up to the 30 most recent asks).
+computer answer with the saved details you tick for that group. **Ask this group from
+my chats** lets a chat that [uses this group](#use-a-group-in-a-chat) send its question
+to the group's computers that answer questions. All other chats ask nobody here. Without
+the switch, such a chat uses what is already shared with this computer. Both switches
+start off.
 
-Outbound federated answers filter out any memory containing a detected secret
-or credential by default (`redact_secrets`, defaults to `true`) and support an
-optional topic allow-list (`allowed_topics`, empty means all topics allowed).
-When cross-group recall includes results from multiple groups or spaces, each
-result is attributed with its group name and space (for example `Work · Legal`
-or `Work · Direct`).
+A question goes to every computer of the group, so Sovra sends only what everyone in the
+group may read. What you type yourself is sent as you wrote it. A button, a task or a
+workflow can hold what only some people there have seen, such as a note from Gran to you
+alone. So can words that the AI chooses to look something up with, once you have such a
+note. Those are sent to nobody in the group, neither to ask for notes nor to borrow an AI.
+What is already shared with your computer is still used. When it is your message that was
+not sent, Sovra says so above the message box: **The other computers in Family were not
+asked.** When it is a search by the AI, the AI is told.
+
+**Ask group** is your own press and works in any case. Questions asked to this
+computer are listed right below in **Recent questions asked to this computer** and
+persisted across restarts (up to the 30 most recent asks).
+
+### Choose what your group may ask about
+
+Next to **Answer questions from my group**, press **Choose details**. The page
+**What may Family ask about?** lists your saved details, each in the words the
+other person would read. Tick the ones Sovra may use. Nothing is ticked at the
+start. Type in the search box to find a detail, and press **Show more** to go
+further back. A line at the top counts what can be answered with, such as
+**Family can ask about 4 details you ticked.** You can also open the page from
+**Skills** (**Choose what your group may ask about**), or by typing
+`/groups answers` in a chat. Typing only `/group-answers` explains it and offers
+a button to the list.
+
+- **Only ticked details are used.** A question is compared with the details
+  ticked for the group that asked, and with nothing else. If none of them fits,
+  the other person gets no answer. They see the same thing whether or not you
+  have an unticked detail about it.
+- **Each group has its own ticks.** A detail ticked for Family is never
+  answered to Work. One group can have up to 200 ticked details.
+- **A correction is not ticked for you.** When you correct a ticked detail,
+  Sovra stops answering with it. The new words are on the list with a note that
+  you changed them, and are used once you tick them. A detail you stop or remove
+  is no longer used either.
+- **Some details are never said, even when ticked.** Anything that looks like a
+  password or a key, and anything said in a [project](projects.md). The list
+  says so under the detail.
+- **Nothing is answered while remembering is off.** The list is empty then, too.
+  Turn on **Remember things from my chats** in Settings to use it.
+- **Your ticks stay on this computer.** They are saved in the group's record
+  here, which is encrypted when local encryption is on, and are never sent to
+  another computer. A paired phone can turn answering on and off. Ticks are
+  changed on the computer: a phone that controls the window and presses one is told
+  so, and nothing changes.
+
+If you turn answering on with nothing ticked, the page says **Sovra has nothing
+to answer with yet** and **Choose details** takes you to the list.
+
+Earlier versions answered from everything Sovra remembers. If you had answering
+on, the switch stays on, but nothing is answered until you tick something.
+Groups says this once, with a button to the list.
+
+A group you start or join begins with answering, asking, lending, borrowing and
+training help off, and with nothing ticked. Leaving a group forgets its ticks.
+
+For maintainers: ticks are `FederatedSettings::details`, a set of fact ids in the
+group record. `SetFederated` and a phone's switches cannot change them; only
+`SetAnswerDetail` can. `AnswerMemory` (`crates/sovra-runtime/src/groups/answering.rs`)
+reads the ticked ids and has no search, so an unticked detail is never ranked.
+The secret filter (`redact_secrets`, on by default) still applies. A record with
+an older `allowed_topics` list keeps it as a further limit; no screen sets it.
+
+Each result is attributed with its group name and the space it came from (for
+example `Work · Legal` or `Work · Direct`).
 
 Under **Shared AI & Training**, **Borrow an AI when I don't have one**,
 **Lend my AI to group members**, and **Help train group models when idle**
@@ -316,7 +568,14 @@ one's chat model; the cost stays on this computer's AI account, and it does not
 open this computer's files or memories. **Borrow an AI when I don't have one**
 hands a text-only chat turn to a lending computer (tools disabled, personal
 memories, `about_you`, indexed files, and other groups' notes excluded) when
-this computer has neither a selected model nor a Gemini key. Lending computers
+this computer has neither a selected model nor a Gemini key. A chat that uses a
+group is only handed to that group's computers, also when you write to it from your
+phone. A message that can hold what not everyone in the group may see is handed to
+nobody, and the chat says so. Borrowing is a choice of its own, so a **Just me** chat is handed to the one
+group where you turned this on, and the choice above the message box says so; when you
+turned it on for several, Sovra asks you to choose the group first. Chats in a project,
+other people's messages and tasks that run by themselves are handed to nobody, because
+it is not certain which group may read them. Lending computers
 enforce a concurrency cap (`MAX_CONCURRENT_BORROWED_JOBS = 2`). Embedding and
 indexing jobs are not handed off. Both computers must be online. A job is at
 most 256 KiB of text and 64 turns; one computer may send another at most 6
@@ -396,8 +655,8 @@ The record (`GroupRecord`) holds this computer's person id, person name and
 computer name, the group id, the full membership log, the full knowledge log,
 the last address learned for each peer, when this group was last on screen
 (`shown_at`), unused invites, whether this computer answers and asks the
-group's memories (`federated`), whether it lends or borrows chat
-(`work`), the remembered **Help the group train** switch (`help_train`), this
+group's memories and which saved details it may answer with (`federated`),
+whether it lends or borrows chat (`work`), the remembered **Help the group train** switch (`help_train`), this
 computer's audit history and the copies and witness marks it keeps, and the
 lane keys it holds, each sealed to its own device key. `training_help` is
 still in the file from the first training release and nothing reads it: a run
@@ -439,20 +698,26 @@ below; the public UI exposes only the controls described in this guide.
 A group's computers can train a built-in Starter, Small or Medium model
 together. Those are the sizes whose work packet and model update each fit in
 one group message (at most one million parameters). Large trains on this
-computer only; a finished Large model can still be given to the group with
-**Share with my group** on **Your models**. **Teach a real AI model** stays on
+computer only; a finished Large model can still be given to the group from
+**Your models**. **Teach a real AI model** stays on
 this computer and is not sent to the group. The full steps are in the
 [Training guide](training.md#train-with-your-group); this section covers the
 group's side.
 
 - **Starting a shared run.** On **Training**, the person who owns the run
-  leaves **Train with my group** on and presses **Start training**. That choice
-  is made for each run and is never saved: after a restart, nothing is shared
-  until a run is started with the group again.
+  leaves **Train with my group** on and presses **Start training**. In more than
+  one group the switch starts off, and they choose the group by name. That choice
+  is made for each run, and the run stays with that group: after a restart nothing
+  is sent until **Resume** is pressed, and then only to that group. When the
+  computer has left the group, the run goes on there alone and says so.
+- **Only that group.** The pieces of text, the help and the finished model stay in
+  the group of the run. Other groups you are in are not told that there is a run, or
+  which models you have.
 - **Helping.** On **Groups → AI & Settings**, under **Shared AI & Training**,
   **Help train group models when idle** lets this computer help a run a group
   member started with the group. It is off until you turn it on and it is
-  remembered across restarts. With it on, this computer helps by itself only
+  remembered across restarts. Each group has its own switch: on in one group never
+  means help in another. With it on, this computer helps by itself only
   while it is idle: not training its own model, not holding a run it started
   with the group (including a paused one), not already helping, not writing a
   model trial, not teaching a real model, and not in the middle of a chat
@@ -461,7 +726,7 @@ group's side.
   switch is turned off and on again.
 - **Receiving the model.** Every current member's computer receives a finished
   model from a run that was started with the group, and a model someone shared
-  with **Share with my group**, whether or not **Help the group train** is on.
+  with the group from **Your models**, whether or not **Help the group train** is on.
   **Teach a real AI model** is not delivered this way. Computers that were
   away fetch a shared model when they are next online. A received file is
   checked against its fingerprint before it is kept, and it is never run as a
@@ -586,12 +851,13 @@ the removal, their own group file is cleared.
 | Commands the screen sends and the events it applies | `crates/sovra-core/src/group/session.rs` |
 | QUIC messages and the `GroupStore` / `GroupTransport` ports | `crates/sovra-core/src/group/wire.rs` |
 | iroh endpoint, Ed25519, SQLite WAL + blob store | `crates/sovra-mesh/src/lib.rs`, `crates/sovra-mesh/src/sqlite_store.rs`, `crates/sovra-mesh/src/store.rs` |
-| Create, invite, join, admit, sync, broadcast, recall wrapper, multi-group registry | `crates/sovra-runtime/src/groups.rs`, `crates/sovra-runtime/src/groups/{audit_fleet,blobs,files,remote,training}.rs` |
+| Create, invite, join, admit, sync, broadcast, recall wrapper, multi-group registry | `crates/sovra-runtime/src/groups.rs`, `crates/sovra-runtime/src/groups/{answering,audit_fleet,blobs,files,remote,training}.rs` |
 | Live collaborative project sync bridge | `crates/sovra-runtime/src/projects_sync.rs`, `crates/sovra-core/src/group/files_and_projects.rs` |
 | Remote control Groups API (native iOS & Android) | `crates/sovra-core/src/remote_control/groups.rs`, `crates/sovra-runtime/src/groups/remote.rs` |
-| Groups workspace (two-pane rail + Shared / People / AI & Settings) | `crates/sovra-ui/src/groups_view/` (`mod.rs`, `rail.rs`, `onboarding.rs`, `invite_modal.rs`, `feed.rs`, `people.rs`, `ai_settings.rs`) |
+| Groups workspace (two-pane rail + Shared / People / AI & Settings) | `crates/sovra-ui/src/groups_view/` (`mod.rs`, `rail.rs`, `onboarding.rs`, `invite_modal.rs`, `feed.rs`, `people.rs`, `ai_settings.rs`, `answer_details.rs`) |
 | Unified `GroupShareSheet` | `crates/sovra-ui/src/group_share_sheet.rs` |
 | Groups tab wording, pages and Getting started | `crates/sovra-core/src/group/guide.rs` |
+| Which group a chat uses, the offer, and the choice in the window | `crates/sovra-core/src/chat_group.rs`, `crates/sovra-core/src/workspace/chat_group.rs`, `crates/sovra-runtime/src/chat_group.rs`, `crates/sovra-ui/src/chat_group.rs` |
 | Spaces, lane keys, shared artifacts, templates, federated recall, work jobs | `crates/sovra-core/src/group/{space,lane_keys,shared_artifact,template,federated,work}.rs` |
 | Sealing, nearby (mDNS) discovery | `crates/sovra-mesh/src/cipher.rs`, `crates/sovra-mesh/src/lib.rs` |
 | Handing a turn to the group, answering without tools | `crates/sovra-adk/src/group_work.rs` |
@@ -603,6 +869,7 @@ the removal, their own group file is cleared.
 
 Tests that lock the rules live next to the core modules (`group/tests.rs`),
 in `crates/sovra-runtime/tests/groups.rs` (two runtimes, through `Client`),
+in `crates/sovra-runtime/tests/groups/chats.rs` (two groups and one chat),
 in `crates/sovra-ui/tests/groups.rs` (the screen), and in
 `crates/sovra-adk/src/recall.rs` (`group_guidance_arrives_with_shared_details`).
 

@@ -21,11 +21,12 @@ use crate::design::{self, SovraStyled as _, Surface};
 use crate::model_connection_editor::field;
 use crate::models_view::{ModelsView, caption};
 
-use super::{InviteMode, InviteTarget, heading, now_millis, send, sent, status_dot, value, words};
+use super::{InviteMode, InviteTarget, heading, now_millis, sent_in, status_dot, value, words};
 
 impl ModelsView {
     pub(super) fn render_people_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let shown = self.shown_group();
         let Some(group) = self.groups.group.as_ref() else {
             return div().into_any_element();
         };
@@ -90,7 +91,7 @@ impl ModelsView {
                                 .ghost()
                                 .accessibility_label(format!("Cancel invite for {who}"))
                                 .on_click(cx.listener(move |_, _, _, cx| {
-                                    send(GroupCommand::CancelInvite { id }, cx);
+                                    sent_in(shown, GroupCommand::CancelInvite { id }, cx);
                                 })),
                         ),
                 );
@@ -300,7 +301,8 @@ impl ModelsView {
                                         move |view, _, _, cx| {
                                             view.groups_form.role_dropdown_for = None;
                                             if role != current_role {
-                                                send(
+                                                sent_in(
+                                                    shown,
                                                     GroupCommand::ChangeRole { person: pid, role },
                                                     cx,
                                                 );
@@ -370,7 +372,11 @@ impl ModelsView {
                                     .accessibility_label(format!("Remove computer {device_name}"))
                                     .on_click(cx.listener(
                                         move |_, _, _, cx| {
-                                            send(GroupCommand::RemoveComputer { device: dev }, cx);
+                                            sent_in(
+                                                shown,
+                                                GroupCommand::RemoveComputer { device: dev },
+                                                cx,
+                                            );
                                         },
                                     )),
                                 )
@@ -402,7 +408,8 @@ impl ModelsView {
                                                 .danger()
                                                 .on_click(cx.listener(move |view, _, _, cx| {
                                                     view.groups_form.confirm_remove = None;
-                                                    send(
+                                                    sent_in(
+                                                        shown,
                                                         GroupCommand::RemovePerson { person: pid },
                                                         cx,
                                                     );
@@ -662,8 +669,9 @@ impl ModelsView {
                                         name: name.clone(),
                                         members: members.clone(),
                                     };
-                                    view.groups_form.circle_sent =
-                                        sent(command, cx).then_some((slug, name, members));
+                                    view.groups_form.circle_sent = view
+                                        .sent_to_shown(command, cx)
+                                        .then_some((slug, name, members));
                                     cx.notify();
                                 })),
                         )

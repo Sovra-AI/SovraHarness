@@ -54,6 +54,11 @@ impl MemoryDependencyTracker {
     }
 
     pub fn memory(&mut self, context: &MemoryContext) {
+        // A group's notes are no source of this person's. A reply that had them is
+        // kept in its own chat and is not remembered for any other.
+        if !context.group.is_empty() {
+            self.untracked();
+        }
         for source in &context.sources {
             self.source(source.source_id.clone());
         }

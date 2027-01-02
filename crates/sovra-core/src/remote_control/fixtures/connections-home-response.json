@@ -1,0 +1,145 @@
+{
+  "groups": [
+    {
+      "items": [
+        {
+          "action": "Use an AI on this computer",
+          "group": "ai",
+          "kind": "local-ai",
+          "phase": "not_linked",
+          "phase_label": "Not linked",
+          "sentence": "Use a free AI that stays on this computer.",
+          "title": "An AI on this computer"
+        },
+        {
+          "action": "Add a compatible service",
+          "group": "ai",
+          "kind": "compatible",
+          "phase": "not_linked",
+          "phase_label": "Not linked",
+          "sentence": "Connect a different AI service you already run.",
+          "title": "Another compatible service"
+        }
+      ],
+      "sentence": "Where Sovra's answers come from.",
+      "slug": "ai",
+      "title": "AI that answers you",
+      "upcoming": [
+        {
+          "group": "ai",
+          "sentence": "Use the AI models your organization runs on Microsoft Azure, including Claude and OpenAI models.",
+          "slug": "microsoft-foundry",
+          "status": "Coming soon",
+          "title": "Microsoft Foundry (Azure)"
+        }
+      ]
+    },
+    {
+      "items": [
+        {
+          "action": "Connect Telegram",
+          "group": "chat",
+          "kind": "telegram",
+          "phase": "not_linked",
+          "phase_label": "Not linked",
+          "sentence": "Talk to Sovra from Telegram after you link your bot.",
+          "title": "Telegram"
+        }
+      ],
+      "sentence": "Talk to Sovra from your phone.",
+      "slug": "chat",
+      "title": "Chat apps",
+      "upcoming": []
+    },
+    {
+      "items": [
+        {
+          "action": "Connect GitHub",
+          "group": "accounts",
+          "kind": "github",
+          "phase": "not_linked",
+          "phase_label": "Not linked",
+          "sentence": "Approve Sovra on GitHub's page and it can help with your code projects there.",
+          "title": "GitHub"
+        }
+      ],
+      "sentence": "Let Sovra help with your email, calendar, documents and code.",
+      "slug": "accounts",
+      "title": "Your accounts",
+      "upcoming": []
+    }
+  ],
+  "linked": [
+    {
+      "action": "Connect WhatsApp",
+      "group": "chat",
+      "kind": "whatsapp",
+      "phase": "linked",
+      "phase_label": "Linked",
+      "sentence": "Message Sovra from your own WhatsApp after you link this computer.",
+      "title": "WhatsApp"
+    },
+    {
+      "action": "Connect Google",
+      "group": "accounts",
+      "kind": "google",
+      "phase": "linked",
+      "phase_label": "Linked",
+      "sentence": "Sign in with Google in your browser and choose what Sovra may use.",
+      "title": "Google"
+    },
+    {
+      "action": "Connect Microsoft 365",
+      "group": "accounts",
+      "kind": "microsoft",
+      "phase": "linked",
+      "phase_label": "Linked",
+      "sentence": "Connect your own Outlook, OneDrive and other Microsoft services with guided setup.",
+      "title": "Microsoft 365"
+    },
+    {
+      "action": "Connect NotebookLM",
+      "group": "accounts",
+      "kind": "notebooklm",
+      "phase": "linked",
+      "phase_label": "Linked",
+      "sentence": "Connect your Google notebooks to add sources, read notes and run research helpers.",
+      "title": "NotebookLM"
+    },
+    {
+      "action": "Open storage",
+      "group": "storage",
+      "kind": "storage",
+      "phase": "linked",
+      "phase_label": "Linked",
+      "sentence": "Set up SQLite or MySQL on this computer, or link an online bucket or file server like Amazon S3, Cloudflare R2, Backblaze, Azure or Nextcloud.",
+      "title": "Storage"
+    },
+    {
+      "action": "Connect an app",
+      "group": "tools",
+      "kind": "web-address",
+      "phase": "linked",
+      "phase_label": "Linked",
+      "sentence": "Connect apps you use, such as Notion, Linear or Todoist, or plug in extra tools, like searching a database.",
+      "title": "Apps and MCP servers"
+    }
+  ],
+  "needs_you": [
+    {
+      "action": "Link an online AI",
+      "group": "ai",
+      "kind": "online-ai",
+      "phase": "needs_you",
+      "phase_label": "Needs you",
+      "sentence": "Use an AI on the internet when you want Sovra to answer from there.",
+      "title": "An online AI"
+    }
+  ],
+  "summary": {
+    "available": 4,
+    "linked": 6,
+    "needs_you": 1,
+    "working": 0
+  }
+}

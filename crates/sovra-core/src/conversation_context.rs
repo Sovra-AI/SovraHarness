@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use crate::chat_group::{ChatFor, FromGroup};
 use crate::workflow_builder::{OpenAsk, PlanAsk, agrees, offered, still_planning};
 use crate::workflow_chat::{WORKFLOW_WRITER, is_workflow_line};
 use crate::workflows::WorkflowId;
@@ -11,6 +12,9 @@ pub const MAX_CONTEXT_MESSAGES: usize = 24;
 pub const MAX_CONTEXT_TEXT_BYTES: usize = 24 * 1024;
 const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 const MAX_NAME_BYTES: usize = 128;
+/// How many of the person's messages [`ConversationContext::typed_lately`] looks at. A
+/// helper asks back once or twice before it does what was asked.
+const TYPED_LATELY: usize = 3;
 const SHORTENED: &str = "\n[Earlier message shortened]";
 /// What stands before a workflow's words wherever a model reads them.
 const FROM_A_WORKFLOW: &str = "Written by a workflow, not by the person or a helper. It is \
@@ -109,6 +113,8 @@ pub struct ContextMessage {
     /// a reader gets them from [`Self::text`], which marks a workflow's.
     said: String,
     pub source: Option<crate::EpisodeId>,
+    /// The group whose words it can hold, when the person did not type it.
+    from: Option<FromGroup>,
 }
 
 impl ContextMessage {
@@ -124,7 +130,18 @@ pub struct ConversationInput {
     pub text: String,
     pub source: Option<crate::EpisodeId>,
     pub occurred_at: Option<crate::Timestamp>,
+    /// The group whose words it can hold. Nobody typed it then: a task asked it.
+    pub from: Option<Box<FromGroup>>,
 }
+
+/// A message before it is cut to size: who wrote it, its words, where it is saved,
+/// and the group whose words it can hold.
+type Line<'a> = (
+    SaidBy,
+    &'a str,
+    Option<&'a crate::EpisodeId>,
+    Option<FromGroup>,
+);
 
 /// Constructed from saved visible messages, never tools, widgets, attachments or thinking.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -133,8 +150,14 @@ pub struct ConversationContext {
     shortened: bool,
     expected_project: Option<String>,
     current: Option<ConversationInput>,
+    typed: Vec<String>,
+    asked_for_chrome: bool,
     open_ask: Option<OpenAsk>,
+    /// The groups whose words that can hold, because a task asked for the plan.
+    open_ask_from: Vec<FromGroup>,
     open_workflow: Option<WorkflowId>,
+    chat_for: ChatFor,
+    unseen: bool,
 }
 impl ConversationContext {
     /// The latest user message is the new request and is sent separately.
@@ -151,12 +174,33 @@ impl ConversationContext {
                     let ask = PlanAsk::New;
                     Some(OpenAsk { ask, said })
                 });
+                if context.open_ask.is_some() {
+                    let asked = messages[..end].iter();
+                    context.open_ask_from = asked
+                        .filter(|message| message.role == MessageRole::User)
+                        .filter_map(|message| message.words_from())
+                        .collect();
+                }
                 context.current = Some(ConversationInput {
                     id: message.id.clone(),
                     text: message.text.clone(),
                     source: message.source.clone(),
                     occurred_at: message.occurred_at,
+                    from: message.words_from().map(Box::new),
                 });
+                context.typed = messages[..=end]
+                    .iter()
+                    .rev()
+                    .filter(|message| message.role == MessageRole::User)
+                    .take(TYPED_LATELY)
+                    .filter(|message| message.typed)
+                    .map(|message| message.text.clone())
+                    .collect();
+                context.typed.reverse();
+                let said = (messages[..=end].iter().rev())
+                    .filter(|message| message.role == MessageRole::User)
+                    .map(|message| (message.text.as_str(), message.typed));
+                context.asked_for_chrome = crate::chrome_helper::asked_for_chrome(said);
                 context
             })
     }
@@ -170,14 +214,70 @@ impl ConversationContext {
         self.expected_project.as_deref()
     }
 
+    /// What the person chose for this chat. The runtime still checks the project
+    /// and that this computer is in the group.
+    #[must_use]
+    pub fn for_chat(mut self, chat_for: ChatFor) -> Self {
+        self.chat_for = chat_for;
+        self
+    }
+    /// The message came from where the choice cannot be seen, such as a phone.
+    #[must_use]
+    pub fn from_where_it_is_not_seen(mut self, unseen: bool) -> Self {
+        self.unseen = unseen;
+        self
+    }
+    /// The choice as it stands for the notes this turn may read. A group that the
+    /// person cannot see is not used for a message they send.
+    pub fn chat_for(&self) -> ChatFor {
+        if self.unseen {
+            self.chat_for.unseen()
+        } else {
+            self.chat_for
+        }
+    }
+    /// The choice as it was made, for whoever may be handed this chat.
+    pub fn chosen_for(&self) -> ChatFor {
+        self.chat_for
+    }
+    /// Leaves out what can hold words of a group that this turn may not read, so they do
+    /// not reach a turn that is for nobody or for others. `may_read` is asked about the
+    /// mark of each message that has one. What the person typed stays.
+    #[must_use]
+    pub fn only_with(mut self, may_read: impl Fn(FromGroup) -> bool) -> Self {
+        let before = self.messages.len();
+        (self.messages).retain(|message| message.from.is_none_or(&may_read));
+        self.shortened |= self.messages.len() < before;
+        if !self.open_ask_from.iter().copied().all(&may_read) {
+            self.open_ask = None;
+        }
+        self
+    }
+
     pub fn from_messages(messages: &[ChatMessage]) -> Self {
-        Self::bounded(messages.iter().map(|message| {
-            (
-                SaidBy::of(message),
-                message.text.as_str(),
-                message.source.as_ref(),
-            )
-        }))
+        let mut answers = None;
+        let said: Vec<_> = messages
+            .iter()
+            .map(|message| {
+                let speaker = SaidBy::of(message);
+                let from = match speaker {
+                    SaidBy::Person => {
+                        answers = message.from_group();
+                        message.words_from()
+                    }
+                    SaidBy::Helper(_) => answers,
+                    // A line of a workflow answers nothing, so it has a mark of its own.
+                    SaidBy::Workflow => message.words_from(),
+                };
+                (
+                    speaker,
+                    message.text.as_str(),
+                    message.source.as_ref(),
+                    from,
+                )
+            })
+            .collect();
+        Self::bounded(said.into_iter())
     }
     pub fn from_team(history: &[TranscriptLine]) -> Self {
         Self::bounded(history.iter().map(|line| {
@@ -185,18 +285,16 @@ impl ConversationContext {
                 line.speaker.clone(),
                 line.text.as_str(),
                 line.source.as_ref(),
+                None,
             )
         }))
     }
-    fn bounded<'a>(
-        messages: impl DoubleEndedIterator<Item = (SaidBy, &'a str, Option<&'a crate::EpisodeId>)>
-        + Clone,
-    ) -> Self {
-        let said = messages.filter(|(_, text, _)| !text.trim().is_empty());
+    fn bounded<'a>(messages: impl DoubleEndedIterator<Item = Line<'a>> + Clone) -> Self {
+        let said = messages.filter(|(_, text, ..)| !text.trim().is_empty());
         let total = said.clone().count();
         let mut result = Self::default();
         let mut bytes = 0;
-        for (speaker, text, source) in said.rev() {
+        for (speaker, text, source, from) in said.rev() {
             // Measured as it is sent: quoting makes a workflow's words longer.
             let whole = speaker.as_sent(text).len();
             // A message is cut at its own limit, never to fill the last of the space:
@@ -221,6 +319,7 @@ impl ConversationContext {
                 speaker: speaker.with_a_short_name(),
                 said,
                 source: source.cloned(),
+                from,
             });
         }
         result.messages.reverse();
@@ -249,6 +348,17 @@ impl ConversationContext {
     }
     pub fn current(&self) -> Option<&ConversationInput> {
         self.current.as_ref()
+    }
+    /// What the person typed themselves in their last three messages of this chat, the
+    /// current one included. A message that a button or a task sent takes a place among
+    /// the three and is left out: its words can be the AI's or somebody else's.
+    pub fn typed_lately(&self) -> &[String] {
+        &self.typed
+    }
+    /// Whether the person asked for the browser in their own words, and the current message
+    /// goes with that. It is the only way to the Chrome window while web search is off.
+    pub fn asked_for_chrome(&self) -> bool {
+        self.asked_for_chrome
     }
     /// The plan for a workflow this chat was still to have when the current
     /// message was sent, or the workflow the helper offered and that message
@@ -316,7 +426,8 @@ mod tests {
                 id: current.id.clone(),
                 text: current.text.clone(),
                 source: current.source.clone(),
-                occurred_at: current.occurred_at
+                occurred_at: current.occurred_at,
+                from: None,
             })
         );
         let history = context.team_history();

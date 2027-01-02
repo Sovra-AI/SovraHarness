@@ -16,11 +16,13 @@ use std::{
 
 use sovra_core::{
     MAX_MEMORY_PAGE, MemoryListQuery, MemoryStore,
-    file_index::FileIndex,
+    chat_group::FromGroup,
+    file_index::{FileIndex, IndexedRoot},
+    group::GroupId,
     training::{
         KnowledgeOrigin, KnowledgeOverview, KnowledgePiece, KnowledgeSet, MAX_POOL_SET_BYTES,
         MAX_TEXT_BYTES, POOL_PART_BYTES, POOL_README, POOL_SET_FOLDER, PoolSet, TrainingError,
-        assemble, fair_shares, pool_manifest, pool_part_name, pool_parts,
+        WordsOf, assemble, fair_shares, may_go_to, pool_manifest, pool_part_name, pool_parts,
     },
 };
 
@@ -30,7 +32,10 @@ use super::{Actor, library::unix_ms};
 use crate::{
     artifacts::ArtifactRuntime,
     private_storage::{io_error, private_directory, random_secret},
+    projects::ProjectGate,
 };
+
+const UNREADABLE_FOLDERS: &str = "Sovra could not read the marked folders.";
 
 /// What the person asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +76,7 @@ impl Actor {
                 Job::Check => MAX_TEXT_BYTES,
                 Job::Prepare => MAX_POOL_SET_BYTES,
             };
-            let set = reader.read(budget).await?;
+            let (set, _) = reader.read(budget, None).await?;
             if job == Job::Check {
                 return Ok(Done::Checked(set.overview));
             }
@@ -105,16 +110,35 @@ impl Actor {
         }
     }
 
-    /// The text a run marked "use what I marked" learns from, read now.
-    pub(super) async fn knowledge_text(&mut self) -> Result<String, String> {
-        let set = self.marked_knowledge()?.read(MAX_TEXT_BYTES).await?;
+    /// The text a run marked "use what I marked" learns from, read now, and whose words
+    /// it can hold. Anything that can hold words which `group` has not seen is left out
+    /// when the run is with that group.
+    pub(super) async fn knowledge_text(
+        &mut self,
+        group: Option<GroupId>,
+    ) -> Result<(String, WordsOf), String> {
+        let (set, marks) = (self.marked_knowledge()?)
+            .read(MAX_TEXT_BYTES, group)
+            .await?;
         let usable = set.overview.usable();
-        self.state.knowledge = Some(set.overview);
-        if usable {
-            Ok(set.text)
-        } else {
-            Err(TrainingError::NothingMarked.to_string())
+        if !usable && marks.left_out > 0 {
+            return Err("What you marked OK to train on can hold the words of another group, so it is not used with this one. Mark something else in Knowledge, or train on this computer only.".into());
         }
+        self.state.knowledge = Some(set.overview);
+        if !usable {
+            return Err(TrainingError::NothingMarked.to_string());
+        }
+        if marks.left_out > 0 {
+            self.state.notice = Some(if marks.left_out == 1 {
+                "1 thing you marked can hold the words of another group, so it was left out of this training.".into()
+            } else {
+                format!(
+                    "{} things you marked can hold the words of another group, so they were left out of this training.",
+                    marks.left_out
+                )
+            });
+        }
+        Ok((set.text, marks.words_of))
     }
 }
 
@@ -124,21 +148,46 @@ pub(crate) struct MarkedKnowledge {
     pub(crate) index: Option<Arc<dyn FileIndex>>,
     pub(crate) artifacts: ArtifactRuntime,
     pub(crate) memory: Option<Arc<dyn MemoryStore>>,
+    /// Which folders are a project's own: its group's words can be in there.
+    pub(crate) projects: ProjectGate,
     /// The About you mark, kept current by the models runtime. `None` is off.
     pub(crate) personal: Option<Arc<AtomicBool>>,
 }
 
+/// What is known about the words in the text that was read.
+#[derive(Debug, Default)]
+pub(crate) struct Marks {
+    /// Which groups' words the text can hold.
+    pub(crate) words_of: WordsOf,
+    /// Saved work and folders that were not used, because the group has not seen all they
+    /// can hold.
+    pub(crate) left_out: usize,
+}
+
 impl MarkedKnowledge {
-    /// The marked text, at most `budget` bytes, and what it is made of.
-    pub(crate) async fn read(&self, budget: usize) -> Result<KnowledgeSet, String> {
+    /// The marked text, at most `budget` bytes, and what it is made of. For `group`, only
+    /// what everyone in it may read.
+    pub(crate) async fn read(
+        &self,
+        budget: usize,
+        group: Option<GroupId>,
+    ) -> Result<(KnowledgeSet, Marks), String> {
         let mut pieces = self.about_you(budget).await?;
-        pieces.extend(self.artifacts.marked_for_training().await.into_iter().map(
-            |(title, text)| KnowledgePiece {
+        let mut marks = Marks::default();
+        for work in self.artifacts.marked_for_training().await {
+            if group.is_some_and(|group| !may_go_to(group, work.from_group)) {
+                marks.left_out += 1;
+                continue;
+            }
+            if let Some(mark) = work.from_group {
+                marks.words_of.add(mark);
+            }
+            pieces.push(KnowledgePiece {
                 origin: KnowledgeOrigin::SavedWork,
-                source: title,
-                text,
-            },
-        ));
+                source: work.title,
+                text: work.content,
+            });
+        }
         if let Some(index) = self.index.clone() {
             // What each place already read needs, per place (About you is one
             // place however many details it has), so folders get fair shares.
@@ -149,14 +198,58 @@ impl MarkedKnowledge {
                     .or_default() += piece.text.len();
             }
             let small: Vec<usize> = needs.into_values().collect();
-            let folders = tokio::task::spawn_blocking(move || folder_text(&*index, &small, budget))
-                .await
-                .map_err(|_| "Sovra could not read the marked folders.".to_owned())??;
+            let folders = self
+                .marked_folders(index.clone(), group, &mut marks)
+                .await?;
+            let folders =
+                tokio::task::spawn_blocking(move || folder_text(&*index, &folders, &small, budget))
+                    .await
+                    .map_err(|_| UNREADABLE_FOLDERS.to_owned())??;
             pieces.extend(folders);
         }
         tokio::task::spawn_blocking(move || assemble(pieces, budget))
             .await
+            .map(|set| (set, marks))
             .map_err(|_| "Sovra could not put the marked knowledge together.".to_owned())
+    }
+
+    /// The marked folders that may be used, for `group` only those without another
+    /// group's words.
+    async fn marked_folders(
+        &self,
+        index: Arc<dyn FileIndex>,
+        group: Option<GroupId>,
+        marks: &mut Marks,
+    ) -> Result<Vec<IndexedRoot>, String> {
+        let mut folders = tokio::task::spawn_blocking(move || index.list())
+            .await
+            .map_err(|_| UNREADABLE_FOLDERS.to_owned())?
+            .map_err(|_| UNREADABLE_FOLDERS.to_owned())?;
+        folders.retain(|root| root.train_ok);
+        if folders.is_empty() {
+            return Ok(folders);
+        }
+        let projects = match self.projects.book().await {
+            Ok(projects) => projects,
+            Err(why) if group.is_some() => return Err(why),
+            // This computer alone may learn from all of it. Nobody can say whose words
+            // that is, so what it makes goes to no group.
+            Err(_) => {
+                marks.words_of.add(FromGroup::unknown("folders"));
+                return Ok(folders);
+            }
+        };
+        folders.retain(|root| {
+            let words = WordsOf::in_folder(&root.path, &projects);
+            let may = group.is_none_or(|group| words.may_go_to(group));
+            if may {
+                marks.words_of.add_all(&words);
+            } else {
+                marks.left_out += 1;
+            }
+            may
+        });
+        Ok(folders)
     }
 
     /// The current About you details, newest first, while their mark is on.
@@ -198,25 +291,17 @@ impl MarkedKnowledge {
     }
 }
 
-/// The marked folders' text, each folder read up to the share of `budget` it
-/// could get beside the `small` sources already read.
+/// The text of `folders`, each read up to the share of `budget` it could get beside the
+/// `small` sources already read.
 fn folder_text(
     index: &dyn FileIndex,
+    folders: &[IndexedRoot],
     small: &[usize],
     budget: usize,
 ) -> Result<Vec<KnowledgePiece>, String> {
-    let unreadable = |_| "Sovra could not read the marked folders.".to_owned();
-    let folders: Vec<_> = index
-        .list()
-        .map_err(unreadable)?
-        .into_iter()
-        .filter(|root| root.train_ok)
-        .collect();
-    if folders.is_empty() {
-        return Ok(Vec::new());
-    }
+    let unreadable = |_| UNREADABLE_FOLDERS.to_owned();
     let mut needs = small.to_vec();
-    for folder in &folders {
+    for folder in folders {
         let size = index.training_size(&folder.id).map_err(unreadable)?;
         needs.push(usize::try_from(size).unwrap_or(usize::MAX));
     }

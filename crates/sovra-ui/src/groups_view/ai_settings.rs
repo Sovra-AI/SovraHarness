@@ -19,13 +19,14 @@ use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::model_connection_editor::field;
 use crate::models_view::{ModelsView, caption};
 
-use super::{heading, send, switch_row, value, words};
+use super::{heading, send, sent_in, switch_row, value, words};
 
 impl ModelsView {
     pub(super) fn render_ai_settings_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let shown = self.shown_group();
+        let training_help = self.groups.training_help;
         let federated = self.groups.federated.clone();
-        let federated_answer = federated.clone();
         let federated_ask = federated.clone();
         let work = self.groups.work;
         let mut root = v_flex()
@@ -137,43 +138,11 @@ impl ModelsView {
             ask_card = ask_card.child(log);
         }
         ask_card = ask_card
+            // What may be answered, and the way to choose it: `answer_details.rs`.
+            .child(self.render_answer_row(cx))
             .child(switch_row(
-                "Answer questions from my group",
-                "Share short attributed answers from this computer's memory when asked.",
-                federated.answer,
-                design::button(
-                    "groups-federated-answer",
-                    if federated.answer {
-                        "Turn off"
-                    } else {
-                        "Turn on"
-                    },
-                    cx,
-                )
-                .small()
-                .accessibility_label(format!(
-                    "Answer questions from my group: {}. {}",
-                    if federated.answer { "on" } else { "off" },
-                    if federated.answer {
-                        "Turn off"
-                    } else {
-                        "Turn on"
-                    }
-                ))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    send(
-                        GroupCommand::SetFederated(FederatedSettings {
-                            answer: !federated_answer.answer,
-                            ..federated_answer.clone()
-                        }),
-                        cx,
-                    );
-                })),
-                cx,
-            ))
-            .child(switch_row(
-                "Use group memories in my chats",
-                "Let your helper query group members who allow answering.",
+                "Ask this group from my chats",
+                "Only for chats that use this group: your question goes to its computers that answer questions. All other chats ask nobody here.",
                 federated.ask,
                 design::button(
                     "groups-federated-ask",
@@ -182,12 +151,13 @@ impl ModelsView {
                 )
                 .small()
                 .accessibility_label(format!(
-                    "Use group memories in my chats: {}. {}",
+                    "Ask this group from my chats: {}. {}",
                     if federated.ask { "on" } else { "off" },
                     if federated.ask { "Turn off" } else { "Turn on" }
                 ))
                 .on_click(cx.listener(move |_, _, _, cx| {
-                    send(
+                    sent_in(
+                        shown,
                         GroupCommand::SetFederated(FederatedSettings {
                             ask: !federated_ask.ask,
                             ..federated_ask.clone()
@@ -222,7 +192,8 @@ impl ModelsView {
                     if work.use_group { "Turn off" } else { "Turn on" }
                 ))
                 .on_click(cx.listener(move |_, _, _, cx| {
-                    send(
+                    sent_in(
+                        shown,
                         GroupCommand::SetWork(WorkSettings {
                             use_group: !work.use_group,
                             ..work
@@ -252,7 +223,8 @@ impl ModelsView {
                     }
                 ))
                 .on_click(cx.listener(move |_, _, _, cx| {
-                    send(
+                    sent_in(
+                        shown,
                         GroupCommand::SetWork(WorkSettings {
                             help_others: !work.help_others,
                             ..work
@@ -265,10 +237,10 @@ impl ModelsView {
             .child(switch_row(
                 "Help train group models when idle",
                 "Lend idle compute to training runs started with this group. Your private text is never sent.",
-                self.groups.training_help,
+                training_help,
                 design::button(
                     "groups-training-help",
-                    if self.groups.training_help {
+                    if training_help {
                         "Turn off"
                     } else {
                         "Turn on"
@@ -278,16 +250,17 @@ impl ModelsView {
                 .small()
                 .accessibility_label(format!(
                     "Help the group train: {}. {}",
-                    if self.groups.training_help { "on" } else { "off" },
-                    if self.groups.training_help {
+                    if training_help { "on" } else { "off" },
+                    if training_help {
                         "Turn off"
                     } else {
                         "Turn on"
                     }
                 ))
-                .on_click(cx.listener(|view, _, _, cx| {
-                    send(
-                        GroupCommand::SetTrainingHelp(!view.groups.training_help),
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    sent_in(
+                        shown,
+                        GroupCommand::SetTrainingHelp(!training_help),
                         cx,
                     );
                 })),
@@ -497,6 +470,7 @@ impl ModelsView {
 
     fn render_leave_card(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let shown = self.shown_group();
         let confirming = self.groups_form.confirm_leave;
         let sole_member = self
             .groups
@@ -548,9 +522,9 @@ impl ModelsView {
                         design::button("groups-leave-confirm", "Yes, leave group", cx)
                             .small()
                             .danger()
-                            .on_click(cx.listener(|view, _, _, cx| {
+                            .on_click(cx.listener(move |view, _, _, cx| {
                                 view.groups_form.confirm_leave = false;
-                                send(GroupCommand::Leave, cx);
+                                sent_in(shown, GroupCommand::Leave, cx);
                                 cx.notify();
                             })),
                     )

@@ -675,7 +675,8 @@ impl Actor {
         let Some(root) = self.tune_root() else {
             return Ok(());
         };
-        let text = self.source_text(&plan.source).await?;
+        // It is taught on this computer and stays here, so all of it may be used.
+        let (text, _) = self.source_text(&plan.source, None).await?;
         let lessons = lessons(&text);
         if lessons.learn.is_empty() {
             return Err("There is not enough text to learn from. Use a longer text.".into());

@@ -1,0 +1,17 @@
+{
+  "matches": [
+    {
+      "action": "Connect Google",
+      "app": null,
+      "because_of": null,
+      "group": "accounts",
+      "kind": "google",
+      "phase": "linked",
+      "phase_label": "Linked",
+      "sentence": "Sign in with Google in your browser and choose what Sovra may use.",
+      "title": "Google"
+    }
+  ],
+  "query": "gmail",
+  "upcoming": []
+}

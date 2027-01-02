@@ -395,7 +395,7 @@ impl Disk {
 }
 
 impl AutomaticIndex for Disk {
-    fn advance(&self, _: &LocalZone) -> Result<bool, IndexError> {
+    fn advance(&self, _: &sovra_core::LocalZone) -> Result<bool, IndexError> {
         Ok(false)
     }
     fn search(&self, _: &FindingQuery) -> Result<FindingPage, IndexError> {

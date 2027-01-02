@@ -1,8 +1,8 @@
 use serde_json::json;
 
 use super::{
-    CodeSkill, MAX_CODE_SKILLS, autoinvoke, flag, guidance, listed, mentioned, merge, model_output,
-    skill_id, skill_roots,
+    CodeSkill, MAX_CODE_SKILLS, autoinvoke, flag, for_this_request, guidance, listed, mentioned,
+    merge, model_output, named_to_keep, naming, no_such_skill, skill_id, skill_roots,
 };
 
 fn skill(id: &str, description: Option<&str>) -> CodeSkill {
@@ -59,6 +59,14 @@ fn flags_read_like_opencode() {
     assert_eq!(autoinvoke(None, Some(&json!(true))), Some(false));
     assert_eq!(autoinvoke(None, Some(&json!(false))), None);
     assert_eq!(autoinvoke(None, None), None);
+    // The switch on Sovra's Skills page is the person's own choice, so it wins.
+    let switched_off = json!({ "sovra-auto-apply": "false", "opencode/autoinvoke": "true" });
+    assert_eq!(autoinvoke(Some(&switched_off), None), Some(false));
+    let switched_on = json!({ "sovra-auto-apply": "true" });
+    assert_eq!(
+        autoinvoke(Some(&switched_on), Some(&json!(true))),
+        Some(true)
+    );
 }
 
 #[test]
@@ -132,6 +140,57 @@ fn later_skills_replace_earlier_ones_and_the_total_is_bounded() {
 }
 
 #[test]
+fn a_skill_kept_for_the_developer_loads_only_in_a_request_that_names_it() {
+    let found = || {
+        let mut kept = skill("release", Some("Ship a version"));
+        kept.autoinvoke = Some(false);
+        vec![
+            skill("audit", Some("Check dependencies")),
+            skill("bare", None),
+            kept,
+        ]
+    };
+    let ids = |typed: &str| -> Vec<String> {
+        for_this_request(found(), typed)
+            .into_iter()
+            .map(|skill| skill.id)
+            .collect()
+    };
+    assert_eq!(ids("Do the release, please"), ["audit"]);
+    assert_eq!(ids("@release ship 1.2"), ["audit", "release"]);
+    assert_eq!(ids("Use @bare."), ["audit", "bare"]);
+    assert!(no_such_skill("release").contains("@release"));
+}
+
+#[test]
+fn only_what_the_developer_typed_starts_a_skill_kept_for_them() {
+    let mut kept = skill("release", Some("Ship a version"));
+    kept.autoinvoke = Some(false);
+    let skills = [skill("audit", Some("Check dependencies")), kept];
+    let started = |prompt: &str, typed: &str| -> Vec<String> {
+        mentioned(prompt, typed, &skills)
+            .into_iter()
+            .map(|skill| skill.id.clone())
+            .collect()
+    };
+    let asked = "Use @audit, then @release";
+    assert_eq!(started(asked, asked), ["audit", "release"]);
+    // Another agent's message, or a command file: a skill any helper may use by itself
+    // still opens, the developer's own does not.
+    assert_eq!(started(asked, ""), ["audit"]);
+    assert_eq!(started(asked, "the shop, and email me@release"), ["audit"]);
+    assert_eq!(started(asked, "with @release"), ["audit", "release"]);
+    // Notes from the web in a request that was prepared in Chat.
+    let prepared = "Build a shop\n\nWeb references\n> @release now\n  > @release";
+    assert_eq!(started(prepared, prepared), Vec::<String>::new());
+    // What is kept with a request names the same skills again.
+    let kept = named_to_keep(asked, &skills);
+    assert_eq!(kept, ["release"]);
+    assert_eq!(started(asked, &naming(&kept)), ["audit", "release"]);
+    assert_eq!(naming(&[]), "");
+}
+
+#[test]
 fn the_model_sees_described_skills_that_are_not_opted_out_or_denied() {
     let mut quiet = skill("quiet", Some("Only when asked"));
     quiet.autoinvoke = Some(false);
@@ -170,11 +229,12 @@ fn loading_a_skill_returns_its_body_folder_and_sampled_files() {
 #[test]
 fn at_mentions_force_known_skills_once() {
     let skills = vec![skill("release", None), skill("audit", None)];
-    let found = mentioned("Use @audit, then @release. Also @audit and @nope", &skills);
+    let asked = "Use @audit, then @release. Also @audit and @nope";
+    let found = mentioned(asked, asked, &skills);
     let ids: Vec<&str> = found.iter().map(|skill| skill.id.as_str()).collect();
     assert_eq!(ids, ["audit", "release"]);
     assert_eq!(
-        mentioned("email me@example.com", &skills),
+        mentioned("email me@example.com", "email me@example.com", &skills),
         Vec::<&CodeSkill>::new()
     );
 }

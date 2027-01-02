@@ -147,6 +147,28 @@ fn automatic_use_defaults_on_and_respects_both_opt_out_spellings() {
 }
 
 #[test]
+fn a_skill_saved_with_automatic_use_off_is_for_its_person_alone_in_chat_and_in_code() {
+    use sovra_core::code::skills::SkillFiles as _;
+    // As the Skills page saved it, and as a package from elsewhere may say it.
+    for off in [
+        "disable-model-invocation: true\nallowed-tools:",
+        "metadata:\n  sovra-auto-apply: \"false\"\nallowed-tools:",
+    ] {
+        let source = "---\nname: weekly-review\ndescription: Use for reviews.\nallowed-tools: read_attachment\n---\n\nRead the files.\n"
+            .replace("allowed-tools:", off);
+        let skill = format::decode(&source, "weekly-review").unwrap();
+        assert!(skill.only_when_picked(), "{off}");
+
+        let fixture = Fixture::new();
+        let library = fixture.0.join("library");
+        fs::create_dir_all(library.join("weekly-review")).unwrap();
+        fs::write(library.join("weekly-review/SKILL.md"), &source).unwrap();
+        let read = LocalSkillFiles.discover(&[library.to_string_lossy().into_owned()]);
+        assert_eq!(read[0].autoinvoke, Some(false), "{off}");
+    }
+}
+
+#[test]
 fn imports_edits_reopens_and_removes_without_losing_resources() {
     let fixture = Fixture::new();
     let source = fixture.package("weekly-review", SOURCE);

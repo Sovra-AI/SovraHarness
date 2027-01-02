@@ -10,6 +10,7 @@ mod app_menu;
 mod artifact_highlight;
 mod artifacts_view;
 mod assets;
+mod chat_group;
 mod chat_history_view;
 mod chat_share;
 mod chat_view;
@@ -47,6 +48,7 @@ mod model_home;
 mod models_view;
 mod native_surface;
 mod near_rows;
+mod notebooklm_card;
 mod notifications_view;
 mod onboarding_bar;
 #[cfg(test)]

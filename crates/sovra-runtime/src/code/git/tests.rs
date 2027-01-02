@@ -1,6 +1,33 @@
 use super::*;
 use sovra_core::code::{FileState, WORKTREES_DIR, git_map::TrackingKind};
 
+// Most of these tests hold no password, so nobody has chosen anything about one. The
+// tests that do are in `secrets_tests.rs`.
+
+async fn save_starting_point(dir: &Path, home: Option<&Path>) -> Result<Option<usize>, CopyError> {
+    match super::save_starting_point(dir, home, &Agreed::default()).await? {
+        StartSaved::Now(files) => Ok(Some(files)),
+        StartSaved::Before => Ok(None),
+        StartSaved::AskAgain { secret, .. } => panic!("asked about {secret:?}"),
+    }
+}
+
+async fn bring_in(folder: &Path, project: &Path, title: &str) -> Result<String, NotBroughtIn> {
+    super::bring_in(folder, project, title, &[]).await
+}
+
+async fn commit_work(dir: &Path, message: &str) -> Result<(), String> {
+    let found = super::commit_work(dir, message, &[]).await?;
+    assert_eq!(found, Vec::<String>::new());
+    Ok(())
+}
+
+async fn save_project_changes(project: &Path, files: &[String]) -> Result<usize, String> {
+    super::save_project_changes(project, files, &[])
+        .await
+        .map(|saved| saved.expect("no password in them"))
+}
+
 /// A fresh repository with one commit on `main`, isolated from the machine's
 /// global identity, signing and hooks.
 pub(in crate::code) fn repository() -> tempfile::TempDir {
@@ -159,7 +186,7 @@ async fn removing_a_worktree_keeps_its_branch_and_refuses_unsaved_work() {
         .expect("the branch outlives its worktree");
 }
 
-fn shell(dir: &Path, args: &[&str]) -> String {
+pub(super) fn shell(dir: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -483,7 +510,8 @@ async fn work_that_conflicts_leaves_the_project_exactly_as_it_was() {
     assert_eq!(
         bring_in(&copy.folder, repo.path(), "Theirs").await,
         Err(NotBroughtIn::Unsaved {
-            files: vec!["README.md".into()]
+            files: vec!["README.md".into()],
+            secret: Vec::new(),
         })
     );
     assert_eq!(
@@ -601,7 +629,8 @@ async fn unsaved_project_files_in_the_way_are_named_and_saved_only_when_listed()
     assert_eq!(
         bring_in(&copy.folder, repo.path(), "Notes").await,
         Err(NotBroughtIn::Unsaved {
-            files: vec!["new.txt".into(), "page.txt".into()]
+            files: vec!["new.txt".into(), "page.txt".into()],
+            secret: Vec::new(),
         })
     );
     assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
@@ -627,7 +656,8 @@ async fn unsaved_project_files_in_the_way_are_named_and_saved_only_when_listed()
     assert_eq!(
         bring_in(&copy.folder, repo.path(), "Notes").await,
         Err(NotBroughtIn::Unsaved {
-            files: vec!["new.txt".into()]
+            files: vec!["new.txt".into()],
+            secret: Vec::new(),
         })
     );
     save_project_changes(repo.path(), &["new.txt".into()])
@@ -892,7 +922,8 @@ async fn something_staged_in_a_project_that_moved_on_is_named_and_can_be_saved()
     assert_eq!(
         bring_in(&copy.folder, repo.path(), "Write the API").await,
         Err(NotBroughtIn::Unsaved {
-            files: vec!["notes.txt".into()]
+            files: vec!["notes.txt".into()],
+            secret: Vec::new(),
         })
     );
     assert_eq!(shell(repo.path(), &["rev-parse", "HEAD"]), before);
@@ -1027,7 +1058,7 @@ fn plain(words: &str) {
 }
 
 /// A folder of the person's own that has never had any history.
-fn plain_folder() -> (tempfile::TempDir, PathBuf) {
+pub(super) fn plain_folder() -> (tempfile::TempDir, PathBuf) {
     let temp = tempfile::tempdir().expect("temporary folder");
     let folder = temp.path().canonicalize().expect("resolved").join("garden");
     std::fs::create_dir_all(folder.join("src")).expect("folders");
@@ -1053,7 +1084,8 @@ async fn a_folder_with_no_history_gets_a_starting_point_only_after_a_yes() {
         CopyState::NeedsStartingPoint {
             files: 3,
             history: false,
-            private: 0
+            private: 0,
+            secret: Vec::new(),
         },
         "index.html, src/app.js and .gitignore"
     );
@@ -1108,7 +1140,8 @@ async fn an_empty_new_project_can_have_a_starting_point() {
         Ok(CopyState::NeedsStartingPoint {
             files: 0,
             history: false,
-            private: 0
+            private: 0,
+            secret: Vec::new(),
         })
     );
     assert_eq!(save_starting_point(&folder, None).await, Ok(Some(0)));
@@ -1132,7 +1165,8 @@ async fn a_history_with_nothing_saved_yet_gets_its_first_saved_state() {
         Ok(CopyState::NeedsStartingPoint {
             files: 2,
             history: true,
-            private: 0
+            private: 0,
+            secret: Vec::new(),
         })
     );
     assert_eq!(save_starting_point(&folder, None).await, Ok(Some(2)));
@@ -1222,7 +1256,8 @@ async fn a_folder_with_too_much_in_it_is_refused_and_left_alone() {
         Ok(CopyState::NeedsStartingPoint {
             files: 3,
             history: false,
-            private: 0
+            private: 0,
+            secret: Vec::new(),
         })
     );
 }
@@ -1267,7 +1302,8 @@ async fn the_persons_general_folders_are_not_projects() {
         Ok(CopyState::NeedsStartingPoint {
             files: 1,
             history: false,
-            private: 0
+            private: 0,
+            secret: Vec::new(),
         })
     );
 }
@@ -1321,7 +1357,8 @@ async fn files_that_look_private_are_counted_and_never_saved() {
         Ok(CopyState::NeedsStartingPoint {
             files: 3,
             history: false,
-            private: 3
+            private: 3,
+            secret: Vec::new(),
         }),
         "index.html, src/app.js and the example; .env, the key and the credentials are left out"
     );

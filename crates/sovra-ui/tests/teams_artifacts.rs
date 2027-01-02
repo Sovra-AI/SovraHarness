@@ -80,6 +80,7 @@ fn artifact(id: &str, kind: ArtifactKind, content: &str, at: i64) -> Artifact {
                 message_id: "m".into(),
                 author: "Priya".into(),
                 shared_from: String::new(),
+                from_group: None,
             },
         },
         Timestamp(at),

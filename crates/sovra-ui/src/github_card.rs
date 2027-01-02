@@ -125,35 +125,72 @@ fn render(
     let t = design::tokens(cx);
     let device = github.device_sign_in;
     let body = match &github.state {
-        GitHubState::Loading => caption("Checking your GitHub connection…", cx).into_any_element(),
+        GitHubState::Loading => h_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .items_center()
+            .child(design::status_icon(IconName::LoaderCircle, |icon| {
+                icon.size(t.layout.icon_small)
+                    .flex_shrink_0()
+                    .text_color(t.text_secondary)
+            }))
+            .child(caption("Checking your GitHub connection…", cx))
+            .into_any_element(),
         GitHubState::NotConnected | GitHubState::NeedsSignIn(_) if view.show_key_form => {
             key_steps(view, device, cx).into_any_element()
         }
         GitHubState::NotConnected => not_connected(device, cx).into_any_element(),
         GitHubState::Connecting { code, url } => connecting(code, url, cx).into_any_element(),
-        GitHubState::CheckingKey => caption("Checking your key with GitHub…", cx)
+        GitHubState::CheckingKey => h_flex()
             .id("github-checking")
             .test_support()
+            .role(gpui_kit::Role::Status)
+            .aria_label("Checking your key with GitHub…")
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .items_center()
+            .child(design::status_icon(IconName::LoaderCircle, |icon| {
+                icon.size(t.layout.icon_small)
+                    .flex_shrink_0()
+                    .text_color(t.text_secondary)
+            }))
+            .child(caption("Checking your key with GitHub…", cx))
             .into_any_element(),
         GitHubState::Connected(account) => {
             connected(account, view.confirm_disconnect, cx).into_any_element()
         }
         GitHubState::NeedsSignIn(account) => v_flex()
+            .w_full()
+            .min_w_0()
             .gap(t.space.medium)
             .child(identity(account, cx))
             .child(
                 h_flex()
+                    .w_full()
+                    .min_w_0()
                     .gap(t.space.small)
                     .items_start()
-                    .child(Icon::new(IconName::TriangleAlert).text_color(t.accent.amber))
-                    .child(paragraph(
-                        "GitHub stopped accepting Sovra's access, maybe because it was removed \
-                         on GitHub or the key ran out. Connect again to carry on.",
-                        cx,
-                    )),
+                    .px(t.space.medium)
+                    .py(t.space.small)
+                    .sovra_surface(Surface::Subtle, cx)
+                    .child(
+                        Icon::new(IconName::TriangleAlert)
+                            .flex_shrink_0()
+                            .text_color(t.accent.amber),
+                    )
+                    .child(
+                        paragraph(
+                            "GitHub stopped accepting Sovra's access, maybe because it was removed \
+                             on GitHub or the key ran out. Connect again to carry on.",
+                            cx,
+                        )
+                        .flex_1(),
+                    ),
             )
             .child(
-                h_flex().flex_wrap().child(
+                h_flex().w_full().min_w_0().flex_wrap().child(
                     design::primary_button("github-reconnect", "Connect again", cx)
                         .icon(Icon::new(IconName::Plug))
                         .on_click(cx.listener(move |view, _, _, cx| view.connect(device, cx))),
@@ -166,9 +203,7 @@ fn render(
         .test_support()
         .w_full()
         .min_w_0()
-        .gap(t.space.medium)
-        .p(t.space.large)
-        .sovra_surface(Surface::Matte, cx)
+        .gap(t.space.large)
         .child(header(&github.state, cx))
         .children(github.notice.clone().map(|notice| {
             div()
@@ -176,7 +211,11 @@ fn render(
                 .test_support()
                 .role(gpui_kit::Role::Status)
                 .aria_label(notice.clone())
+                .w_full()
                 .min_w_0()
+                .px(t.space.medium)
+                .py(t.space.small)
+                .sovra_surface(Surface::Subtle, cx)
                 .sovra_text(TextRole::Body, cx)
                 .text_color(cx.theme().foreground)
                 .child(notice)
@@ -201,14 +240,40 @@ fn paragraph(text: impl Into<gpui_kit::SharedString>, cx: &Context<GitHubCard>) 
 
 fn header(state: &GitHubState, cx: &Context<GitHubCard>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let connected = matches!(state, GitHubState::Connected(_));
+    let status = state.status_label();
+    let (pill_bg, pill_fg, icon_name, icon_color) = match state {
+        GitHubState::Connected(_) => (
+            t.status_pill_background,
+            cx.theme().foreground,
+            IconName::CircleCheck,
+            cx.theme().success,
+        ),
+        GitHubState::NeedsSignIn(_) => (
+            t.tiles.neutral.background,
+            t.tiles.neutral.foreground,
+            IconName::TriangleAlert,
+            t.accent.amber,
+        ),
+        GitHubState::Loading | GitHubState::Connecting { .. } | GitHubState::CheckingKey => (
+            t.tiles.neutral.background,
+            t.tiles.neutral.foreground,
+            IconName::LoaderCircle,
+            t.tiles.neutral.foreground,
+        ),
+        GitHubState::NotConnected => (
+            t.tiles.neutral.background,
+            t.tiles.neutral.foreground,
+            IconName::Circle,
+            t.tiles.neutral.foreground,
+        ),
+    };
     h_flex()
         .w_full()
         .min_w_0()
         .flex_wrap()
         .gap(t.space.small)
         .items_center()
-        .child(Icon::new(IconName::Code).size(t.layout.icon_medium))
+        .child(crate::artifacts_view::tile::badge(IconName::Code, cx))
         .child(
             div()
                 .flex_1()
@@ -220,18 +285,23 @@ fn header(state: &GitHubState, cx: &Context<GitHubCard>) -> impl IntoElement + u
             h_flex()
                 .id("github-status")
                 .test_support()
+                .role(gpui_kit::Role::Status)
+                .aria_label(status)
+                .max_w_full()
                 .gap(t.space.compact)
                 .items_center()
                 .px(t.space.small)
+                .py(t.space.hair)
                 .rounded(t.radius.pill)
-                .bg(t.status_pill_background)
+                .bg(pill_bg)
+                .text_color(pill_fg)
                 .sovra_text(TextRole::Caption, cx)
-                .children(connected.then(|| {
-                    Icon::new(IconName::CircleCheck)
-                        .size(t.layout.icon_small)
-                        .text_color(t.accent.green)
+                .child(design::status_icon(icon_name, |icon| {
+                    icon.size(t.layout.icon_small)
+                        .flex_shrink_0()
+                        .text_color(icon_color)
                 }))
-                .child(state.status_label()),
+                .child(div().min_w_0().whitespace_normal().child(status)),
         )
 }
 
@@ -306,18 +376,26 @@ fn key_steps(
     v_flex()
         .id("github-key-steps")
         .test_support()
+        .w_full()
+        .min_w_0()
         .gap(t.space.medium)
-        .child(step(
-            "1.",
-            "Press Open GitHub. GitHub's page opens with everything already filled in.",
-            cx,
-        ))
         .child(
-            h_flex().flex_wrap().child(
-                design::button("github-open-key-page", "Open GitHub", cx)
-                    .icon(Icon::new(IconName::ExternalLink))
-                    .on_click(|_, _, cx| cx.open_url(KEY_PAGE_URL)),
-            ),
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .child(step(
+                    "1.",
+                    "Press Open GitHub. GitHub's page opens with everything already filled in.",
+                    cx,
+                ))
+                .child(
+                    h_flex().w_full().min_w_0().flex_wrap().child(
+                        design::button("github-open-key-page", "Open GitHub", cx)
+                            .icon(Icon::new(IconName::ExternalLink))
+                            .on_click(|_, _, cx| cx.open_url(KEY_PAGE_URL)),
+                    ),
+                ),
         )
         .child(step(
             "2.",
@@ -325,16 +403,24 @@ fn key_steps(
              shows you. It starts with ghp_.",
             cx,
         ))
-        .child(step("3.", "Paste the key below and press Connect.", cx))
-        .child(field(
-            "github-key",
-            "Your GitHub key",
-            &view.key,
-            "Sovra keeps it safely on this computer and does not show it again.",
-            cx,
-        ))
+        .child(
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .child(step("3.", "Paste the key below and press Connect.", cx))
+                .child(field(
+                    "github-key",
+                    "Your GitHub key",
+                    &view.key,
+                    "Sovra keeps it safely on this computer and does not show it again.",
+                    cx,
+                )),
+        )
         .child(
             h_flex()
+                .w_full()
+                .min_w_0()
                 .flex_wrap()
                 .gap(t.space.small)
                 .child(
@@ -358,6 +444,8 @@ fn connecting(code: &str, url: &str, cx: &mut Context<GitHubCard>) -> impl IntoE
     let open_url = url.to_owned();
     let copy_code = code.to_owned();
     v_flex()
+        .w_full()
+        .min_w_0()
         .gap(t.space.medium)
         .child(paragraph(
             "Your web browser has opened GitHub. Type or paste this code there:",
@@ -369,11 +457,12 @@ fn connecting(code: &str, url: &str, cx: &mut Context<GitHubCard>) -> impl IntoE
                 .test_support()
                 .aria_label(format!("Your code is {code}"))
                 .self_start()
+                .max_w_full()
                 .px(t.space.large)
                 .py(t.space.small)
-                .rounded(t.radius.card)
-                .sovra_surface(Surface::Elevated, cx)
+                .sovra_surface(Surface::Subtle, cx)
                 .sovra_text(TextRole::PageTitle, cx)
+                .font_family(cx.theme().mono_font_family.clone())
                 .child(code.to_owned()),
         )
         .child(caption(
@@ -383,6 +472,8 @@ fn connecting(code: &str, url: &str, cx: &mut Context<GitHubCard>) -> impl IntoE
         ))
         .child(
             h_flex()
+                .w_full()
+                .min_w_0()
                 .flex_wrap()
                 .gap(t.space.small)
                 .child(
@@ -407,7 +498,7 @@ fn connecting(code: &str, url: &str, cx: &mut Context<GitHubCard>) -> impl IntoE
 
 fn identity(account: &GitHubAccount, cx: &Context<GitHubCard>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let theme = cx.theme();
+    let tone = t.tiles.categories[0];
     h_flex()
         .id("github-account")
         .test_support()
@@ -423,13 +514,14 @@ fn identity(account: &GitHubAccount, cx: &Context<GitHubCard>) -> impl IntoEleme
                 .justify_center()
                 .size(t.layout.profile_avatar)
                 .rounded_full()
-                .bg(theme.primary)
-                .text_color(theme.primary_foreground)
+                .bg(tone.background)
+                .text_color(tone.foreground)
                 .sovra_text(TextRole::SectionTitle, cx)
                 .child(account.initial()),
         )
         .child(
             v_flex()
+                .flex_1()
                 .min_w_0()
                 .child(
                     div()
@@ -451,9 +543,23 @@ fn connected(
         .iter()
         .enumerate()
         .map(|(index, prompt)| {
-            design::button(("github-try", index), format!("“{prompt}”"), cx)
+            let label = format!("“{prompt}”");
+            design::button(("github-try", index), "", cx)
                 .small()
                 .ghost()
+                .h_auto()
+                .min_h(t.layout.compact_control_height)
+                .px(t.space.small)
+                .py(t.space.compact)
+                .accessibility_label(label.clone())
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w_full()
+                        .whitespace_normal()
+                        .text_left()
+                        .child(label),
+                )
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(TryAsking {
                         prompt: (*prompt).to_owned(),
@@ -466,14 +572,35 @@ fn connected(
         v_flex()
             .id("github-disconnect-confirm")
             .test_support()
+            .w_full()
+            .min_w_0()
+            .p(t.space.medium)
             .gap(t.space.small)
-            .child(paragraph(
-                "Disconnect GitHub? Sovra will forget its access on this computer. To remove \
-                 Sovra from GitHub completely, also open GitHub's settings.",
-                cx,
-            ))
+            .sovra_surface(Surface::Subtle, cx)
             .child(
                 h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.small)
+                    .items_start()
+                    .child(
+                        Icon::new(IconName::TriangleAlert)
+                            .flex_shrink_0()
+                            .text_color(t.accent.amber),
+                    )
+                    .child(
+                        paragraph(
+                            "Disconnect GitHub? Sovra will forget its access on this computer. \
+                             To remove Sovra from GitHub completely, also open GitHub's settings.",
+                            cx,
+                        )
+                        .flex_1(),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
                     .flex_wrap()
                     .gap(t.space.small)
                     .child(
@@ -486,12 +613,12 @@ fn connected(
                             })),
                     )
                     .child(
-                        design::button("github-disconnect-no", "Keep connected", cx).on_click(
-                            cx.listener(|view, _, _, cx| {
+                        design::button("github-disconnect-no", "Keep connected", cx)
+                            .ghost()
+                            .on_click(cx.listener(|view, _, _, cx| {
                                 view.confirm_disconnect = false;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     )
                     .child(
                         design::button("github-settings", "Open GitHub's settings", cx)
@@ -511,7 +638,9 @@ fn connected(
             .into_any_element()
     };
     v_flex()
-        .gap(t.space.medium)
+        .w_full()
+        .min_w_0()
+        .gap(t.space.large)
         .child(identity(account, cx))
         .child(paragraph(
             "Sovra can now help with your GitHub projects whenever you ask in Chat. Before it \
@@ -521,11 +650,20 @@ fn connected(
         ))
         .child(
             v_flex()
+                .w_full()
+                .min_w_0()
                 .gap(t.space.compact)
                 .child(caption("Try asking Sovra:", cx))
-                .child(h_flex().flex_wrap().gap(t.space.compact).children(examples)),
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .gap(t.space.compact)
+                        .children(examples),
+                ),
         )
-        .child(h_flex().flex_wrap().child(disconnect))
+        .child(h_flex().w_full().min_w_0().flex_wrap().child(disconnect))
 }
 
 /// The Allow cards for GitHub changes that matter, shown above every page so the

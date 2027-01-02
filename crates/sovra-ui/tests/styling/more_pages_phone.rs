@@ -128,6 +128,7 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
                     next_run_at: Timestamp(86_400_000),
                     tz_offset_minutes: 0,
                     due_local: None,
+                    from_group: None,
                 },
                 ScheduleItem {
                     id: "s2".into(),
@@ -144,6 +145,7 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
                     next_run_at: Timestamp(90_000_000),
                     tz_offset_minutes: 0,
                     due_local: None,
+                    from_group: None,
                 },
             ],
             runs: Vec::new(),

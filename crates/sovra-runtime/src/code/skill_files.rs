@@ -13,6 +13,8 @@ pub(super) struct Found {
     pub(super) skills: Vec<CodeSkill>,
     /// `<skill_content>` blocks for skills the prompt names with `@id`.
     pub(super) mentioned: Vec<String>,
+    /// The skills kept for the developer that they named, by id.
+    pub(super) named: Vec<String>,
 }
 
 /// The folders outside the project that skills come from.
@@ -28,13 +30,15 @@ pub(super) struct Places {
 }
 
 /// Skills under the home folder (`~/.claude`, `~/.agents`), the global `OpenCode`
-/// folder and every folder from `root` (the git root) down to `folder`.
+/// folder and every folder from `root` (the git root) down to `folder`. `typed` is what
+/// the developer typed of `prompt`.
 pub(super) async fn discover(
     finder: Option<Arc<dyn SkillFiles>>,
     places: Places,
     root: PathBuf,
     folder: PathBuf,
     prompt: String,
+    typed: String,
 ) -> Found {
     let Some(finder) = finder else {
         return Found::default();
@@ -60,13 +64,15 @@ pub(super) async fn discover(
             }
         }
         let found = skills::merge(finder.discover(&roots));
-        let mentioned = skills::mentioned(&prompt, &found)
+        let mentioned = skills::mentioned(&prompt, &typed, &found)
             .into_iter()
             .map(|skill| skills::model_output(skill, &finder.sample_files(skill)))
             .collect();
+        let named = skills::named_to_keep(&typed, &found);
         Found {
-            skills: found,
+            skills: skills::for_this_request(found, &typed),
             mentioned,
+            named,
         }
     };
     tokio::task::spawn_blocking(scan)
@@ -109,7 +115,64 @@ pub(super) fn with_mentioned(prompt: &str, mentioned: &[String]) -> String {
 mod tests {
     use std::path::Path;
 
-    use super::{project_dirs, with_mentioned};
+    use std::sync::Arc;
+
+    use sovra_core::code::skills::{CodeSkill, SkillFiles};
+
+    use super::{Places, discover, project_dirs, with_mentioned};
+
+    /// A Skills page library holding one skill with automatic use off.
+    #[derive(Debug)]
+    struct Library;
+
+    impl SkillFiles for Library {
+        fn discover(&self, roots: &[String]) -> Vec<CodeSkill> {
+            assert!(roots.contains(&"/data/skills".to_owned()));
+            vec![CodeSkill {
+                id: "invoices".into(),
+                name: "Invoices".into(),
+                description: Some("Use for invoices.".into()),
+                autoinvoke: Some(false),
+                path: "/data/skills/invoices/SKILL.md".into(),
+                content: "Ask for the client first.".into(),
+            }]
+        }
+        fn sample_files(&self, _: &CodeSkill) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_skill_kept_for_the_person_reaches_a_turn_only_when_they_name_it() {
+        let turn = |prompt: &str, typed: &str| {
+            discover(
+                Some(Arc::new(Library)),
+                Places {
+                    library: Some("/data/skills".into()),
+                    ..Places::default()
+                },
+                "/repo".into(),
+                "/repo".into(),
+                prompt.to_owned(),
+                typed.to_owned(),
+            )
+        };
+        for (prompt, typed) in [
+            ("Write my invoices", "Write my invoices"),
+            // Somebody else's words in the request.
+            ("@invoices for May", ""),
+            ("@invoices for May", "for May"),
+        ] {
+            let unnamed = turn(prompt, typed).await;
+            assert!(unnamed.skills.is_empty(), "{:?}", unnamed.skills);
+            assert_eq!(unnamed.mentioned, Vec::<String>::new());
+            assert_eq!(unnamed.named, Vec::<String>::new());
+        }
+        let named = turn("@invoices for May", "@invoices for May").await;
+        assert_eq!(named.named, ["invoices"]);
+        assert_eq!(named.skills.len(), 1, "and its files can be read");
+        assert!(named.mentioned[0].contains("Ask for the client first."));
+    }
 
     #[test]
     fn project_dirs_run_from_the_git_root_down() {

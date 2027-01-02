@@ -1,5 +1,10 @@
 use super::*;
 
+/// The web search switch has tests of its own; here it is on.
+fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEffect {
+    super::tick(book, now, zone, WebLookups::On)
+}
+
 fn rotating_send() -> ScheduledSend {
     serde_json::from_value(serde_json::json!({
         "channel": "whats_app",

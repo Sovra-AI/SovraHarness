@@ -154,6 +154,7 @@ mod tests {
                             message_id: format!("m{at}"),
                             author: "Sovra".into(),
                             shared_from: String::new(),
+                            from_group: None,
                         },
                     },
                     ago(at),
@@ -221,6 +222,7 @@ mod tests {
                 next_run_at: Timestamp(wall_time().0 + HOUR),
                 tz_offset_minutes: 0,
                 due_local: None,
+                from_group: None,
             })
             .collect();
         let runs = (0..200)

@@ -320,6 +320,8 @@ impl AgentOperation {
                 }
                 CodeCommand::BringIn {
                     session_id: agent.clone(),
+                    // A phone never lets a password through: that is chosen at the computer.
+                    include: Vec::new(),
                 }
             }
             Self::FitToProject { agent } => {
@@ -329,7 +331,7 @@ impl AgentOperation {
                 // with nothing else in the way.
                 let offered = card.is_some_and(|card| match card.blocked {
                     Some(Blocked::Clash { .. }) => true,
-                    Some(Blocked::Unsaved { .. }) => false,
+                    Some(Blocked::Unsaved { .. } | Blocked::Secret { .. }) => false,
                     None => card.behind,
                 });
                 if !offered {
@@ -340,24 +342,28 @@ impl AgentOperation {
                 }
             }
             Self::SaveProjectChanges { agent, files } => {
-                const CHANGED: &str = "The project's unsaved changes are different now. Press Bring into project again to see them.";
                 let card = known(agent)?;
                 bring_in::may_save(board, &card.project)?;
-                let Some(Blocked::Unsaved { files: shown }) = &card.blocked else {
-                    return Err(CHANGED);
+                let Some(Blocked::Unsaved {
+                    files: shown,
+                    secret,
+                }) = &card.blocked
+                else {
+                    return Err(bring_in::CHANGED);
                 };
                 // Exactly the list the row asked about, and only one a phone could be
                 // shown as it is: never more than the window would save.
                 let same = |a: &[String], b: &[String]| a.iter().all(|path| b.contains(path));
                 if !same(files, shown)
                     || !same(shown, files)
-                    || bring_in::save_question_shown_exactly(&card.project, shown).is_none()
+                    || bring_in::save_question_shown_exactly(&card.project, shown, secret).is_none()
                 {
-                    return Err(CHANGED);
+                    return Err(bring_in::CHANGED);
                 }
                 CodeCommand::SaveProjectChanges {
                     session_id: agent.clone(),
                     files: files.clone(),
+                    secret: Vec::new(),
                 }
             }
             Self::OpenProject { folder, new_folder } => CodeCommand::Open {
@@ -548,12 +554,20 @@ fn blocked(card: &AgentCard, blocked: &Blocked) -> Value {
             value["kind"] = json!("clash");
             value["agents"] = json!(shown(agents, 3));
         }
-        Blocked::Unsaved { files } => {
+        Blocked::Unsaved { files, secret } => {
             value["kind"] = json!("unsaved");
             value["agents"] = json!([]);
-            if let Some(question) = bring_in::save_question_shown_exactly(&card.project, files) {
+            if let Some(question) =
+                bring_in::save_question_shown_exactly(&card.project, files, secret)
+            {
                 value["question"] = json!(question);
             }
+        }
+        // Released phone apps show the words, or the same words in `copy_note`, and
+        // offer only to bring the work in again, which asks again.
+        Blocked::Secret { .. } => {
+            value["kind"] = json!("secret");
+            value["agents"] = json!([]);
         }
     }
     value

@@ -2,7 +2,7 @@
 //! through the tool interface. Every command is bound to the current chat.
 use super::{Session, literal};
 use sovra_core::projects::{
-    BoardCard, BoardColumn, OperationRequest, Project, ProjectBoard, ProjectEdit, ProjectError,
+    BoardCard, BoardColumn, OperationRequest, Project, ProjectBoard, ProjectEdit,
 };
 
 fn describe(card: &BoardCard, details: bool) -> String {
@@ -203,19 +203,11 @@ impl Session {
         project: &Project,
         edit: &ProjectEdit,
     ) -> Result<String, String> {
-        let now = crate::now();
-        let zone = crate::user_zone();
-        let _order = self.shared.telling.lock().await;
-        let changes = self.shared.apply(|book| {
-            self.project(book).map_err(ProjectError)?;
-            Ok(vec![edit.apply(book, project, now, &zone)?])
-        })?;
-        // A repeated edit may have left everything as it was.
-        let answer = edit_result(project, changes.first().unwrap_or(project), edit);
-        self.shared
-            .report_change(Some(&project.id), Ok(changes))
-            .await;
-        answer
+        let (now, zone) = (crate::now(), crate::user_zone());
+        let changed = self
+            .save(|book, _| edit.apply(book, project, now, &zone))
+            .await?;
+        edit_result(project, &changed, edit)
     }
 
     pub(super) async fn operation_reply(
@@ -272,29 +264,7 @@ impl Session {
                     column: BoardColumn::ToDo,
                     reminder,
                 };
-                let _order = self.shared.telling.lock().await;
-                let mut added_card = None;
-                let changes = self.shared.apply(|book| {
-                    let p = self.project(book).map_err(ProjectError)?;
-                    let next_id = p.next_card_id()?;
-                    let b = p
-                        .board_by_id(&target_id)
-                        .ok_or_else(|| ProjectError("That board is no longer here.".into()))?;
-                    let card = b.preview_with_next_id(&action, next_id)?;
-                    let updated = book.change_board_in(
-                        &project.id,
-                        Some(&target_id),
-                        target_rev,
-                        action,
-                        now,
-                    )?;
-                    added_card = Some(card);
-                    Ok(vec![updated])
-                })?;
-                self.shared
-                    .report_change(Some(&project.id), Ok(changes))
-                    .await;
-                let card = added_card.ok_or_else(|| "Couldn’t add that task.".to_owned())?;
+                let (card, _) = self.apply(target_rev, Some(&target_id), action).await?;
                 let when = reminder.map_or_else(String::new, |t| {
                     format!(
                         " I’ll remind you on {} ({}).",

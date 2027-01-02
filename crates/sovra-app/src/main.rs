@@ -393,11 +393,13 @@ fn main() -> anyhow::Result<ExitCode> {
     )))
     .map_err(|error| tracing::warn!(%error, "telegram linking unavailable"))
     .ok();
-    let google = sovra_google::GoogleAdapter::new(
-        read_google_sources(),
-        Arc::new(CredentialVault(credential_store(&data_dir))),
-    )
-    .context("failed to prepare Google connections")?;
+    let google_sources = read_google_sources();
+    let account_vault: Arc<dyn sovra_core::secrets::SecretVault> =
+        Arc::new(CredentialVault(credential_store(&data_dir)));
+    let google = sovra_google::GoogleAdapter::new(google_sources.clone(), account_vault.clone())
+        .context("failed to prepare Google connections")?;
+    let notebooklm = sovra_google::NotebookLmAdapter::new(google_sources, account_vault)
+        .context("failed to prepare NotebookLM connections")?;
     let github = sovra_github::GitHubAdapter::new(
         read_github_client_id(),
         sovra_github::Endpoints::default(),
@@ -486,6 +488,7 @@ fn main() -> anyhow::Result<ExitCode> {
             // environment, else baked. A separate startup config would disagree.
             signin: None,
             google: Some(Arc::new(google)),
+            notebooklm: Some(Arc::new(notebooklm)),
             github: Some(Arc::new(github)),
             bug_reports,
             microsoft: Some(Arc::new(microsoft)),
@@ -520,6 +523,7 @@ fn main() -> anyhow::Result<ExitCode> {
             )),
             vault: Some(vault_config),
             schedule_search: None,
+            chrome_window: None,
             notifications: Some(data_dir.as_path().join("notifications")),
             recording_selector: if cfg!(target_os = "macos") {
                 std::env::var_os("SOVRA_SYSTEM_AUDIO_DEVICE").and_then(|v| v.into_string().ok())
@@ -1017,6 +1021,10 @@ fn group_services(
         // "Use my own relay", kept for this computer whichever groups it is in.
         network: Some(groups_dir.join("network.json")),
         blobs_dir: Some(groups_dir.join("blobs")),
+        downloads: directories::UserDirs::new().map(|dirs| {
+            dirs.download_dir()
+                .map_or_else(|| dirs.home_dir().join("Downloads"), Into::into)
+        }),
     }
 }
 

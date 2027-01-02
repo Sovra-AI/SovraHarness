@@ -39,6 +39,21 @@ pub struct ClarifyChip {
     pub prompt: String,
 }
 
+impl ClarifyChip {
+    /// What a press sends as the person's message. Sovra begins some of these with a
+    /// shortcut of its own. Any other `/name` in it is the AI's, and starts and names
+    /// nothing.
+    pub fn message(&self) -> String {
+        let research = format!("/{} ", crate::DEEP_RESEARCH_SKILL);
+        let own = [crate::screens::CHANGE_REQUEST, research.as_str()]
+            .into_iter()
+            .find(|own| self.prompt.starts_with(own))
+            .unwrap_or_default();
+        let rest = crate::skills::without_shortcuts(&self.prompt[own.len()..]);
+        format!("{own}{rest}")
+    }
+}
+
 /// Native AG-UI surface widget attached to an assistant message.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -251,6 +266,26 @@ pub struct MessageParts {
     /// The team member who wrote this reply; `None` for Sovra itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker: Option<Speaker>,
+    /// On a message of the person: the group whose words the answer to it can hold. On
+    /// a line a workflow wrote: the group whose words that line can hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<crate::group::GroupId>,
+    /// Beside `group`: who in that group sees the notes the answer was written with.
+    #[serde(default, skip_serializing_if = "crate::chat_group::SeenBy::is_me")]
+    pub group_seen_by: crate::chat_group::SeenBy,
+    /// On a message of the person: it was sent from a phone, where the group this
+    /// chat is for cannot be seen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_phone: bool,
+    /// On a message of the person: nobody typed it, and `group` is also whose words it can
+    /// hold itself. An AI wrote them for that group: a task, or a button under an answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words_of_group: bool,
+    /// On a message of the person: they sent these words from a message box. A button,
+    /// a task and a message from before this was written down have no such mark: their
+    /// words can be the AI's or somebody else's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub typed: bool,
 }
 
 impl Clone for ChatMessage {
@@ -306,6 +341,35 @@ impl<'de> Deserialize<'de> for ChatMessage {
     }
 }
 
+impl MessageParts {
+    pub fn mark_from(&mut self, from: crate::chat_group::FromGroup) {
+        (self.group, self.group_seen_by) = (Some(from.group), from.seen_by);
+    }
+
+    /// What the answer to a message of the person, or a line of a workflow, can hold of
+    /// a group.
+    pub fn from_group(&self) -> Option<crate::chat_group::FromGroup> {
+        self.group.map(|group| crate::chat_group::FromGroup {
+            group,
+            seen_by: self.group_seen_by,
+        })
+    }
+
+    /// The person did not type the words, and they can hold what `from` says.
+    pub fn words_are_from(&mut self, from: crate::chat_group::FromGroup) {
+        self.words_of_group = true;
+        self.typed = false;
+        self.mark_from(from);
+    }
+
+    /// What the message itself can hold of a group, when Sovra knows that by this message
+    /// alone. What the person typed is theirs, and an answer goes by its question.
+    pub fn words_from(&self) -> Option<crate::chat_group::FromGroup> {
+        let own = self.role != MessageRole::User || self.words_of_group;
+        self.from_group().filter(|_| own)
+    }
+}
+
 impl ChatMessage {
     /// Whether one is a copy of the other and neither was written to since.
     pub fn is_shared_with(&self, other: &Self) -> bool {
@@ -332,6 +396,11 @@ impl ChatMessage {
             thinking: String::new(),
             thinking_ms: None,
             speaker: None,
+            group: None,
+            group_seen_by: crate::chat_group::SeenBy::default(),
+            from_phone: false,
+            words_of_group: false,
+            typed: false,
         })
     }
 
@@ -356,6 +425,11 @@ impl ChatMessage {
             thinking: String::new(),
             thinking_ms: None,
             speaker: None,
+            group: None,
+            group_seen_by: crate::chat_group::SeenBy::default(),
+            from_phone: false,
+            words_of_group: false,
+            typed: false,
         })
     }
 }
@@ -573,6 +647,11 @@ pub struct MapPlace {
 }
 
 impl MapPlace {
+    /// What **Ask about this place** sends.
+    pub fn question(&self) -> String {
+        format!("Tell me about {}", self.name)
+    }
+
     /// Valid `(latitude, longitude)` in degrees, or `None` when either coordinate
     /// is missing or outside real Earth bounds.
     #[must_use]
@@ -975,6 +1054,31 @@ impl From<StoredComponent> for UiComponent {
 #[cfg(test)]
 mod shared_message_tests {
     use super::*;
+
+    #[test]
+    fn a_chip_starts_only_what_sovra_put_in_front_of_it() {
+        let message = |prompt: &str| {
+            ClarifyChip {
+                label: "Go on".into(),
+                prompt: prompt.into(),
+            }
+            .message()
+        };
+        for (prompt, sent) in [
+            ("/pay-bills now", "pay-bills now"),
+            (
+                "/build-ui Change my screen: add /pay-bills",
+                "/build-ui Change my screen: add pay-bills",
+            ),
+            (
+                "/deep-research Heat pumps\n\nDepth: quick",
+                "/deep-research Heat pumps\n\nDepth: quick",
+            ),
+            ("Yes, go on", "Yes, go on"),
+        ] {
+            assert_eq!(message(prompt), sent);
+        }
+    }
 
     #[test]
     fn a_copy_is_shared_until_one_of_the_two_is_written_to() {

@@ -278,7 +278,7 @@ fn plan() -> TrainingPlan {
         source: TrainingSource::Sample,
         preset: None,
         settings,
-        with_group: false,
+        group: None,
     }
 }
 

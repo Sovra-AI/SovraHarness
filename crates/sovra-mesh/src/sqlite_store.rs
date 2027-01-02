@@ -2081,9 +2081,19 @@ mod tests {
         let record = GroupRecord {
             person_name: "Mum".into(),
             computer_name: "Kitchen".into(),
+            federated: FederatedSettings {
+                details: [sovra_core::FactId("ticked-dentist".into())].into(),
+                ..FederatedSettings::default()
+            },
             ..GroupRecord::default()
         };
         store.save(&record).await.expect("saves sealed record");
+        assert!(
+            !database_bytes(&dir)
+                .windows(14)
+                .any(|window| window == b"ticked-dentist"),
+            "a sealed database must not say which details were ticked"
+        );
         assert!(
             !database_bytes(&dir)
                 .windows(3)
@@ -2100,6 +2110,12 @@ mod tests {
             database_bytes(&dir)
                 .windows(3)
                 .any(|window| window == b"Mum")
+        );
+        assert!(
+            database_bytes(&dir)
+                .windows(14)
+                .any(|window| window == b"ticked-dentist"),
+            "the check above looks for what is really written"
         );
         assert_eq!(store.load().await.expect("loads clear record"), record);
 
@@ -2139,6 +2155,12 @@ mod tests {
                 ask: true,
                 allowed_topics: vec!["dentist".into(), "school".into()],
                 redact_secrets: true,
+                details: [
+                    sovra_core::FactId("fact-dentist".into()),
+                    sovra_core::FactId("fact-school".into()),
+                ]
+                .into(),
+                details_explained: true,
             },
             asks: vec![AskRecord {
                 asked_by: "Dad".into(),

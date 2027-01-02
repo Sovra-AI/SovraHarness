@@ -131,6 +131,8 @@ pub struct ModelsView {
     /// GitHub status for the catalogue. The shell copies each GitHub event here.
     pub(crate) github: sovra_core::github::GitHubConnection,
     pub(crate) microsoft: sovra_core::microsoft::MicrosoftConnection,
+    /// `NotebookLM` status for the catalogue. The shell copies each `NotebookLM` event here.
+    pub(crate) notebooklm: sovra_core::notebooklm::NotebookLmConnection,
     /// Online storage places. The shell copies each storage event here.
     pub(crate) storage: sovra_core::storage::StorageBook,
     pub(crate) storage_form: Option<crate::storage_view::StorageForm>,
@@ -205,6 +207,8 @@ pub struct ModelsView {
     /// The GitHub card on the Connections tab. The shell owns the view.
     pub(crate) github_card: Option<Entity<crate::github_card::GitHubCard>>,
     pub(crate) microsoft_card: Option<Entity<crate::microsoft_card::MicrosoftCard>>,
+    /// The `NotebookLM` card on the Connections tab. The shell owns the view.
+    pub(crate) notebooklm_card: Option<Entity<crate::notebooklm_card::NotebookLmCard>>,
     pub(crate) services: sovra_core::mcp::McpState,
     pub(crate) service_name: Entity<InputState>,
     pub(crate) service_address: Entity<InputState>,
@@ -217,6 +221,13 @@ pub struct ModelsView {
     pub(crate) groups: sovra_core::group::GroupsView,
     pub(crate) groups_form: crate::groups_view::GroupsForm,
     pub(crate) connections_scroll: gpui_kit::ScrollHandle,
+    /// How far down Connections home was scrolled when a connection was opened.
+    pub(crate) connections_home_at: gpui_kit::Point<gpui_kit::Pixels>,
+    /// Measured room of the Connections search bar and page, in points.
+    pub(crate) connections_bar_size: Option<(u16, u16)>,
+    pub(crate) connections_page_size: Option<(u16, u16)>,
+    /// Number of bento columns fitting in the Connections gallery.
+    pub(crate) connections_columns: usize,
     /// How long the chat AI thinks and an AI per question difficulty, drawn under
     /// the chat AI on the model home. The shell owns that view. It holds this one,
     /// so it is held weakly here.
@@ -460,6 +471,7 @@ impl ModelsView {
             storage_save_token: 0,
             discard_confirm: false,
             microsoft: sovra_core::microsoft::MicrosoftConnection::default(),
+            notebooklm: sovra_core::notebooklm::NotebookLmConnection::default(),
             connection_form: None,
             manual_form: None,
             form_subscriptions: Vec::new(),
@@ -501,6 +513,7 @@ impl ModelsView {
             google_card: None,
             github_card: None,
             microsoft_card: None,
+            notebooklm_card: None,
             services: sovra_core::mcp::McpState::default(),
             service_name,
             service_address,
@@ -511,6 +524,10 @@ impl ModelsView {
             groups: sovra_core::group::GroupsView::default(),
             groups_form,
             connections_scroll: gpui_kit::ScrollHandle::new(),
+            connections_home_at: gpui_kit::Point::default(),
+            connections_bar_size: None,
+            connections_page_size: None,
+            connections_columns: 1,
             ai_tiers: None,
             home_scroll: gpui_kit::ScrollHandle::new(),
             connection_search,
