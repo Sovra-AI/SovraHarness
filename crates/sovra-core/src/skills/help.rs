@@ -270,6 +270,11 @@ impl Skill {
                 "Checks recent commits, releases and activity across your repositories.",
                 "Keeps repository actions behind explicit approval.",
             ],
+            "notebooklm" => &[
+                "Lists, creates and inspects your Google NotebookLM notebooks and sources.",
+                "Adds web pages, text notes and files (plus Drive, YouTube, audio overviews and Q&A on Enterprise).",
+                "Asks for your Allow before deleting or sharing anything.",
+            ],
             "communications" => &[
                 "Finds people and recent conversations in connected WhatsApp or Telegram chats.",
                 "Summarizes recent messages from a named messaging group.",

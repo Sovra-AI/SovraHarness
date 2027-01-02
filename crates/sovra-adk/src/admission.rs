@@ -77,6 +77,7 @@ const FALLBACK_TOOLS: &[&str] = &[
     "GoogleWorkspace",
     "MicrosoftWorkspace",
     "GitHubAgent",
+    "NotebookLmAgent",
     "StorageAgent",
     "SchedulerAgent",
     "WebSearchAgent",

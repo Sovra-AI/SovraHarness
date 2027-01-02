@@ -89,6 +89,35 @@ fn service_icon(service: StorageService) -> IconName {
     }
 }
 
+fn service_tone(service: StorageService, cx: &gpui_kit::App) -> design::KindTone {
+    let k = design::tokens(cx).board.kinds;
+    match service {
+        StorageService::CloudflareR2 | StorageService::Wasabi => k.ask,
+        StorageService::AmazonS3 | StorageService::GoogleCloudStorage => k.stop,
+        StorageService::AzureBlob => k.ai,
+        StorageService::Nextcloud
+        | StorageService::OwnCloud
+        | StorageService::DigitalOceanSpaces => k.file,
+        StorageService::BackblazeB2 | StorageService::MinIo => k.app,
+        StorageService::Hetzner | StorageService::Scaleway => k.flow,
+        StorageService::Linode => k.start,
+        StorageService::OtherS3 | StorageService::OtherWebDav => k.talk,
+    }
+}
+
+fn colored_badge(icon: IconName, tone: design::KindTone, cx: &gpui_kit::App) -> gpui_kit::Div {
+    let t = design::tokens(cx);
+    let (ground, sign) = design::library::make_tone(tone, cx);
+    h_flex()
+        .flex_shrink_0()
+        .size(t.board.tile)
+        .items_center()
+        .justify_center()
+        .rounded(t.board.tile_radius)
+        .bg(ground)
+        .child(Icon::new(icon).size(t.board.icon).text_color(sign))
+}
+
 /// "1.2 MB" for a size in bytes.
 pub(crate) fn readable_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
@@ -315,11 +344,7 @@ impl ModelsView {
                 .min_w_0()
                 .gap(t.space.medium)
                 .items_center()
-                .child(crate::skill_library::tile(
-                    IconName::Cloud,
-                    t.tiles.categories[3],
-                    cx,
-                ))
+                .child(colored_badge(IconName::Cloud, t.board.kinds.ask, cx))
                 .child(
                     v_flex()
                         .flex_1()
@@ -329,7 +354,7 @@ impl ModelsView {
                             div()
                                 .id("storage-title")
                                 .test_support()
-                                .sovra_text(TextRole::PageTitle, cx)
+                                .sovra_text(TextRole::SectionTitle, cx)
                                 .child("Online storage"),
                         )
                         .child(caption(
@@ -417,7 +442,7 @@ impl ModelsView {
             .gap(t.space.small)
             .child(
                 div()
-                    .sovra_text(TextRole::PageTitle, cx)
+                    .sovra_text(TextRole::SectionTitle, cx)
                     .child("Storage on this computer"),
             )
             .child(caption("Save and find records in chat. One click sets up the database and turns on its tools.", cx))
@@ -479,6 +504,10 @@ impl ModelsView {
                 None,
             )
         };
+        let db_tone = match database {
+            LocalDatabase::Sqlite => t.board.kinds.flow,
+            LocalDatabase::MySql => t.board.kinds.ask,
+        };
         v_flex()
             .id(format!("local-database-{}", database.slug()))
             .test_support()
@@ -488,11 +517,25 @@ impl ModelsView {
             .min_w_0()
             .sovra_surface(Surface::Subtle, cx)
             .child(
-                div()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child(database.name()),
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(colored_badge(IconName::Database, db_tone, cx))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(t.space.hair)
+                            .child(
+                                div()
+                                    .sovra_text(TextRole::SectionTitle, cx)
+                                    .child(database.name()),
+                            )
+                            .child(caption(database.description(), cx)),
+                    ),
             )
-            .child(caption(database.description(), cx))
             .children(status.map(|status| {
                 div()
                     .id(format!("local-database-status-{}", database.slug()))
@@ -549,16 +592,16 @@ impl ModelsView {
             .min_w_0()
             .p(t.space.medium)
             .gap(t.space.small)
-            .sovra_surface(Surface::Matte, cx)
+            .sovra_surface(Surface::Subtle, cx)
             .child(
                 h_flex()
                     .w_full()
                     .min_w_0()
                     .gap(t.space.medium)
                     .items_center()
-                    .child(crate::skill_library::tile(
+                    .child(colored_badge(
                         service_icon(place.service),
-                        t.tiles.categories[3],
+                        service_tone(place.service, cx),
                         cx,
                     ))
                     .child(
@@ -820,51 +863,58 @@ impl ModelsView {
         if entry.folder {
             let id = id.to_owned();
             let folder = entry.path.clone();
-            let hover = t.subtle;
             // The same row shape as a file, so names line up; the whole row opens it.
-            return h_flex()
-                .id(("storage-entry", idx))
-                .test_support()
-                .role(gpui_kit::Role::Button)
-                .aria_label(format!("Open folder {}", entry.name))
-                .w_full()
-                .min_w_0()
-                .gap(t.space.small)
-                .px(t.space.small)
-                .py(t.space.compact)
-                .items_center()
-                .rounded(t.radius.input)
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover))
-                .child(
-                    Icon::new(IconName::FolderOpen)
-                        .size(t.layout.icon_small)
-                        .text_color(cx.theme().link),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .sovra_text(TextRole::Body, cx)
-                        .child(entry.name.clone()),
-                )
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(t.layout.icon_small)
-                        .text_color(t.text_secondary),
-                )
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.storage.browse(&id, &folder);
-                    view.send_storage(
-                        StorageCommand::Browse {
-                            id: id.clone(),
-                            folder: folder.clone(),
-                        },
-                        cx,
-                    );
-                }))
-                .into_any_element();
+            return design::in_sight(
+                design::button(("storage-entry", idx), "", cx)
+                    .ghost()
+                    .w_full()
+                    .h_auto()
+                    .min_h(t.layout.compact_control_height)
+                    .justify_start()
+                    .px(t.space.small)
+                    .py(t.space.compact)
+                    .rounded(t.radius.input)
+                    .accessibility_label(format!("Open folder {}", entry.name))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap(t.space.small)
+                            .items_center()
+                            .child(
+                                Icon::new(IconName::FolderOpen)
+                                    .size(t.layout.icon_small)
+                                    .flex_shrink_0()
+                                    .text_color(cx.theme().link),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_left()
+                                    .sovra_text(TextRole::Body, cx)
+                                    .child(entry.name.clone()),
+                            )
+                            .child(
+                                Icon::new(IconName::ChevronRight)
+                                    .size(t.layout.icon_small)
+                                    .flex_shrink_0()
+                                    .text_color(t.text_secondary),
+                            ),
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.storage.browse(&id, &folder);
+                        view.send_storage(
+                            StorageCommand::Browse {
+                                id: id.clone(),
+                                folder: folder.clone(),
+                            },
+                            cx,
+                        );
+                    })),
+            )
+            .into_any_element();
         }
         let details = [
             entry.size.map(readable_size),
@@ -972,18 +1022,16 @@ impl ModelsView {
             .test_support()
             .w_full()
             .min_w_0()
-            .p(t.space.medium)
             .gap(t.space.medium)
-            .sovra_surface(Surface::Matte, cx)
             .child(
                 h_flex()
                     .w_full()
                     .min_w_0()
                     .gap(t.space.small)
                     .items_center()
-                    .child(crate::skill_library::tile(
+                    .child(colored_badge(
                         service_icon(service),
-                        t.tiles.categories[3],
+                        service_tone(service, cx),
                         cx,
                     ))
                     .child(
@@ -1012,6 +1060,7 @@ impl ModelsView {
                     .child(
                         Icon::new(IconName::Info)
                             .size(t.layout.icon_small)
+                            .flex_shrink_0()
                             .text_color(cx.theme().link),
                     )
                     .child(
@@ -1111,49 +1160,68 @@ impl ModelsView {
                 .iter()
                 .map(|service| {
                     let service = *service;
-                    let hover = t.subtle;
-                    // A card rather than a button: long names and their
-                    // sentence wrap instead of being cut off.
-                    h_flex()
-                        .id(SharedString::from(format!(
-                            "storage-service-{}",
-                            service.slug()
-                        )))
-                        .test_support()
-                        .role(gpui_kit::Role::Button)
-                        .aria_label(format!("{}: {}", service.label(), service.sentence()))
-                        .size_full()
-                        .min_w_0()
-                        .p(t.space.small)
-                        .gap(t.space.small)
-                        .items_start()
-                        .cursor_pointer()
-                        .sovra_surface(Surface::Matte, cx)
-                        .hover(move |style| style.bg(hover))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.open_storage_form(Some(service), None, window, cx);
-                        }))
-                        .child(crate::skill_library::tile(
-                            service_icon(service),
-                            t.tiles.categories[3],
+                    let lit = design::library::lifted(t.matte, cx.theme().foreground);
+                    let group = SharedString::from(format!("storage-svc-{}", service.slug()));
+                    design::in_sight(
+                        design::library::plain_button(
+                            SharedString::from(format!("storage-service-{}", service.slug())),
                             cx,
-                        ))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(t.space.hair)
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .whitespace_normal()
-                                        .sovra_text(TextRole::Body, cx)
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .child(service.label()),
-                                )
-                                .child(caption(service.sentence(), cx).whitespace_normal()),
                         )
-                        .into_any_element()
+                        .group(group.clone())
+                        .w_full()
+                        .self_stretch()
+                        .h_auto()
+                        .min_h(t.layout.control_height)
+                        .p_0()
+                        .accessibility_label(format!("{}: {}", service.label(), service.sentence()))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap(t.space.small)
+                                .items_start()
+                                .p(t.space.small)
+                                .sovra_surface(Surface::Matte, cx)
+                                .rounded(t.radius.card)
+                                .group_hover(group, move |card| card.bg(lit))
+                                .child(colored_badge(
+                                    service_icon(service),
+                                    service_tone(service, cx),
+                                    cx,
+                                ))
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .items_start()
+                                        .gap(t.space.hair)
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .min_w_0()
+                                                .whitespace_normal()
+                                                .text_left()
+                                                .sovra_text(TextRole::Body, cx)
+                                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                                .child(service.label()),
+                                        )
+                                        .child(
+                                            caption(service.sentence(), cx)
+                                                .w_full()
+                                                .min_w_0()
+                                                .whitespace_normal()
+                                                .line_clamp(2)
+                                                .text_left(),
+                                        ),
+                                ),
+                        )
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                view.open_storage_form(Some(service), None, window, cx);
+                            },
+                        )),
+                    )
+                    .into_any_element()
                 })
                 .collect();
             panel = panel

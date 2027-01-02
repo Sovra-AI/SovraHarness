@@ -148,6 +148,7 @@ impl Skill {
             "scheduler" => "Set a repeating task, a timed text, or a morning search note",
             "todos" => "Personal to-do list organizer",
             "github" => "GitHub code & issue helper",
+            "notebooklm" => "NotebookLM research & source helper",
             "storage" => "Online storage & file server helper",
             _ => &self.title,
         }
@@ -564,6 +565,10 @@ impl Skill {
             "github" => sample_pair(
                 "github",
                 "What needs me on GitHub today? Then show me the pull requests waiting for my review.",
+            ),
+            "notebooklm" => sample_pair(
+                "notebooklm",
+                "List my NotebookLM notebooks and add https://example.com/report to my Q4 Research notebook.",
             ),
             "browse-the-web" => sample_pair(
                 "browse-the-web",

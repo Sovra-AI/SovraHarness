@@ -1,0 +1,44 @@
+{
+  "computer_only_note": "Adding apps, approving local commands, signing in, renaming and removing servers stay on your computer.",
+  "detail": {
+    "services": [
+      {
+        "can_reconnect": true,
+        "can_toggle": true,
+        "enabled": true,
+        "id": "notion-1",
+        "message": null,
+        "name": "Notion",
+        "phase": "connected",
+        "phase_label": "Connected",
+        "tools": [
+          {
+            "description": "Find pages in your Notion workspace.",
+            "enabled": true,
+            "name": "search_pages",
+            "title": "Search pages"
+          }
+        ],
+        "tools_on": 1,
+        "tools_total": 1,
+        "transport": "web",
+        "used_by_active_workflows": [
+          "Morning digest"
+        ]
+      }
+    ],
+    "summary": {
+      "needs_you": 0,
+      "paused": 0,
+      "total": 1,
+      "working": 1
+    },
+    "type": "mcp"
+  },
+  "kind": "web-address",
+  "notice": null,
+  "phase": "linked",
+  "phase_label": "Linked",
+  "sentence": "Connect apps you use, such as Notion, Linear or Todoist, or plug in extra tools, like searching a database.",
+  "title": "Apps and MCP servers"
+}

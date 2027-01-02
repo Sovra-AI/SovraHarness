@@ -1836,6 +1836,7 @@ impl Actor {
             | Event::Google(_)
             | Event::GitHub(_)
             | Event::Microsoft(_)
+            | Event::NotebookLm(_)
             | Event::Storage(_)
             | Event::Mcp(_)
             | Event::Terminal(_)

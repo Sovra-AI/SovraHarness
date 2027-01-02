@@ -1500,7 +1500,7 @@ fn saved_openrouter_key_stays_visible_and_can_be_tested_replaced_and_removed(
             Some(true),
             "saved secret must be cleared from draft"
         );
-        window.click("connection-cancel", cx);
+        window.click("connections-back", cx);
         window.render_frame(cx);
         assert_eq!(
             window.find("connection-status-online-ai").label(),
@@ -2464,17 +2464,22 @@ fn every_local_preset_is_reachable_at_all_supported_sizes(cx: &mut TestAppContex
                 window.render_frame(cx);
                 // The page's real add-connection control, also used by onboarding.
                 for _ in 0..40 {
+                    window.render_frame(cx);
                     let bounds = window.find("connection-action-compatible").bounds();
                     let pane = window.find("connections-scroll").bounds();
                     if bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
                         break;
                     }
+                    let delta = if bounds.top() < pane.top() {
+                        pane.top() - bounds.top()
+                    } else {
+                        pane.bottom() - bounds.bottom()
+                    };
                     window.scroll(
                         "connections-scroll",
-                        ScrollDelta::Pixels(point(px(0.), px(-150.))),
+                        ScrollDelta::Pixels(point(px(0.), delta)),
                         cx,
                     );
-                    window.render_frame(cx);
                 }
                 window.click("connection-action-compatible", cx);
                 window.render_frame(cx);

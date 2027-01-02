@@ -19,7 +19,7 @@ use sovra_core::mcp::{KNOWN_APPS, KnownApp, McpCommand, McpService, service_id_f
 use sovra_core::workflows::connected_app_name;
 
 use crate::RuntimeClient;
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, SovraStyled as _, TextRole};
 use crate::models_view::{ModelsView, OpenWorkflow, caption};
 use crate::service_connect_view::{AddMode, FULL_TEXT};
 use crate::workflow_panel::access::{known_app_row, what_may_workflows_do};
@@ -156,11 +156,11 @@ impl ModelsView {
                 .w_full()
                 .min_w_0()
                 .gap(t.space.compact)
-                .p(t.space.medium)
-                .sovra_surface(Surface::Subtle, cx)
+                .py(t.space.compact)
                 .child(
                     div()
                         .sovra_text(TextRole::Body, cx)
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child("Apps you can connect"),
                 )
                 .child(caption(
