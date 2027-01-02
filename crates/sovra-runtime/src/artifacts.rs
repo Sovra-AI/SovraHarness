@@ -19,7 +19,7 @@ use sovra_core::artifacts::{
     Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
     artifact_id, browser_page,
 };
-use sovra_core::{Event, MemoryStore};
+use sovra_core::{Event, MemoryStore, chat_group::FromGroup};
 use tokio::sync::Mutex;
 
 use crate::chat_group::TurnMark;
@@ -36,6 +36,14 @@ pub(crate) enum NotKept {
     Refused(String),
     /// The change was sent to the store and the store did not confirm it.
     NotConfirmed,
+}
+
+/// Saved work that the person marked OK to train on.
+pub(crate) struct WorkToLearnFrom {
+    pub(crate) title: String,
+    pub(crate) content: String,
+    /// The group whose words it can hold.
+    pub(crate) from_group: Option<FromGroup>,
 }
 
 /// Where an agent's preview was saved, and whether it is a new entry in Artifacts.
@@ -823,10 +831,10 @@ impl ArtifactRuntime {
         .map_err(|_| "The artifact search was interrupted.".to_owned())
     }
 
-    /// Saved work marked OK to train on, as title and text, oldest first so
-    /// the same library always gives the same order. Only kinds that are
-    /// written text count, even if an older copy carries the mark.
-    pub(crate) async fn marked_for_training(&self) -> Vec<(String, String)> {
+    /// Saved work marked OK to train on, oldest first so the same library always gives
+    /// the same order, with whose words it can hold. Only kinds that are written text
+    /// count, even if an older copy carries the mark.
+    pub(crate) async fn marked_for_training(&self) -> Vec<WorkToLearnFrom> {
         let library = self.library().await;
         let mut marked: Vec<&Artifact> = library
             .as_ref()
@@ -844,7 +852,11 @@ impl ArtifactRuntime {
         });
         marked
             .into_iter()
-            .map(|artifact| (artifact.title.clone(), artifact.content.clone()))
+            .map(|artifact| WorkToLearnFrom {
+                title: artifact.title.clone(),
+                content: artifact.content.clone(),
+                from_group: artifact.source.from_group(),
+            })
             .collect()
     }
 

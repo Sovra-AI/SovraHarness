@@ -7,6 +7,7 @@ use sovra_core::training::{
 use super::{
     DeviceId, Duration, GroupId, GroupKnowledge, GroupRuntime, Groups, PeerRequest, PeerResponse,
     Refusal,
+    live_projects::{GroupsNow, Membership},
 };
 
 /// Time allowed for a small question: is a run going, which models are offered.
@@ -32,18 +33,72 @@ pub(crate) enum PeerReply {
     Unreachable,
 }
 
+/// Whether this computer can train with a group.
+#[derive(Debug)]
+pub(crate) enum Standing {
+    In(TrainingGroup),
+    /// This computer has left the group, or was removed from it.
+    Out,
+    /// The groups are not open yet, or a saved one could not be read.
+    NotKnown,
+}
+
+/// Every question names its group. Training never asks which group is on screen.
 #[derive(Clone)]
-pub(crate) struct GroupTraining(GroupKnowledge);
+pub(crate) struct GroupTraining {
+    groups: GroupKnowledge,
+    now: tokio::sync::watch::Receiver<GroupsNow>,
+}
 
 impl GroupRuntime {
     pub(crate) fn training(&self) -> GroupTraining {
-        GroupTraining(self.knowledge.clone())
+        GroupTraining {
+            groups: self.knowledge.clone(),
+            now: self.now(),
+        }
     }
 }
 
 impl GroupTraining {
     pub(crate) fn attach(&self, inbox: crate::training::PeerInbox) {
-        *self.0.4.write().expect("training inbox lock") = Some(inbox);
+        *self.groups.3.write().expect("training inbox lock") = Some(inbox);
+    }
+
+    /// Whether somebody joined or left, or a group was added or left, since this was last
+    /// asked.
+    pub(crate) fn changed(&mut self) -> bool {
+        let changed = self.now.has_changed().unwrap_or(false);
+        if changed {
+            self.now.mark_unchanged();
+        }
+        changed
+    }
+
+    pub(crate) async fn standing(&self, group: GroupId) -> Standing {
+        if let Some(snapshot) = self.snapshot_of(group).await {
+            return Standing::In(snapshot);
+        }
+        // Somebody removed this computer: the group is still here, without it.
+        if let Some(groups) = self.groups.group(&group) {
+            let inner = groups.inner.lock().await;
+            if inner
+                .roster
+                .as_ref()
+                .is_some_and(|roster| roster.group == group && !roster.admits(&groups.me()))
+            {
+                return Standing::Out;
+            }
+        }
+        let open = matches!(*self.now.borrow(), GroupsNow::Open(_));
+        match self.groups.membership(&group).await {
+            Membership::Out if open => Standing::Out,
+            Membership::Out | Membership::In | Membership::Unknown => Standing::NotKnown,
+        }
+    }
+
+    /// What this computer is in `group`.
+    pub(crate) fn device_in(&self, group: GroupId) -> Option<DeviceId> {
+        self.groups.group(&group).map(|groups| groups.me())
     }
 
     async fn build_snapshot(groups: &std::sync::Arc<Groups>) -> Option<TrainingGroup> {
@@ -84,13 +139,26 @@ impl GroupTraining {
     }
 
     pub(crate) async fn snapshot_of(&self, group: GroupId) -> Option<TrainingGroup> {
-        let groups = self.0.group(&group)?;
+        let groups = self.groups.group(&group)?;
         Self::build_snapshot(&groups).await
+    }
+
+    /// Whether this computer can be in a group that `snapshots` does not list: the groups
+    /// are not all open yet, or a saved one could not be read.
+    pub(crate) async fn may_miss_one(&self) -> bool {
+        if !matches!(*self.now.borrow(), GroupsNow::Open(_)) {
+            return true;
+        }
+        let Some(host) = self.groups.host() else {
+            return true;
+        };
+        let state = host.state.lock().await;
+        state.groups.iter().any(|groups| groups.is_unreadable())
     }
 
     pub(crate) async fn snapshots(&self) -> Vec<TrainingGroup> {
         let mut out = Vec::new();
-        for (_, groups) in self.0.all_groups() {
+        for (_, groups) in self.groups.all_groups() {
             if let Some(snapshot) = Self::build_snapshot(&groups).await {
                 out.push(snapshot);
             }
@@ -98,15 +166,10 @@ impl GroupTraining {
         out
     }
 
-    pub(crate) async fn snapshot(&self) -> Option<TrainingGroup> {
-        let groups = self.0.groups()?;
-        Self::build_snapshot(&groups).await
-    }
-
-    /// "Person · Computer" for this computer, as its own group list has it.
-    /// `None` outside a group.
-    pub(crate) async fn identity(&self) -> Option<String> {
-        let groups = self.0.groups()?;
+    /// "Person · Computer" for this computer, as the list of `group` has it. A person can
+    /// have another name in each group.
+    pub(crate) async fn identity_in(&self, group: GroupId) -> Option<String> {
+        let groups = self.groups.group(&group)?;
         let inner = groups.inner.lock().await;
         let roster = inner.roster.as_ref()?;
         let me = groups.me();
@@ -119,7 +182,7 @@ impl GroupTraining {
     }
 
     pub(crate) async fn permits(&self, group: GroupId, peer: DeviceId) -> bool {
-        let Some(groups) = self.0.group(&group) else {
+        let Some(groups) = self.groups.group(&group) else {
             return false;
         };
         let inner = groups.inner.lock().await;
@@ -132,7 +195,7 @@ impl GroupTraining {
     pub(crate) async fn help_permitted_groups(&self) -> (Vec<TrainingGroup>, u64) {
         let mut opted_in = Vec::new();
         let mut turned_on = 0u64;
-        for (_, groups) in self.0.all_groups() {
+        for (_, groups) in self.groups.all_groups() {
             let help_train = {
                 let inner = groups.inner.lock().await;
                 turned_on = turned_on.wrapping_add(inner.help_turned_on);
@@ -147,7 +210,7 @@ impl GroupTraining {
 
     /// Whether `group` specifically has "Help the group train" turned on.
     pub(crate) async fn group_help_permitted(&self, group: GroupId) -> bool {
-        let Some(groups) = self.0.group(&group) else {
+        let Some(groups) = self.groups.group(&group) else {
             return false;
         };
         groups.inner.lock().await.record.help_train
@@ -164,7 +227,7 @@ impl GroupTraining {
         work: TrainingPeerRequest,
         limit: Duration,
     ) -> PeerReply {
-        let Some(groups) = self.0.group(&group) else {
+        let Some(groups) = self.groups.group(&group) else {
             return PeerReply::Unreachable;
         };
         let address = {
@@ -209,7 +272,7 @@ impl GroupKnowledge {
         from: DeviceId,
         work: TrainingPeerRequest,
     ) -> PeerResponse {
-        let inbox = self.4.read().expect("training inbox lock").clone();
+        let inbox = self.3.read().expect("training inbox lock").clone();
         let work = match inbox {
             Some(inbox) => inbox.request(group, from, work).await,
             None => TrainingPeerResponse::Unavailable,

@@ -14,21 +14,29 @@ use super::{
 
 /// The cards to offer a member of `group` who already holds `have`: models
 /// trained here and shared with exactly that group, at most
-/// [`MAX_OFFERED_MODELS`]. Anything left over goes out on the next ask.
-pub fn offers(models: &[LibraryModel], group: GroupId, have: &[ModelId]) -> Vec<ModelCard> {
+/// [`MAX_OFFERED_MODELS`]. Anything left over goes out on the next ask. `trained_by` is
+/// what this computer is called in `group`.
+pub fn offers(
+    models: &[LibraryModel],
+    group: GroupId,
+    trained_by: &str,
+    have: &[ModelId],
+) -> Vec<ModelCard> {
     models
         .iter()
         .filter(|model| model.offered_to(group) && !have.contains(&model.card.id))
         .take(MAX_OFFERED_MODELS)
-        .map(|model| model.card.offered_to(group))
+        .map(|model| model.card.offered_to(group, trained_by))
         .collect()
 }
 
-/// The ids to send with an `Offers` request: the models already here, newest
-/// first as listed, at most [`MAX_OFFER_HAVE`].
-pub fn held(models: &[LibraryModel]) -> Vec<ModelId> {
+/// The ids to send with an `Offers` request to `group`: the models of that group that
+/// are already here, newest first as listed, at most [`MAX_OFFER_HAVE`]. A group is not
+/// told of any other model.
+pub fn held(models: &[LibraryModel], group: GroupId) -> Vec<ModelId> {
     models
         .iter()
+        .filter(|model| model.card.group == Some(group))
         .map(|model| model.card.id)
         .take(MAX_OFFER_HAVE)
         .collect()
@@ -124,12 +132,14 @@ mod tests {
     use crate::training::{BaseModel, MAX_MODEL_BYTES, ModelHeader, ModelOrigin, encode_model};
 
     const GROUP: GroupId = GroupId([7; 32]);
+    const ADA: &str = "Ada · Kitchen laptop";
 
     fn library(card: ModelCard) -> LibraryModel {
         LibraryModel {
             card,
             saved_at: String::new(),
             delivery: Vec::new(),
+            words_of: crate::training::WordsOf::default(),
         }
     }
 
@@ -160,19 +170,27 @@ mod tests {
             ..card_for(&micro_file(0.3))
         };
         let received = card_for(&micro_file(0.4)).received_from(DeviceId([3; 32]));
+        let (other_id, received_id) = (other_group.id, received.id);
         let models: Vec<LibraryModel> = [shared.clone(), other_group, private, received]
             .into_iter()
             .map(library)
             .collect();
-        assert_eq!(offers(&models, GROUP, &[]), std::slice::from_ref(&shared));
-        assert_eq!(offers(&models, GROUP, &[shared.id]), []);
-        assert_eq!(offers(&models, GroupId([1; 32]), &[]), []);
-        assert_eq!(held(&models).len(), 4);
+        // The card says what this computer is called in the group it goes to.
+        let asked_by_group = offers(&models, GROUP, "Dr Ada · Ward PC", &[]);
+        assert_eq!(asked_by_group.len(), 1);
+        assert_eq!(asked_by_group[0].id, shared.id);
+        assert_eq!(asked_by_group[0].trained_by, "Dr Ada · Ward PC");
+        assert_eq!(offers(&models, GROUP, ADA, &[shared.id]), []);
+        assert_eq!(offers(&models, GroupId([1; 32]), ADA, &[]), []);
+        // Each group is told only which of its own models are here.
+        assert_eq!(held(&models, GROUP), [shared.id, received_id]);
+        assert_eq!(held(&models, GroupId([8; 32])), [other_id]);
+        assert_eq!(held(&models, GroupId([1; 32])), []);
 
         let many: Vec<LibraryModel> = (0..100u8)
             .map(|n| library(card_for(&micro_file(f32::from(n)))))
             .collect();
-        let offered = offers(&many, GROUP, &[]);
+        let offered = offers(&many, GROUP, ADA, &[]);
         assert_eq!(offered.len(), MAX_OFFERED_MODELS);
         assert!(
             TrainingPeerResponse::Offered(offered.clone())
@@ -180,13 +198,15 @@ mod tests {
                 .is_ok()
         );
         let have: Vec<ModelId> = offered.iter().map(|card| card.id).collect();
-        let next = offers(&many, GROUP, &have);
+        let next = offers(&many, GROUP, ADA, &have);
         assert!(next.iter().all(|card| !have.contains(&card.id)));
-        assert_eq!(held(&many).len(), MAX_OFFER_HAVE);
+        assert_eq!(held(&many, GROUP).len(), MAX_OFFER_HAVE);
         assert!(
-            TrainingPeerRequest::Offers { have: held(&many) }
-                .validate()
-                .is_ok()
+            TrainingPeerRequest::Offers {
+                have: held(&many, GROUP)
+            }
+            .validate()
+            .is_ok()
         );
     }
 

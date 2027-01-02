@@ -36,8 +36,9 @@ of the training text, and a finished model can repeat what it learned.
    they are, or pick **Quick try** to finish sooner.
 5. If you are in a group, decide about **Train with my group**. Leave it on to
    let the group help and to give everyone the finished model. Turn it off to
-   keep this run on this computer. Read [Privacy and consent](#privacy-and-consent)
-   before sharing your own text.
+   keep this run on this computer. If you are in more than one group, it starts
+   off, and you [choose the group by name](#when-you-are-in-more-than-one-group).
+   Read [Privacy and consent](#privacy-and-consent) before sharing your own text.
 6. Press **Start training**.
 7. Watch the chart fall and the sample under **What it writes right now**
    change from noise into words. **Pause** and **Resume** continue the same
@@ -148,12 +149,59 @@ sequenceDiagram
    rounds they have given. Your computer keeps training on its own as well, so
    the run never waits for a helper.
 4. **Pause** stops this computer's work and stops giving out work.
-   **Carry on without my group** keeps the run going on this computer only.
+   **Carry on without my group** keeps the run going on this computer only, and
+   its finished model stays here. You can also press it while the run is paused.
+
+#### When you are in more than one group
+
+Sovra does not guess which group you mean, and the group you looked at last does
+not count.
+
+- The switch is called **Train with one of my groups** and starts off. Turn it on
+  and **Which group?** lists your groups by name. **Start training** is off until
+  you choose one.
+- The group you chose is named on the switch and on the button, for example
+  **Start training with Family**. Only its computers get pieces of your text, and
+  only they get the finished model.
+- If this computer leaves that group before you start, the switch goes off. It
+  never moves to another group.
+- The same happens when a saved group could not be opened: Sovra names the group
+  that is there, and waits for you to choose it.
+
+#### A run stays with its group
+
+The run keeps the group it was started with, whatever you open or join in
+**Groups** meanwhile, and also after **Pause**, a restart and **Resume**.
+
+- After a restart a run waits, paused, and sends nothing. The page says which
+  group gets pieces of the text when you press **Resume**, and that the finished
+  model goes there too. Press **Carry on without my group** first if you do not want
+  that any more.
+- If this computer has left that group, or was removed from it, nothing is sent
+  to any group. The page says so, and the run goes on here alone. Joining the
+  group again does not change that run.
+- If Sovra cannot open the group right now, nothing is sent until it can.
+- An unfinished run from an earlier version of Sovra did not note which group it
+  was with. It goes on on this computer only, and the page says so.
+- **Start new training** and **Continue this** are new runs, and use what the
+  switch says at that moment.
+
+#### Things that hold a group's words
+
+A reply that your AI wrote from a group's notes can hold that group's words, and so
+can what you save from it. So can the folder that Sovra keeps for a project of that
+group. When you use **Use what I marked** with a group, saved work and project folders
+that can hold the words of another group are left out, and the page says how many.
+A model you trained from such work, or got from a group, cannot go to another group,
+and another group cannot continue it. On this computer alone you can use all of it.
+Sovra can tell this only for work and models saved since it began to note it: models
+from earlier versions carry no such note.
 
 The **Large** starting point trains on this computer only, because its work
 pieces do not fit in one group message, so **Train with my group** is not
 offered for it. To give a finished Large model to the group, press
-**Share with my group** on it in **Your models**.
+**Share with my group** on it in **Your models**. In more than one group, press
+**Share with a group…** and choose the one.
 
 ### On a computer that helps
 
@@ -168,7 +216,11 @@ offered for it. To give a finished Large model to the group, press
    starts only after another computer in this session says it is running a
    shared run. The Training page shows **Helping your group** with who is
    being helped and how many rounds this computer has given.
-3. **Stop helping** stops at once and keeps helping off until you restart
+3. Each group has its own switch. With the switch on for one group only, this
+   computer never helps a run of another. Turning it off for a group stops the
+   help that is going on there. With more than one group, the page says in which
+   one this computer helps.
+4. **Stop helping** stops at once and keeps helping off until you restart
    Sovra, or turn **Help the group train** off and on again. Starting your own
    run also ends automatic helping, and your run starts.
 
@@ -187,11 +239,15 @@ to **Your models** marked as coming from that person and computer.
 
 - Receiving does not depend on **Help the group train**. Every current member
   of the group receives finished models.
+- The model goes to the group of the run and to no other. A group is not told
+  about the models you have with another one. The name on the model is the one you
+  have in that group.
 - A computer that was switched off gets the model later. Each computer asks the
   others for new models when Sovra starts, when the Training page opens, about
   every 30 seconds for computers it has heard from recently, and about every
   two minutes for the rest.
-- The owner's **Your models** shows **On N of M computers in your group**,
+- The owner's **Your models** shows **On N of M computers in your group** (or
+  in the group's name, when you are in more than one),
   names the computers it has still to arrive on, and remembers this across
   restarts.
 - A received file is kept only if it is the size its description says, its
@@ -200,8 +256,11 @@ to **Your models** marked as coming from that person and computer.
 - A model is data. Sovra never runs a received model as a program. It is used
   only by **Try it** and as a starting point for more training.
 - To give the group a model trained without the group, press
-  **Share with my group** on that model. Only the computer that trained a model
-  can share it; received models are not passed on automatically.
+  **Share with my group** on that model. In more than one group, press **Share
+  with a group…** and then the name, such as **Share with Family**. Only the
+  computer that trained a model can share it; received models are not passed on.
+- A model is shared with one group. To share it with another, this computer first
+  has to leave the group it is shared with.
 
 A slow or missing helper does not hold the run up. If a helper disappears, a
 fresh piece is given out and its late answer is refused. An update that does
@@ -454,7 +513,8 @@ starting point and size, how far it was trained, and where it came from
   **Continue this text**. The model continues it with up to 240 bytes. Each try is different, and one try runs
   at a time.
 - **Share with my group:** offer a model trained on this computer to your
-  current group. See [How everyone receives the model](#how-everyone-receives-the-model).
+  group. In more than one group it is **Share with a group…**, and you choose which.
+  See [How everyone receives the model](#how-everyone-receives-the-model).
 - **Copy file location:** copy where the model file is on this computer.
 - **Add to Ollama:** add a Small, Medium or Large model to the Ollama on this
   computer. See [Run your model in Ollama](#run-your-model-in-ollama).
@@ -703,7 +763,7 @@ unfinished first saves the earlier model to **Your models**.
 ## Privacy and consent
 
 Training stays on this computer unless you start a run with
-**Train with my group** on, press **Share with my group** on a model, or send
+**Train with my group** on, share a model with a group, or send
 finished models to your own bucket. Adding a model to Ollama keeps it on this
 computer.
 
@@ -711,10 +771,10 @@ computer.
 
 | What | Goes to | When |
 | --- | --- | --- |
-| Pieces of your chosen text, up to 4,096 bytes each, with the current model's values and the settings for that piece | Any computer currently in your group that asks to help. In practice these are the computers with **Help the group train** on, or where someone chose to help yours by hand. | Only while a run you started with **Train with my group** is running. Not while paused or finished, not after **Carry on without my group**, and not after Sovra restarts until you start a run with the group again. |
-| The run's name, starting point and progress | Any current group member's computer that asks whether a run is going | Under the same conditions |
+| Pieces of your chosen text, up to 4,096 bytes each, with the current model's values and the settings for that piece | Any computer currently in the group of that run that asks to help. In practice these are the computers with **Help the group train** on, or where someone chose to help yours by hand. | Only while a run you started with **Train with my group** is running. Not while paused or finished, not after **Carry on without my group**, and not after Sovra restarts until you press **Resume**. |
+| The run's name, starting point and progress | Any computer currently in the group of that run that asks whether a run is going | Under the same conditions |
 | An update made of numbers, the same size as the model | From a helper back to the owner | After each piece the helper works on |
-| The finished model file and its description: name, your name and computer name as the group knows them, size, rounds, loss values, when it was made, and the group it is shared with | Every computer currently in the group | After a run started with the group finishes or is stopped, or after **Share with my group**, for as long as you stay in that group |
+| The finished model file and its description: name, your name and computer name as the group knows them, size, rounds, loss values, when it was made, and the group it is shared with | Every computer currently in that one group | After a run started with the group finishes or is stopped, or after you share the model with it, for as long as you stay in that group |
 | A finished model trained here, its GGUF form and a short description (name, size, rounds, loss, who trained it, fingerprint) | Your storage bucket, at the address you gave | After **Back up now**, or when a run finishes with **Back up finished models** on |
 | A finished model trained here, as GGUF | The Ollama on this computer | After **Add to Ollama**, or when a run finishes with **Add finished models to Ollama** on |
 | Hardware facts, the chart, the sample text, your other models, and the text itself as a whole | Nobody | Never sent |
@@ -744,8 +804,13 @@ it.
 - **Membership alone grants nothing.** Joining a group, answering group
   questions and lending an AI do not start training, send text or make this
   computer help. The owner's side needs an explicit start with the group for
-  each run; that grant is kept in memory only and is never saved. The helper's
-  side needs **Help the group train** on, or an explicit choice of computer.
+  each run. The run remembers that group and can only ever go on with that one;
+  after a restart it sends nothing until you press **Resume**. The helper's side
+  needs **Help the group train** on in that very group, or an explicit choice of
+  computer.
+- **Groups never mix.** With more than one group you choose the group by name. A run,
+  its helpers and its model stay in that group. Where Sovra cannot tell which group
+  something is for, it goes to none.
 - **Only group members.** Every training request is checked against the
   current member list on both computers, before sending and again before
   answering. A computer that is not in the group, or that names another group,
@@ -824,10 +889,10 @@ temporary file and a rename, so a crash leaves the previous file intact.
 | File | Contents |
 | --- | --- |
 | `run-<id>.train` | One run: **the full chosen text**, the model, the optimizer's state, the best version so far and the settings. Without that best copy, Small is about 3.3 MB, Medium 21 MB and Large 67 MB, plus the text; keeping the best version adds about another 0.5 MB, 3.3 MB or 10.7 MB. Runs saved by 0.6.0 still open. |
-| `run-<id>.notes.json` | That run's chart history, sample, and whether it was stopped and saved to Your models |
+| `run-<id>.notes.json` | That run's chart history, sample, and whether it was stopped and saved to Your models; the group it is with, and which groups' words its text can hold |
 | `latest.json` | The name of the most recent run |
 | `models/<id>.model` | One model: a 64-byte description followed by the values. It does not contain the training text. The file name is the fingerprint of its content, so every copy in the group is provably the same file. |
-| `models/<id>.json` | That model's name, origin, group, and which computers have received it |
+| `models/<id>.json` | That model's name, origin, group, which computers have received it, and which groups' words it can hold |
 | `outlets.json` | Your bucket's address, region, bucket, folder and access key ID, the two switches, where each model was copied, and each model's privacy check. The secret key is not here: it is in the keychain. |
 | `owner.lock` | Stops a second Sovra window from using the same folder |
 | `knowledge-set/` | The marked text made ready for a computer pool, with its manifest and note. Replaced whole each time; see [Make it ready for a computer pool](#make-it-ready-for-a-computer-pool). |
@@ -942,8 +1007,13 @@ an independent calculation from the model file (log-probabilities within
 | "Use between 32 bytes and 4 MB of text for training." | The text is too short, too long or blank. A file larger than 4 MiB is refused without being loaded. |
 | "Choose a plain text file ending in .txt or .md." or "That file is not plain text…" | Save the document as plain UTF-8 text first. Word, PDF and other formats are not read here. |
 | A sentence such as "Rounds must be between 20 and 100,000." | An Advanced value is out of range. Fix it or press **Reset to recommended**. |
-| "Create or join a group first." | **Train with my group** and **Share with my group** need a group. Open **Groups**. |
-| **Train with my group** is not offered for **Large** | Large trains on this computer only. Press **Share with my group** on the finished model to give it to everyone. |
+| "Choose which group to train with, or switch it off." | You are in more than one group. Press its name under **Which group?**. |
+| "This computer is not in that group any more, so nothing was sent. Choose another group." | You left the group, or were removed, after the page was drawn. |
+| "Sovra could not open that group yet, so nothing was sent. Try again in a moment." | Groups were still opening, or that one could not be read. Look in **Groups**. |
+| "This computer is not in … any more, so nothing is sent there." | The run was with a group this computer has left. It goes on here alone; you can share the finished model with another group. |
+| "An earlier version of Sovra started this training with a group and did not note which one." | The run goes on here alone. Start a new one to train with a group. |
+| "The model you chose to continue can hold the words of another group…" or "It can hold words from another group…" | The model came from another group, or learned from saved work with its words. See [Things that hold a group's words](#things-that-hold-a-groups-words). |
+| **Train with my group** is not offered for **Large** | Large trains on this computer only. Share the finished model in **Your models** to give it to everyone. |
 | No helpers join | Check that the other computer is in the same group, is running Sovra, has **Help the group train** on, and did not press **Stop helping** since it started. It also stays out while it is training its own model, holding a run it started with the group (including a paused one), already helping, writing a model trial, teaching a real model, or in the middle of a chat answer. Your run must be running, not paused, so that computer can hear it. A computer on Sovra 0.5.0 can help only a Starter run on recommended settings. |
 | "This computer is helping your group train. Stop helping before starting your own training." | This computer was told to help one computer with **Help now**. Press **Stop helping**. Automatic helping gives way by itself. |
 | "Helping is off until you restart Sovra, or turn Help the group train off and on again in Groups." | You pressed **Stop helping**. Do one of the two to help again. |
@@ -999,7 +1069,7 @@ an independent calculation from the model file (log-probabilities within
 - **Large is not trained with the group.** The group helps with Starter, Small
   and Medium, whose work fits in one group message. Chunked transfer for Large
   is on the [roadmap](roadmap.md). A Large model reaches the
-  group only through **Share with my group**.
+  group only when you share it in **Your models**.
 - **One text, one run at a time.** A run learns from one pasted text or one
   `.txt`/`.md` file of up to 4 MiB. There is no folder import and no picker
   for older unfinished runs.

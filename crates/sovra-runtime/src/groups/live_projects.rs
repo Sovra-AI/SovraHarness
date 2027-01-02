@@ -7,7 +7,7 @@ use sovra_core::group::{
 };
 use sovra_core::projects::SharedPlace;
 
-use super::{GroupCommand, GroupRuntime, Groups};
+use super::{GroupCommand, GroupKnowledge, GroupRuntime, Groups};
 
 /// How far the groups of this computer are. The number moves whenever somebody joins or
 /// leaves, or a group is added or left.
@@ -36,14 +36,10 @@ pub(crate) enum Membership {
     Unknown,
 }
 
-impl GroupRuntime {
-    /// How far the groups are, and a way to hear when that changes.
-    pub(crate) fn now(&self) -> tokio::sync::watch::Receiver<GroupsNow> {
-        self.now.clone()
-    }
-
-    pub(crate) async fn membership(&self, group: &GroupId) -> Membership {
-        let Some(host) = self.knowledge.host() else {
+impl GroupKnowledge {
+    /// `Out` can only be believed once the groups of this computer are open.
+    pub(super) async fn membership(&self, group: &GroupId) -> Membership {
+        let Some(host) = self.host() else {
             return Membership::Unknown;
         };
         let groups = host.state.lock().await.groups.clone();
@@ -59,6 +55,17 @@ impl GroupRuntime {
         } else {
             Membership::Out
         }
+    }
+}
+
+impl GroupRuntime {
+    /// How far the groups are, and a way to hear when that changes.
+    pub(crate) fn now(&self) -> tokio::sync::watch::Receiver<GroupsNow> {
+        self.now.clone()
+    }
+
+    pub(crate) async fn membership(&self, group: &GroupId) -> Membership {
+        self.knowledge.membership(group).await
     }
 
     /// The only group this computer is in. With two, somebody has to say which.

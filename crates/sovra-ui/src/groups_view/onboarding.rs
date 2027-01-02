@@ -18,8 +18,8 @@ use crate::model_connection_editor::field;
 use crate::models_view::{ModelsView, caption};
 
 use super::{
-    Setup, Starting, default_computer_hint, heading, is_six_digits, now_millis, send, status_dot,
-    value, words,
+    Setup, Starting, default_computer_hint, heading, is_six_digits, now_millis, status_dot, value,
+    words,
 };
 
 impl ModelsView {
@@ -525,8 +525,8 @@ impl ModelsView {
                     .child(
                         design::button("groups-join-stop", "Stop trying", cx)
                             .small()
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                send(GroupCommand::CancelPairing, cx);
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.send_for_pairing(GroupCommand::CancelPairing, cx);
                             })),
                     )
             }));
@@ -574,14 +574,20 @@ impl ModelsView {
                     .gap(t.space.small)
                     .child(
                         design::primary_button("groups-pictures-match", "Yes, they match", cx)
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                send(GroupCommand::ConfirmCode { matches: true }, cx);
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.send_for_pairing(
+                                    GroupCommand::ConfirmCode { matches: true },
+                                    cx,
+                                );
                             })),
                     )
                     .child(
                         design::button("groups-pictures-differ", "No, cancel", cx).on_click(
-                            cx.listener(|_, _, _, cx| {
-                                send(GroupCommand::ConfirmCode { matches: false }, cx);
+                            cx.listener(|view, _, _, cx| {
+                                view.send_for_pairing(
+                                    GroupCommand::ConfirmCode { matches: false },
+                                    cx,
+                                );
                             }),
                         ),
                     ),

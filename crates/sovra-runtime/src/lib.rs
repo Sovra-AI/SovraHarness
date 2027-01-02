@@ -1103,6 +1103,7 @@ async fn serve(
         index: index.clone(),
         artifacts: artifact_library.clone(),
         memory: memory.clone(),
+        projects: memory_control.projects().clone(),
         personal: models
             .as_ref()
             .map(|models| models.personal_train_ok.clone()),

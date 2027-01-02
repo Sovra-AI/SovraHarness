@@ -135,9 +135,16 @@ locally. `Artifacts` and `Projects` show only a subtle hint pointing to
 - **One press only with one group.** **Share with my group** on a helper or a
   skill, **Share with <group>** on something saved, and the quick share on a saved
   detail are there when you are in one group. With more, **Share…** asks which
-  one. Changes to something a group already has go back to that group, and the
+  one. **Train with my group** and **Share with my group** on the **Training** page
+  work the same way: with more than one group you choose it by name, and a run stays
+  with its group. Changes to something a group already has go back to that group, and the
   button names it. In the sheet, changes go out as a new version only to the same
   people as before. Anyone else you choose gets a copy of their own.
+- **A button is for the group on its page.** Invitations, roles, circles,
+  **Correct**, **Stop sharing**, **Erase**, the AI and training switches and
+  **Leave** name that group when you press them (`GroupCommand::In`), also when
+  another group is on its way to the screen. With more than one group, Sovra does
+  nothing with a command that names none and says so.
 - **Sidebar badges:** **Groups** displays total unread items across all
   memberships, and **Models** hides its **Setup** badge whenever any joined
   group can answer chat turns.
@@ -346,8 +353,9 @@ disk (`AuditEvent::Purged`).
   sharing fails, your draft stays available. Once confirmed, the composer
   clears automatically without erasing newer words typed in flight.
 - **Correct** under a note opens its words in place. **Save** shares the right
-  words as a correction (`GroupCommand::Correct`): everyone sees the new note
-  and helpers stop using the old one, which stays in history. The inline box
+  words as a correction (`GroupCommand::Correct`): the people who have the note
+  see the new one and helpers stop using the old one, which stays in history. If
+  the note is no longer there, nothing is sent and Sovra says so. The inline box
   stays open until the corrected note is seen saved. Anyone who can add may
   correct; a correction does not change the date a note is about (`valid_at`
   stays unset).
@@ -365,8 +373,9 @@ disk (`AuditEvent::Purged`).
   records in that circle, and newly added members receive historical lane keys.
 
 Sharing a newer version tells the group **Shared changes with the original
-audience. Their computers receive this version when they connect.** Offline
-computers receive changes on reconnect. **Stop sharing with everyone** on a
+audience. Their computers receive this version when they connect.** If the version
+before is no longer in the group, nothing is sent: choose who gets it with
+**Share…**. Offline computers receive changes on reconnect. **Stop sharing with everyone** on a
 note, and **Stop sharing** on a shared helper, take effect at once. Deleting a
 note asks first (**Delete for everyone…**, then **Yes, delete it from every
 computer**). **Stop sharing** on a shared artifact asks for a second click,
@@ -410,7 +419,8 @@ ordinary chat is **Just me**: no group's notes reach the AI, and no group is ask
   with one circle or one person only, the notes of that circle or person too. A note
   for Legal does not reach a board that is shared with all of Work. The same goes for
   what others wrote in the project itself: shared with Anna and, separately, with Bob,
-  the AI there is not given what Anna wrote, and says that something is left out. You see
+  the AI there is not given what Anna wrote, and says that something is left out. That
+  goes for the answer it gets after it changes a task, too. You see
   all of it in the project, and when you type `Show project status`.
 - **"Family has something about this."** When a **Just me** chat asks something and
   a group's notes or documents already on this computer are clearly about it, Sovra
@@ -685,20 +695,26 @@ below; the public UI exposes only the controls described in this guide.
 A group's computers can train a built-in Starter, Small or Medium model
 together. Those are the sizes whose work packet and model update each fit in
 one group message (at most one million parameters). Large trains on this
-computer only; a finished Large model can still be given to the group with
-**Share with my group** on **Your models**. **Teach a real AI model** stays on
+computer only; a finished Large model can still be given to the group from
+**Your models**. **Teach a real AI model** stays on
 this computer and is not sent to the group. The full steps are in the
 [Training guide](training.md#train-with-your-group); this section covers the
 group's side.
 
 - **Starting a shared run.** On **Training**, the person who owns the run
-  leaves **Train with my group** on and presses **Start training**. That choice
-  is made for each run and is never saved: after a restart, nothing is shared
-  until a run is started with the group again.
+  leaves **Train with my group** on and presses **Start training**. In more than
+  one group the switch starts off, and they choose the group by name. That choice
+  is made for each run, and the run stays with that group: after a restart nothing
+  is sent until **Resume** is pressed, and then only to that group. When the
+  computer has left the group, the run goes on there alone and says so.
+- **Only that group.** The pieces of text, the help and the finished model stay in
+  the group of the run. Other groups you are in are not told that there is a run, or
+  which models you have.
 - **Helping.** On **Groups → AI & Settings**, under **Shared AI & Training**,
   **Help train group models when idle** lets this computer help a run a group
   member started with the group. It is off until you turn it on and it is
-  remembered across restarts. With it on, this computer helps by itself only
+  remembered across restarts. Each group has its own switch: on in one group never
+  means help in another. With it on, this computer helps by itself only
   while it is idle: not training its own model, not holding a run it started
   with the group (including a paused one), not already helping, not writing a
   model trial, not teaching a real model, and not in the middle of a chat
@@ -707,7 +723,7 @@ group's side.
   switch is turned off and on again.
 - **Receiving the model.** Every current member's computer receives a finished
   model from a run that was started with the group, and a model someone shared
-  with **Share with my group**, whether or not **Help the group train** is on.
+  with the group from **Your models**, whether or not **Help the group train** is on.
   **Teach a real AI model** is not delivered this way. Computers that were
   away fetch a shared model when they are next online. A received file is
   checked against its fingerprint before it is kept, and it is never run as a

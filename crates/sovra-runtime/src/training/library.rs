@@ -6,14 +6,17 @@
 use sovra_core::{
     group::{DeviceId, GroupId},
     training::{
-        LibraryModel, MAX_LIBRARY_MODELS, MAX_TRAINED_BY_CHARS, ModelCard, ModelFacts, ModelId,
-        ModelOrigin, Trial, sample_text,
+        LibraryModel, MAX_LIBRARY_MODELS, ModelCard, ModelFacts, ModelId, ModelOrigin,
+        TrainingGroup, Trial, WordsOf, sample_text,
     },
 };
 use tokio::task::JoinError;
 
 use super::{Actor, storage};
-use crate::private_storage::{write_private, write_private_bytes};
+use crate::{
+    groups::Standing,
+    private_storage::{write_private, write_private_bytes},
+};
 
 /// How much a model writes when a person tries it.
 const TRIAL_BYTES: u16 = 240;
@@ -21,6 +24,7 @@ const TRIAL_BYTES: u16 = 240;
 const TRIAL_TEMPERATURE_MILLI: u32 = 800;
 const UNNAMED: &str = "My model";
 const THIS_COMPUTER: &str = "This computer";
+const GONE: &str = "That model is no longer in Your models.";
 
 pub(super) fn unix_ms() -> u64 {
     std::time::SystemTime::now()
@@ -86,25 +90,17 @@ impl Actor {
             .plan
             .as_ref()
             .map_or_else(|| UNNAMED.to_owned(), |plan| plan.name.clone());
-        let trained_by: String = self
-            .groups
-            .identity()
-            .await
-            .unwrap_or_else(|| THIS_COMPUTER.to_owned())
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(MAX_TRAINED_BY_CHARS)
-            .collect();
         let card = ModelCard::from_facts(
             &facts,
             name,
-            trained_by,
+            // What this computer is called in a group goes on the card that is sent there.
+            THIS_COMPUTER.to_owned(),
             ModelOrigin::TrainedHere,
             group,
             unix_ms(),
         );
         card.validate().map_err(|error| error.to_string())?;
-        self.store_model(card, file).await?;
+        self.store_model(card, file, self.words.clone()).await?;
         self.ending.exported = Some(facts.id);
         self.write_notes().await?;
         if let Some(check) = repeats {
@@ -124,6 +120,7 @@ impl Actor {
         &mut self,
         card: ModelCard,
         file: Vec<u8>,
+        words_of: WordsOf,
     ) -> Result<(), String> {
         let root = self.root().ok_or("Training is unavailable.")?;
         let id = card.id;
@@ -136,6 +133,7 @@ impl Actor {
             card,
             saved_at: path.display().to_string(),
             delivery: Vec::new(),
+            words_of,
         };
         // Only a model shared from here keeps track of who has it.
         if let Some(group) = model.card.group
@@ -151,14 +149,13 @@ impl Actor {
         Ok(())
     }
 
-    /// The other computers of `group`, if it is this computer's current group.
+    /// The other computers of `group`, if this computer is in it.
     pub(super) async fn group_devices(&mut self, group: GroupId) -> Vec<(DeviceId, String)> {
         self.groups
-            .snapshot()
+            .snapshot_of(group)
             .await
-            .filter(|current| current.id == group)
-            .map(|current| {
-                current
+            .map(|group| {
+                group
                     .peers
                     .into_iter()
                     .map(|peer| (peer.device, peer.name))
@@ -167,15 +164,27 @@ impl Actor {
             .unwrap_or_default()
     }
 
-    /// Offers a model trained here to the current group. The card records it,
+    /// The group the person chose by name, if this computer is in it now.
+    pub(super) async fn chosen_group(&mut self, group: GroupId) -> Result<TrainingGroup, String> {
+        match self.groups.standing(group).await {
+            Standing::In(group) => Ok(group),
+            Standing::Out => Err(
+                "This computer is not in that group any more, so nothing was sent. Choose another group."
+                    .into(),
+            ),
+            Standing::NotKnown => Err(
+                "Sovra could not open that group yet, so nothing was sent. Try again in a moment."
+                    .into(),
+            ),
+        }
+    }
+
+    /// Offers a model trained here to the group the person chose. The card records it,
     /// every computer of the group is told at once, and each fetches it itself.
-    pub(super) async fn share(&mut self, model: ModelId) -> Result<(), String> {
+    pub(super) async fn share(&mut self, model: ModelId, group: GroupId) -> Result<(), String> {
         let root = self.root().ok_or("Training is unavailable.")?;
-        let group = self
-            .groups
-            .snapshot()
-            .await
-            .ok_or("Create or join a group first.")?;
+        let group = self.chosen_group(group).await?;
+        self.may_share(model, &group).await?;
         let devices: Vec<(DeviceId, String)> = group
             .peers
             .iter()
@@ -186,13 +195,7 @@ impl Actor {
             .models
             .iter_mut()
             .find(|entry| entry.card.id == model)
-            .ok_or("That model is no longer in Your models.")?;
-        if entry.card.origin != ModelOrigin::TrainedHere {
-            return Err(
-                "Only models trained on this computer can be shared from here. The computer that trained it shares it with the group."
-                    .into(),
-            );
-        }
+            .ok_or(GONE)?;
         let mut shared = entry.clone();
         shared.card.group = Some(group.id);
         shared.sync_delivery(&devices);
@@ -203,9 +206,39 @@ impl Actor {
         )
         .await?;
         *entry = shared;
-        self.state.group = Some(group);
-        self.apply_peer_status();
+        self.show_group(group);
         self.announce(model).await;
+        Ok(())
+    }
+
+    /// Whether `model` may go to `group`, or why not.
+    async fn may_share(&mut self, model: ModelId, group: &TrainingGroup) -> Result<(), String> {
+        let entry = self.state.model(model).ok_or(GONE)?;
+        if entry.card.origin != ModelOrigin::TrainedHere {
+            return Err(
+                "Only models trained on this computer can be shared from here. The computer that trained it shares it with the group."
+                    .into(),
+            );
+        }
+        if !entry.words().may_go_to(group.id) {
+            return Err(format!(
+                "{} can hold the words of another group, so it is not shared with {}.",
+                entry.card.name, group.name
+            ));
+        }
+        // A model goes to one group. Once this computer has left that one, the person can
+        // choose another.
+        if let Some(other) = entry.card.group.filter(|other| *other != group.id) {
+            let other = match self.groups.standing(other).await {
+                Standing::Out => return Ok(()),
+                Standing::In(other) => other.name,
+                Standing::NotKnown => "another group".to_owned(),
+            };
+            return Err(format!(
+                "{} is already shared with {other}. A model is shared with one group.",
+                entry.card.name
+            ));
+        }
         Ok(())
     }
 
@@ -219,7 +252,7 @@ impl Actor {
             return Ok(());
         };
         if self.state.model(model).is_none() {
-            return Err("That model is no longer in Your models.".into());
+            return Err(GONE.into());
         }
         // A new seed each time, so trying again writes something new.
         self.trial_seed = self.trial_seed.wrapping_add(1);

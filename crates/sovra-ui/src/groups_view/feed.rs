@@ -14,8 +14,8 @@ use gpui_kit::{
 };
 use sovra_core::artifacts::{ArtifactCommand, ArtifactDraft, ArtifactSource};
 use sovra_core::group::{
-    DetailStatus, FeedFilter, GroupCommand, GroupFeedKind, OpHash, SharedArtifact, SharedDetail,
-    SharedFile, SharedTemplate, Space, check_share,
+    DetailStatus, FeedFilter, GroupCommand, GroupFeedKind, GroupProblem, OpHash, SharedArtifact,
+    SharedDetail, SharedFile, SharedTemplate, Space, check_share,
 };
 use sovra_core::projects::SHARED_PROJECT;
 use sovra_core::{Command, Timestamp, format_relative_time};
@@ -24,7 +24,7 @@ use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::models_view::{ModelsView, caption};
 
-use super::{InviteMode, heading, now_millis, send, sent, shared_skill, value, words};
+use super::{InviteMode, heading, now_millis, sent, sent_in, shared_skill, value, words};
 
 fn format_bytes(bytes: u64) -> String {
     const KB: u64 = 1024;
@@ -356,8 +356,16 @@ impl ModelsView {
                             return;
                         }
                         let caption_or_text = value(&view.groups_form.share, cx);
-                        let space = view.current_space();
                         if let Some(path) = view.groups_form.pending_file_path.clone() {
+                            let Some(space) = view.current_space() else {
+                                view.groups.problem = Some(GroupProblem::Other(
+                                    "Sovra can’t tell who you are in this group, so \
+                                     nothing was sent. Choose who gets it again."
+                                        .into(),
+                                ));
+                                cx.notify();
+                                return;
+                            };
                             let file_name = std::path::Path::new(&path)
                                 .file_name()
                                 .and_then(|s| s.to_str())
@@ -693,6 +701,7 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        let shown = self.shown_group();
         let id = detail.id;
         let my_person = self.groups.my_person();
         let mine = detail.person.is_some() && detail.person == my_person;
@@ -790,7 +799,7 @@ impl ModelsView {
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |_, _, _, cx| {
-                                send(GroupCommand::Agree { detail: id }, cx);
+                                sent_in(shown, GroupCommand::Agree { detail: id }, cx);
                             })),
                     );
                 }
@@ -818,7 +827,7 @@ impl ModelsView {
                                 .danger()
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.groups_form.confirm_erase = None;
-                                    send(GroupCommand::Erase { detail: id }, cx);
+                                    sent_in(shown, GroupCommand::Erase { detail: id }, cx);
                                     cx.notify();
                                 })),
                         )
@@ -838,7 +847,7 @@ impl ModelsView {
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(move |_, _, _, cx| {
-                                    send(GroupCommand::Withdraw { detail: id }, cx);
+                                    sent_in(shown, GroupCommand::Withdraw { detail: id }, cx);
                                 })),
                         )
                         .child(
@@ -865,6 +874,7 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        let shown = self.shown_group();
         let id = file.id;
         let progress = self.groups.file_progress.get(&id).copied();
         let redacted = matches!(file.status, DetailStatus::Redacted);
@@ -921,7 +931,8 @@ impl ModelsView {
                 design::primary_button(("groups-file-save", index), "Save to Computer…", cx)
                     .xsmall()
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        send(
+                        sent_in(
+                            shown,
                             GroupCommand::SaveFileLocally {
                                 id,
                                 target_path: None,
@@ -944,7 +955,7 @@ impl ModelsView {
                                 ))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.groups_form.confirm_erase = None;
-                                    send(GroupCommand::Erase { detail: id }, cx);
+                                    sent_in(shown, GroupCommand::Erase { detail: id }, cx);
                                     cx.notify();
                                 })),
                         )
@@ -984,6 +995,7 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        let shown = self.shown_group();
         let id = artifact.id;
         let saved = self.groups_form.imported_ops.contains(&id);
         let excerpt: String = artifact.content.chars().take(240).collect();
@@ -1054,7 +1066,7 @@ impl ModelsView {
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(move |_, _, _, cx| {
-                                    send(GroupCommand::Withdraw { detail: id }, cx);
+                                    sent_in(shown, GroupCommand::Withdraw { detail: id }, cx);
                                 })),
                         )
                     }),
@@ -1206,6 +1218,7 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        let shown = self.shown_group();
         let id = shared.id;
         let added = self.groups_form.imported_ops.contains(&id);
         let (title, kind, label, added_label) = match &shared.template {
@@ -1276,7 +1289,7 @@ impl ModelsView {
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(move |_, _, _, cx| {
-                                    send(GroupCommand::Withdraw { detail: id }, cx);
+                                    sent_in(shown, GroupCommand::Withdraw { detail: id }, cx);
                                 })),
                         )
                     }),

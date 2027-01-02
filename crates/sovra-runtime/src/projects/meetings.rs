@@ -39,7 +39,7 @@ enum Edit {
     },
     Chat {
         chat: String,
-        revision: u64,
+        seen: Box<Project>,
         request: NoteRequest,
         reply: oneshot::Sender<Result<String, String>>,
     },
@@ -195,7 +195,7 @@ impl Shared {
     ) -> Result<String, String> {
         self.enqueue(project.id.clone(), |reply| Edit::Chat {
             chat,
-            revision: project.revision,
+            seen: Box::new(project.clone()),
             request,
             reply,
         })
@@ -246,12 +246,12 @@ impl Pending {
             }
             Edit::Chat {
                 chat,
-                revision,
+                seen,
                 request,
                 reply,
             } => {
                 let result = shared
-                    .write_chat_note(&self.project, &chat, revision, request)
+                    .write_chat_note(&self.project, &chat, &seen, request)
                     .await;
                 let _ = reply.send(result);
             }

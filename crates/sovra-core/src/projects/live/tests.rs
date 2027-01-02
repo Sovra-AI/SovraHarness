@@ -832,3 +832,46 @@ fn a_reminder_is_only_this_computers() {
         BTreeSet::from([LiveItem::Task(1)])
     );
 }
+
+/// What Sovra writes down about the sharing by itself is no change of the work. Everything
+/// else is, also where the sharing itself changed: whom it is shared with decides who may
+/// read it.
+#[test]
+fn writing_down_how_sharing_went_changes_nothing_in_the_work() {
+    let mut garden = Garden::new();
+    garden.share(FAMILY, LiveChoice::default());
+    garden.edit(|garden| garden.add("Water the roses"));
+    let place = garden.project().shared_places[0].clone();
+    assert!(!place.waiting.is_empty());
+
+    let waiting = garden.project();
+    let now = garden.tick();
+    let failed = (garden.book)
+        .set_not_shared("garden", &place, "Groups is closed.", now)
+        .expect("written");
+    let now = garden.tick();
+    let shared = (garden.book.set_shared(&place, &failed, now)).expect("written");
+    assert!(shared.revision > failed.revision && failed.revision > waiting.revision);
+    assert!(waiting.is_same_work(&failed) && waiting.is_same_work(&shared));
+
+    for change in [
+        |garden: &mut Garden| garden.add("Cut the hedge"),
+        |garden: &mut Garden| garden.about("Roses only"),
+        |garden: &mut Garden| garden.rename("Yard"),
+        |garden: &mut Garden| {
+            garden.share_with(FAMILY, with(ANNA), LiveChoice::default());
+        },
+        |garden: &mut Garden| {
+            let now = garden.tick();
+            (garden.book.forget_shared_group("garden", FAMILY, now)).expect("forgotten");
+        },
+        |garden: &mut Garden| {
+            let now = garden.tick();
+            garden.book.delete("garden", now).expect("deleted");
+        },
+    ] {
+        let before = garden.project();
+        change(&mut garden);
+        assert!(!before.is_same_work(&garden.project()));
+    }
+}

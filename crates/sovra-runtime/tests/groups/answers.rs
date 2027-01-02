@@ -478,7 +478,12 @@ impl Computer {
     }
 
     async fn answering(&self, wanted: FederatedSettings) {
-        self.send(GroupCommand::SetFederated(wanted.clone()));
+        let set = GroupCommand::SetFederated(wanted.clone());
+        self.answering_after(set, wanted).await;
+    }
+
+    async fn answering_after(&self, set: GroupCommand, wanted: FederatedSettings) {
+        self.send(set);
         self.wait(|event| match event {
             GroupEvent::Federated { settings, .. }
                 if settings.answer == wanted.answer
@@ -605,10 +610,11 @@ async fn a_detail_ticked_for_one_group_is_not_answered_to_another() {
         computer_name: "Laptop".into(),
     });
     let work = mum.roster(|state| state.name == "Work").await;
-    mum.send(invite("Boss"));
+    mum.send(in_group(work.group, invite("Boss")));
     let link = mum.link().await;
     let boss = joined(&net, 227, link, 2).await;
-    mum.answering(on()).await;
+    let set = in_group(work.group, GroupCommand::SetFederated(on()));
+    mum.answering_after(set, on()).await;
 
     let handler = net
         .handlers

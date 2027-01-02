@@ -129,18 +129,19 @@ impl Session {
 
 impl Shared {
     /// Called only by the project queue while holding its writer lock. Never
-    /// apply a pending command after this chat was moved or its target changed.
+    /// apply a pending command after this chat was moved or its target changed from
+    /// what was `seen`.
     pub(in crate::projects) async fn write_chat_note(
         self: &Arc<Self>,
         id: &str,
         chat: &str,
-        revision: u64,
+        seen: &Project,
         request: NoteRequest,
     ) -> Result<String, String> {
         let current = self.gate.book().await?;
         let p = current
             .of_chat(chat)
-            .filter(|p| p.id == id && p.is_active() && p.revision == revision)
+            .filter(|p| p.id == id && p.is_active() && p.is_same_work(seen))
             .ok_or(CHANGED)?;
         let (draft, confirmation) = match request {
             NoteRequest::New { title, text } => {
@@ -490,24 +491,23 @@ mod tests {
             let book = shared.gate.book().await.unwrap();
             let project = book.get("test").unwrap();
             shared
-                .write_chat_note(
-                    "test",
-                    "work",
-                    project.revision,
-                    note_request(text).unwrap(),
-                )
+                .write_chat_note("test", "work", project, note_request(text).unwrap())
                 .await
         };
         let add = "Add note Budget: Quote accepted";
+        let seen = shared.gate.current().unwrap().get("test").unwrap().clone();
+        let mut old = seen.clone();
+        old.revision -= 1;
+        old.about = "What it was for before".into();
         assert!(
             shared
-                .write_chat_note("test", "other", 2, note_request(add).unwrap())
+                .write_chat_note("test", "other", &seen, note_request(add).unwrap())
                 .await
                 .is_err()
         );
         assert!(
             shared
-                .write_chat_note("test", "work", 0, note_request(add).unwrap())
+                .write_chat_note("test", "work", &old, note_request(add).unwrap())
                 .await
                 .is_err()
         );

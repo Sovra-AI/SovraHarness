@@ -60,7 +60,7 @@ pub(crate) use answering::AnswerMemory;
 use audit_fleet::GroupFleetAudit;
 use blobs::BlobStore;
 use remote::PendingUpload;
-pub(crate) use training::{BULKY, GroupTraining, PeerReply, QUICK};
+pub(crate) use training::{BULKY, GroupTraining, PeerReply, QUICK, Standing};
 
 /// Builds the transport once the runtime's reactor is running (iroh needs it). Fails
 /// with what to tell the person: no keychain for the device key, or no network.
@@ -167,12 +167,11 @@ pub(crate) struct GroupKnowledge(
     /// per space its person is in, the whole group first. Helpers read them all.
     Arc<RwLock<std::collections::BTreeMap<u64, VisibleGroup>>>,
     Arc<std::sync::RwLock<Option<AnswerMemory>>>,
-    Arc<std::sync::RwLock<Option<std::sync::Weak<Groups>>>>,
     Arc<std::sync::RwLock<Option<LocalModel>>>,
     Arc<std::sync::RwLock<Option<crate::training::PeerInbox>>>,
     Arc<std::sync::RwLock<std::collections::BTreeMap<GroupId, std::sync::Weak<Groups>>>>,
     Arc<std::sync::RwLock<Option<std::sync::Weak<Host>>>>,
-    /// Admitted devices per group slot, used to rebuild `8` whenever a roster changes.
+    /// Admitted devices per group slot, used to rebuild `7` whenever a roster changes.
     Arc<std::sync::RwLock<std::collections::BTreeMap<u64, BTreeSet<DeviceId>>>>,
     /// Flat cache of every device currently admitted to any group here (`Router::knows`).
     Arc<std::sync::RwLock<BTreeSet<DeviceId>>>,
@@ -258,14 +257,6 @@ impl GroupKnowledge {
             .clone()
     }
 
-    fn groups(&self) -> Option<Arc<Groups>> {
-        self.2
-            .read()
-            .expect("groups handle lock is never poisoned")
-            .as_ref()
-            .and_then(std::sync::Weak::upgrade)
-    }
-
     /// Whether the project with this id is shared with a group from here.
     pub(crate) async fn holds_project(&self, project: &str) -> bool {
         self.0
@@ -280,7 +271,7 @@ impl GroupKnowledge {
     }
 
     fn group(&self, id: &GroupId) -> Option<Arc<Groups>> {
-        self.5
+        self.4
             .read()
             .expect("group registry lock is never poisoned")
             .get(id)
@@ -288,7 +279,7 @@ impl GroupKnowledge {
     }
 
     fn all_groups(&self) -> Vec<(GroupId, Arc<Groups>)> {
-        self.5
+        self.4
             .read()
             .expect("group registry lock is never poisoned")
             .iter()
@@ -297,7 +288,7 @@ impl GroupKnowledge {
     }
 
     fn host(&self) -> Option<Arc<Host>> {
-        self.6
+        self.5
             .read()
             .expect("group host lock is never poisoned")
             .as_ref()
@@ -306,7 +297,7 @@ impl GroupKnowledge {
 
     fn set_admitted(&self, slot: u64, devices: BTreeSet<DeviceId>) {
         let mut by_slot = self
-            .7
+            .6
             .write()
             .expect("admitted-by-slot lock is never poisoned");
         if devices.is_empty() {
@@ -320,13 +311,13 @@ impl GroupKnowledge {
             .collect();
         drop(by_slot);
         *self
-            .8
+            .7
             .write()
             .expect("admitted cache lock is never poisoned") = flat;
     }
 
     fn knows(&self, device: &DeviceId) -> bool {
-        self.8
+        self.7
             .read()
             .expect("admitted cache lock is never poisoned")
             .contains(device)
@@ -746,7 +737,7 @@ impl Host {
         *self
             .shared
             .knowledge
-            .6
+            .5
             .write()
             .expect("group host lock is never poisoned") = Some(Arc::downgrade(self));
         let mut stores = vec![first];
@@ -791,7 +782,7 @@ impl Host {
         if let Some(id) = groups.group().await {
             self.shared
                 .knowledge
-                .5
+                .4
                 .write()
                 .expect("group registry lock is never poisoned")
                 .insert(id, Arc::downgrade(&groups));
@@ -845,25 +836,6 @@ impl Host {
                 .shown
                 .store(groups.slot == slot, std::sync::atomic::Ordering::SeqCst);
         }
-        // Helpers, training and handed-off work use the group on screen, or the
-        // first one while its person is busy starting another.
-        let mut used = state.at(slot);
-        if let Some(shown) = &used
-            && shown.group().await.is_none()
-        {
-            for groups in &state.groups {
-                if groups.group().await.is_some() {
-                    used = Some(groups.clone());
-                    break;
-                }
-            }
-        }
-        *self
-            .shared
-            .knowledge
-            .2
-            .write()
-            .expect("groups handle lock is never poisoned") = used.as_ref().map(Arc::downgrade);
         self.memberships(state).await;
         if let Some(groups) = state.at(slot) {
             // Remembered across restarts: the app opens on this group again.
@@ -1058,7 +1030,7 @@ impl Host {
             self.shared.knowledge.0.write().await.remove(&groups.slot);
             self.shared
                 .knowledge
-                .5
+                .4
                 .write()
                 .expect("group registry lock is never poisoned")
                 .retain(|_, weak| {
@@ -1241,6 +1213,20 @@ impl Host {
                 }
             }
             command => {
+                // With more than one group, the one on screen says nothing about which
+                // one this is for.
+                if command.needs_a_group() {
+                    let mut joined = 0;
+                    for groups in &state.groups {
+                        joined +=
+                            usize::from(groups.group().await.is_some() || groups.is_unreadable());
+                    }
+                    if joined > 1 {
+                        drop(state);
+                        self.say(which_group()).await;
+                        return;
+                    }
+                }
                 let shown = state.at(state.shown);
                 drop(state);
                 if let Some(groups) = shown {
@@ -1361,6 +1347,20 @@ fn not_in_that_group() -> GroupProblem {
     GroupProblem::Other("This computer isn't in that group any more.".into())
 }
 
+fn which_group() -> GroupProblem {
+    GroupProblem::Other(
+        "This computer is in more than one group, so nothing was done. Choose the group and try again."
+            .into(),
+    )
+}
+
+/// Nobody can tell who something is for when what it is about is not here.
+fn not_shared_here() -> GroupProblem {
+    GroupProblem::Other(
+        "That is no longer shared with the same people, so nothing was sent or changed.".into(),
+    )
+}
+
 fn one_group_only() -> GroupProblem {
     GroupProblem::Other("This computer can only be in one group. Leave it first.".into())
 }
@@ -1408,7 +1408,7 @@ impl GroupRuntime {
                 Box::pin(async move { Some(model) })
             });
             *knowledge
-                .3
+                .2
                 .write()
                 .expect("local model lock is never poisoned") = Some(open);
         }
@@ -1561,7 +1561,7 @@ impl GroupRuntime {
     pub(crate) fn attach_model_unless_given(&self, open: LocalModel) {
         let mut slot = self
             .knowledge
-            .3
+            .2
             .write()
             .expect("local model lock is never poisoned");
         if slot.is_none() {
@@ -3445,7 +3445,7 @@ impl Groups {
         }
         let open = self
             .knowledge
-            .3
+            .2
             .read()
             .expect("local model lock is never poisoned")
             .clone();
@@ -4486,7 +4486,7 @@ impl Groups {
             }
             GroupCommand::Share { text, about, with } => {
                 let space = self.space_with(with).await;
-                self.knowledge(
+                self.knowledge_in(
                     space,
                     KnowledgeBody::Share {
                         text,
@@ -4498,8 +4498,8 @@ impl Groups {
                 .await;
             }
             GroupCommand::Correct { details, text } => {
-                let space = self.space_of(details.first()).await;
-                self.knowledge(
+                let space = self.space_of(&details).await;
+                self.knowledge_in(
                     space,
                     KnowledgeBody::Share {
                         text,
@@ -4511,18 +4511,18 @@ impl Groups {
                 .await;
             }
             GroupCommand::Agree { detail } => {
-                let space = self.space_of(Some(&detail)).await;
-                self.knowledge(space, KnowledgeBody::Corroborate { detail })
+                let space = self.space_of(&[detail]).await;
+                self.knowledge_in(space, KnowledgeBody::Corroborate { detail })
                     .await;
             }
             GroupCommand::Withdraw { detail } => {
-                let space = self.space_of(Some(&detail)).await;
-                self.knowledge(space, KnowledgeBody::Withdraw { detail })
+                let space = self.space_of(&[detail]).await;
+                self.knowledge_in(space, KnowledgeBody::Withdraw { detail })
                     .await;
             }
             GroupCommand::Erase { detail } => {
-                let space = self.space_of(Some(&detail)).await;
-                self.knowledge(space, KnowledgeBody::Redact { detail })
+                let space = self.space_of(&[detail]).await;
+                self.knowledge_in(space, KnowledgeBody::Redact { detail })
                     .await;
             }
             GroupCommand::AskGroup { question } => {
@@ -4545,8 +4545,15 @@ impl Groups {
                 request_id,
             } => {
                 let space = match space {
-                    Some(space) => space,
+                    Some(space) => Ok(space),
                     None => self.space_with(with).await,
+                };
+                let space = match space {
+                    Ok(space) => space,
+                    Err(problem) => {
+                        self.report_share_problem(request_id, problem).await;
+                        return;
+                    }
                 };
                 if let Err(problem) = self
                     .save_knowledge_with_key(
@@ -4591,27 +4598,17 @@ impl Groups {
                 space,
                 request_id,
             } => {
-                // A new version stays in its original's space.
-                let (target_space, replaces) = match new_version_of {
-                    Some(original) => {
-                        let inner = self.inner.lock().await;
-                        match Self::space_holding(&inner, &original) {
-                            Some(found) => (
-                                found,
-                                Self::view_of(&inner, &found)
-                                    .map(|view| view.latest_versions_of(&original))
-                                    .unwrap_or_default(),
-                            ),
-                            None => (space.unwrap_or(Space::Group), Vec::new()),
-                        }
+                let target = match (new_version_of, space) {
+                    (Some(original), space) => self.place_of_version(&original, space).await,
+                    (None, Some(space)) => Ok((space, Vec::new())),
+                    (None, None) => (self.space_with(with).await).map(|space| (space, Vec::new())),
+                };
+                let (target_space, replaces) = match target {
+                    Ok(target) => target,
+                    Err(problem) => {
+                        self.report_share_problem(request_id, problem).await;
+                        return;
                     }
-                    None => (
-                        match space {
-                            Some(space) => space,
-                            None => self.space_with(with).await,
-                        },
-                        Vec::new(),
-                    ),
                 };
                 if let Err(problem) = self
                     .save_knowledge_with_key(
@@ -5384,24 +5381,51 @@ impl Groups {
     }
 
     /// The whole group, or the two-person space with `with`.
-    async fn space_with(&self, with: Option<PersonId>) -> Space {
+    async fn space_with(&self, with: Option<PersonId>) -> Result<Space, GroupProblem> {
+        let Some(other) = with else {
+            return Ok(Space::Group);
+        };
         let inner = self.inner.lock().await;
-        let me = inner
-            .roster
-            .as_ref()
+        // What is for one person never goes to everyone because that person is not known.
+        let me = (inner.roster.as_ref())
+            .filter(|roster| roster.people.contains_key(&other))
             .and_then(|roster| roster.owner_of(&self.me()))
             .map(|member| member.person);
-        match (with, me) {
-            (Some(other), Some(me)) if other != me => Space::pair(me, other),
-            _ => Space::Group,
+        match me {
+            Some(me) if me != other => Ok(Space::pair(me, other)),
+            _ => Err(GroupProblem::Other(
+                "That person isn't in this group, so nothing was sent.".into(),
+            )),
         }
     }
 
-    /// The space holding a shared detail or artifact (the whole group if unknown).
-    async fn space_of(&self, id: Option<&OpHash>) -> Space {
+    /// The people who have all of these shared details or artifacts. What is said about
+    /// them goes to those people, so it is refused when that is not clear.
+    async fn space_of(&self, ids: &[OpHash]) -> Result<Space, GroupProblem> {
         let inner = self.inner.lock().await;
-        id.and_then(|id| Self::space_holding(&inner, id))
-            .unwrap_or(Space::Group)
+        let mut spaces = ids.iter().map(|id| Self::space_holding(&inner, id));
+        let first = spaces.next().flatten().ok_or_else(not_shared_here)?;
+        spaces
+            .all(|space| space == Some(first))
+            .then_some(first)
+            .ok_or_else(not_shared_here)
+    }
+
+    /// Where a new version of `original` goes, and the versions it replaces: to the people
+    /// who have the original. `meant` is who the person was told would get it.
+    async fn place_of_version(
+        &self,
+        original: &OpHash,
+        meant: Option<Space>,
+    ) -> Result<(Space, Vec<OpHash>), GroupProblem> {
+        let inner = self.inner.lock().await;
+        let space = Self::space_holding(&inner, original)
+            .filter(|space| meant.is_none_or(|meant| meant == *space))
+            .ok_or_else(not_shared_here)?;
+        let before = Self::view_of(&inner, &space)
+            .map(|view| view.latest_versions_of(original))
+            .unwrap_or_default();
+        Ok((space, before))
     }
 
     async fn create(self: &Arc<Self>, name: String, your_name: String, computer_name: String) {
@@ -5482,7 +5506,7 @@ impl Groups {
         self.persist(&inner).await;
         drop(inner);
         self.knowledge
-            .5
+            .4
             .write()
             .expect("group registry lock is never poisoned")
             .insert(group, Arc::downgrade(self));
@@ -5771,7 +5795,7 @@ impl Groups {
         self.persist(&inner).await;
         drop(inner);
         self.knowledge
-            .5
+            .4
             .write()
             .expect("group registry lock is never poisoned")
             .insert(group, Arc::downgrade(self));
@@ -6139,6 +6163,18 @@ impl Groups {
             self.resync_wanted
                 .store(true, std::sync::atomic::Ordering::SeqCst);
             self.resync.notify_one();
+        }
+    }
+
+    /// As `knowledge`, for a place that may have been refused.
+    async fn knowledge_in(
+        self: &Arc<Self>,
+        space: Result<Space, GroupProblem>,
+        body: KnowledgeBody,
+    ) {
+        match space {
+            Ok(space) => self.knowledge(space, body).await,
+            Err(problem) => self.emit(GroupEvent::Problem(problem)).await,
         }
     }
 

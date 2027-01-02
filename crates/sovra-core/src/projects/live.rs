@@ -1069,6 +1069,25 @@ impl ProjectBook {
 }
 
 impl Project {
+    /// Whether nothing else is different in `other` than what Sovra writes down about the
+    /// sharing by itself: what still waits to go out, and why it could not.
+    pub fn is_same_work(&self, other: &Self) -> bool {
+        if self.revision == other.revision {
+            return self.id == other.id;
+        }
+        let words = |project: &Self| {
+            let mut words = project.clone();
+            words.revision = 0;
+            words.updated_at = Timestamp(0);
+            for place in &mut words.shared_places {
+                place.waiting.clear();
+                place.problem = None;
+            }
+            words
+        };
+        words(self) == words(other)
+    }
+
     /// Forgets the places that are over. What came from them is still in the project, so
     /// whom it is for stays. A copy whose last place is gone is an ordinary project:
     /// otherwise it would look like an older copy whose group has yet to be found.

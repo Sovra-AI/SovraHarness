@@ -51,7 +51,7 @@ async fn main() -> Result<(), Failure> {
         source: TrainingSource::Sample,
         preset: None,
         settings,
-        with_group: false,
+        group: None,
     };
     let mut session = engine.create(&plan, SAMPLE_TEXT, None, ContentHash::of(b"self test"))?;
     let mut now = 0;

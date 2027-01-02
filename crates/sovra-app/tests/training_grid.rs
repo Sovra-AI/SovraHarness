@@ -145,7 +145,7 @@ fn session(base: BaseModel, run: &[u8]) -> Box<dyn TrainingSession> {
             SAMPLE_TEXT.len(),
             &HardwareInfo::default(),
         ),
-        with_group: true,
+        group: Some(GROUP),
     };
     BurnTrainingEngine::processor()
         .create(&plan, SAMPLE_TEXT, None, ContentHash::of(run))
@@ -357,7 +357,7 @@ async fn the_largest_group_model_trains_and_is_delivered_over_the_real_wire() {
         }
     );
     assert_eq!(
-        offers(&[], GROUP, &[]),
+        offers(&[], GROUP, "Host", &[]),
         vec![],
         "an empty library offers nothing"
     );
