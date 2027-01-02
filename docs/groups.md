@@ -172,7 +172,7 @@ will be sent** shows every title:
 
 | Sent | Only if you tick it | Never sent |
 | --- | --- | --- |
-| Name and instructions | Meetings, with their notes | Notes, files, chats and code |
+| Name and instructions | Meetings, with their notes | Notes, files, chats, saved work and code |
 | Tasks on the first board | Archived tasks | Reminders and your other boards |
 
 Both ticks start off. They are remembered for that group and those people, and
@@ -180,6 +180,10 @@ later changes keep to them: a meeting you write next month stays here unless
 **Meetings with their notes** is ticked. To change a tick, open **Share a live
 copy…** again and choose the same people. Only what you ticked since is sent.
 Unticking stops later changes; what the group has already stays there.
+
+**What stays here.** A live copy goes on sending by itself, so chats and saved work are
+never part of it, now or with a later change, whatever group's words they hold. To give
+the group one of them, share it by itself or send a one-time copy, where you tick it.
 
 **Where changes go.** Sovra writes down each place a project is shared with: the
 group, the people in it, and the project's name there. A change goes to those

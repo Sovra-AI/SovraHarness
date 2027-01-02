@@ -1115,12 +1115,11 @@ impl GroupShareSheet {
                     cx.notify();
                 })),
             )
-            .child(
-                caption(live.not_sent, cx)
-                    .id("share-sheet-live-not-sent")
-                    .test_support()
-                    .whitespace_normal(),
-            )
+            .child(Self::note(
+                "share-sheet-live-not-sent",
+                live.not_sent.to_owned(),
+                cx,
+            ))
             .when(!nothing, |part| {
                 part.child(
                     h_flex().child(

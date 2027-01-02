@@ -22,7 +22,7 @@ use crate::projects::{Project, ProjectBook};
 
 mod by_hand;
 
-pub use by_hand::{ShareTo, Who};
+pub use by_hand::{ShareTo, Who, marks_in};
 
 /// What nobody's group is called wherever a chat shows its choice.
 pub const JUST_ME: &str = "Just me";

@@ -498,14 +498,18 @@ pub enum ProjectCommand {
     },
     /// Writes out what sharing would send, so the person can read it first.
     /// Notes that are switched on go; saved work when `saved`; only the chats named.
+    /// What `to` may not have seen the words of goes only when `anyway` names it.
     PrepareShare {
         id: String,
         request: u64,
         board: bool,
         /// How the person is named in the chats they share.
         person: String,
+        to: crate::chat_group::ShareTo,
         saved: bool,
         chats: Vec<String>,
+        /// Chats and saved work that the person ticked after the page said why not to.
+        anyway: std::collections::BTreeSet<String>,
     },
     /// Adds a project someone shared with the group, or (when `id` exists)
     /// brings this computer's copy up to `shared`.

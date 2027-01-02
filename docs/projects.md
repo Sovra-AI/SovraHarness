@@ -411,7 +411,11 @@ can still send any group a one-time copy, since you read exactly what goes each 
 2. Check who will get the copy. Choose **Everyone** or just one person.
    Everyone includes people who get permission to read the group later.
 3. Tick any **Saved work**, **Tasks as text** or chats you want to include.
-   All three start off, even when you update a copy.
+   All three start off, even when you update a copy. Chats and saved work that can
+   hold what these people may not have seen, such as another group's words, stand apart
+   below the reason: "These were written with what Family shares. Work has not seen
+   that." **Saved work** does not take those along. Tick each one you want to send anyway.
+   Choosing other people unticks them again.
 4. Press **See what they get**. Check the audience and read the actual text,
    using **Next** and **Previous** for long copies. Check for private details
    inside notes and chats too. Use **Change what's in it**, **Change group**

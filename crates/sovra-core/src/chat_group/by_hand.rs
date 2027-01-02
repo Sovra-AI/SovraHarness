@@ -1,6 +1,7 @@
 //! What the person is told before they share something by hand with people who may not
 //! have seen what it was written with. It stays their decision: nothing here refuses.
 
+use crate::ChatMessage;
 use crate::group::{GroupId, OpHash, PersonId, Space};
 
 use super::{FromGroup, SeenBy};
@@ -36,13 +37,13 @@ impl ShareTo {
     pub fn have_seen(self, from: Option<FromGroup>) -> bool {
         from.is_none_or(|from| {
             from.group == self.group
-                && match (from.seen_by, self.who) {
-                    (SeenBy::Everyone, _) | (SeenBy::Only(Space::Group), _) => true,
-                    (SeenBy::Only(Space::Department { id }), Who::Circle(circle)) => id == circle,
-                    (SeenBy::Only(Space::Pair { people }), Who::Person(person)) => {
-                        people.contains(&person)
+                && match from.seen_by {
+                    SeenBy::Everyone | SeenBy::Only(Space::Group) => true,
+                    SeenBy::Only(Space::Department { id }) => self.who == Who::Circle(id),
+                    SeenBy::Only(Space::Pair { people }) => {
+                        matches!(self.who, Who::Person(person) if people.contains(&person))
                     }
-                    (SeenBy::Me | SeenBy::Only(_), _) => false,
+                    SeenBy::Me => false,
                 }
         })
     }
@@ -80,6 +81,17 @@ impl ShareTo {
     }
 }
 
+/// Every mark in a chat, once each, for whoever gets the whole of it.
+pub fn marks_in(messages: &[ChatMessage]) -> Vec<FromGroup> {
+    let mut marks = Vec::new();
+    for from in messages.iter().filter_map(|message| message.from_group()) {
+        if !marks.contains(&from) {
+            marks.push(from);
+        }
+    }
+    marks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,11 +104,11 @@ mod tests {
     const PARENTS: OpHash = OpHash([40; 32]);
     const COOKS: OpHash = OpHash([50; 32]);
 
-    fn familys(seen_by: SeenBy) -> Option<FromGroup> {
-        Some(FromGroup {
+    fn familys(seen_by: SeenBy) -> FromGroup {
+        FromGroup {
             group: FAMILY,
             seen_by,
-        })
+        }
     }
 
     fn in_family(who: Who) -> ShareTo {
@@ -123,12 +135,12 @@ mod tests {
             for who in everybody {
                 assert!(in_family(who).have_seen(None));
                 assert_eq!(
-                    in_family(who).have_seen(familys(seen_by)),
+                    in_family(who).have_seen(Some(familys(seen_by))),
                     have.contains(&who),
                     "{seen_by:?} {who:?}"
                 );
                 let to = ShareTo { group: WORK, who };
-                assert!(!to.have_seen(familys(seen_by)), "{seen_by:?} {who:?}");
+                assert!(!to.have_seen(Some(familys(seen_by))), "{seen_by:?} {who:?}");
             }
         }
     }
@@ -140,16 +152,16 @@ mod tests {
             group: WORK,
             who: Who::Everyone,
         };
-        let all = familys(SeenBy::Everyone);
+        let all = Some(familys(SeenBy::Everyone));
         assert_eq!(
             to_work.have_not_seen(all, "Work", groups).as_deref(),
             Some("written with what Family shares. Work has not seen that.")
         );
         // A group this computer left, or one Sovra never knew.
-        for lost in [familys(SeenBy::Me), Some(FromGroup::unknown("chat-1"))] {
+        for lost in [familys(SeenBy::Me), FromGroup::unknown("chat-1")] {
             assert_eq!(
                 to_work
-                    .have_not_seen(lost, "Work", [(WORK, "Work")])
+                    .have_not_seen(Some(lost), "Work", [(WORK, "Work")])
                     .as_deref(),
                 Some("written with what another group shares. Work has not seen that.")
             );
@@ -162,7 +174,7 @@ mod tests {
             boss.have_not_seen(all, "Anna", groups).as_deref(),
             Some("written with what Family shares. Anna may not have seen that.")
         );
-        let few = familys(SeenBy::Only(Space::pair(MUM, DAD)));
+        let few = Some(familys(SeenBy::Only(Space::pair(MUM, DAD))));
         assert_eq!(
             in_family(Who::Everyone)
                 .have_not_seen(few, "Family", groups)

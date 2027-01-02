@@ -712,9 +712,9 @@ impl LivePreview {
 /// What of `project` never goes along, in one sentence.
 pub fn stays_here(project: &Project) -> &'static str {
     if project.extra_boards.is_empty() {
-        "Not sent: notes, files, chats, code and reminders."
+        "Not sent: notes, files, chats, saved work, code and reminders."
     } else {
-        "Not sent: notes, files, chats, code, reminders and your other boards."
+        "Not sent: notes, files, chats, saved work, code, reminders and your other boards."
     }
 }
 

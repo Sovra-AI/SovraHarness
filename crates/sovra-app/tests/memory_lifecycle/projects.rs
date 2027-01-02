@@ -8,6 +8,14 @@ use sovra_core::projects::{Project, ProjectCommand, ProjectEvent, SourceKind};
 
 /// Where a shared project came from: one group, and everyone in it.
 const FAMILY: (GroupId, Space) = (GroupId([3; 32]), Space::Group);
+
+fn everyone_in_family() -> sovra_core::chat_group::ShareTo {
+    sovra_core::chat_group::ShareTo {
+        group: FAMILY.0,
+        who: sovra_core::chat_group::Who::Everyone,
+    }
+}
+
 const QUESTION: &str = "What do my files say about the marble worktop?";
 
 impl Fixture {
@@ -302,8 +310,10 @@ fn a_shared_project_carries_its_words_and_is_readable_where_it_lands() {
         board: false,
         id: "kitchen".into(),
         person: "Ann".into(),
+        to: everyone_in_family(),
         saved: true,
         chats: Vec::new(),
+        anyway: std::collections::BTreeSet::new(),
     }));
     let Event::Projects(ProjectEvent::ShareReady { text, .. }) =
         driver.wait(|event| matches!(event, Event::Projects(ProjectEvent::ShareReady { .. })))
@@ -378,8 +388,10 @@ fn a_shared_project_carries_its_words_and_is_readable_where_it_lands() {
         board: false,
         id: "theirs".into(),
         person: "Ann".into(),
+        to: everyone_in_family(),
         saved: false,
         chats: Vec::new(),
+        anyway: std::collections::BTreeSet::new(),
     }));
     let Event::Projects(ProjectEvent::ShareReady { text, .. }) = driver.wait(|event| {
         matches!(
@@ -1024,8 +1036,10 @@ fn a_linked_artifact_reopens_live_without_sharing_its_chat_or_earlier_versions()
         board: false,
         id: "studio".into(),
         person: "Ann".into(),
+        to: everyone_in_family(),
         saved: true,
         chats: Vec::new(),
+        anyway: std::collections::BTreeSet::new(),
     }));
     let Event::Projects(ProjectEvent::ShareReady { text, .. }) = driver.wait(|e| {
         matches!(

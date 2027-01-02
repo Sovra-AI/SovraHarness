@@ -23,6 +23,7 @@ use gpui_kit::{
     WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 use sovra_core::artifacts::ArtifactKind;
+use sovra_core::chat_group::FromGroup;
 use sovra_core::file_index::IndexStatus;
 use sovra_core::projects::SavedRecording;
 use sovra_core::projects::{
@@ -167,6 +168,8 @@ struct ChatRow {
     in_project: bool,
     pinned: bool,
     current: bool,
+    /// What it can hold of a group, looked up for the page that shares it.
+    from: Vec<FromGroup>,
 }
 
 /// A project in the list, without what is in it.
@@ -184,6 +187,7 @@ struct SavedRow {
     kind: ArtifactKind,
     session_id: String,
     updated_at: Timestamp,
+    from: Option<FromGroup>,
 }
 
 /// What one drawing of the page needs from the shared state.
@@ -246,6 +250,11 @@ impl Shown {
                     pinned: thread.pinned,
                     current: state.session_id == thread.id,
                     in_project: assigned.contains(thread.id.as_str()),
+                    from: if panel == Panel::Share {
+                        state.from_groups_in(&thread.id)
+                    } else {
+                        Vec::new()
+                    },
                 })
                 .collect();
             chats.sort_by_key(|chat| std::cmp::Reverse(chat.updated_at));
@@ -311,6 +320,7 @@ impl Shown {
                         kind: artifact.kind,
                         session_id: artifact.source.session_id.clone(),
                         updated_at: artifact.updated_at,
+                        from: artifact.source.from_group(),
                     })
                     .collect()
             } else {
