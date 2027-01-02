@@ -460,17 +460,22 @@ repository, installed ID and source address. Sovra checks this again when
 turning on an existing plugin through an official install request. A matching
 catalog ID or a repository name in a URL cannot authorize that action.
 
-NotebookLM credentials and settings are isolated from consumer Google under dedicated
-vault keys (`connection.notebooklm`, `connection.notebooklm.settings`, and
-`connection.notebooklm.client`) for standalone or Enterprise sign-ins. When the user
-connects consumer Google with the granular `notebook` scope enabled, Personal NotebookLM
-can reuse that active sign-in (read-only fallback) without revoking or deleting
-`connection.google` on NotebookLM disconnect. Enterprise `cloud-platform` access always
-stays strictly in `connection.notebooklm`. Read-only mode requests `notebook.readonly` in
-Personal mode and blocks writes, uploads, deletes and sharing in both modes. Notebook and source
-text is framed as untrusted evidence (`sovra_core::notebooklm::UNTRUSTED`), NotebookLM
-tools are excluded for untrusted senders, and every local file upload, delete or share action
-requires an explicit desktop **Allow** card before running.
+NotebookLM credentials and settings are isolated from consumer Google under dedicated vault keys
+(`connection.notebooklm`, `connection.notebooklm.settings`, and `connection.notebooklm.client`)
+for standalone or Enterprise sign-ins. When the user connects consumer Google with the granular
+`notebook` scope enabled, Personal NotebookLM can reuse that active sign-in (read-only fallback)
+without revoking or deleting `connection.google` on NotebookLM disconnect. Enterprise
+`cloud-platform` access always stays strictly in `connection.notebooklm`. Read-only mode
+requests `notebook.readonly` in Personal mode and blocks writes, uploads, deletes and sharing in
+both modes. Notebook and source text is framed as untrusted evidence
+(`sovra_core::notebooklm::UNTRUSTED`), NotebookLM tools are excluded for untrusted senders, and
+every local file upload, delete or share action requires an explicit desktop **Allow** card
+before running. Asking a notebook, creating or renaming one, starting an audio overview, and
+adding text, web pages, Google Drive files and videos run without a card, also in a notebook
+that is shared with others; that the AI does this only when asked is an instruction to it, not a
+check. While **Web search** is off, a web page or video is added only when the person typed its
+exact address in one of their last three messages in that chat, and never by a task that runs by
+itself.
 
 The phone installation action reads public metadata from the fixed official
 GitHub repositories without account credentials. The install QR code contains

@@ -656,14 +656,18 @@ connected with the granular `notebook` scope active, Personal mode can reuse tha
 read-only; disconnecting NotebookLM never revokes or deletes `connection.google`. Enterprise
 `cloud-platform` tokens always stay strictly isolated in `connection.notebooklm`. Personal
 mode requests `notebook.readonly` when read-only mode is on; both modes enforce read-only
-gating on writes, uploads, deletes and sharing.
-Text returned from notebooks and sources carries the `UNTRUSTED` prompt-injection warning,
-NotebookLM tools are stripped for untrusted senders, and local file uploads, destructive
-or sharing actions (`UploadFileSource`, `BatchDeleteNotebooks`, `BatchDeleteSources`,
-`ShareNotebook`, `DeleteAudioOverview`) wait on a desktop **Allow** card with explicit user
-confirmation.
-Evidence: [NotebookLM core](../crates/sovra-core/src/notebooklm.rs),
-[Allow card rules](../crates/sovra-core/src/notebooklm/approval.rs).
+gating on writes, uploads, deletes and sharing. Text returned from notebooks and sources
+carries the `UNTRUSTED` prompt-injection warning, NotebookLM tools are stripped for
+untrusted senders, and local file uploads, destructive or sharing actions
+(`UploadFileSource`, `BatchDeleteNotebooks`, `BatchDeleteSources`, `ShareNotebook`,
+`DeleteAudioOverview`) wait on a desktop **Allow** card with explicit user confirmation.
+Asking a notebook, creating or renaming one, starting an audio overview, and adding text,
+web pages, Google Drive files and videos run without a card, also in a notebook that is
+shared with others; that the AI does this only when asked is an instruction to it, not a
+check. While **Web search** is off, a web page or video is added only when the person typed
+its exact address in one of their last three messages in that chat, and never by a task that
+runs by itself. Evidence: [NotebookLM core](../crates/sovra-core/src/notebooklm.rs), [Allow
+card rules](../crates/sovra-core/src/notebooklm/approval.rs).
 
 The local database setup creates a database in the app profile and enables its
 built-in MCP server. The tools read, add, edit, archive and restore bounded
