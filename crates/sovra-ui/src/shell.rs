@@ -5195,7 +5195,7 @@ impl Shell {
     }
 
     /// The person's Web search switch, as far as their settings have been read.
-    fn web_lookups(&self, cx: &App) -> sovra_core::WebLookups {
+    pub(crate) fn web_lookups(&self, cx: &App) -> sovra_core::WebLookups {
         let models = &self.models.read(cx).state;
         if models.loaded {
             sovra_core::WebLookups::from_switch(

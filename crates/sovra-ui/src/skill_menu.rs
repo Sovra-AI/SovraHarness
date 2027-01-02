@@ -920,10 +920,12 @@ impl Shell {
                     self.plugins.begin_chrome_install();
                     cx.notify();
                 } else {
+                    let web_search_on = self.web_lookups(cx) != sovra_core::WebLookups::Off;
+                    let request = sovra_core::chrome_helper::browse_request(request, web_search_on);
                     // The words are sent, so they leave the message box.
                     self.clear_composer(window, cx);
                     self.select_tab(NavTab::Chat, cx);
-                    self.send_prompt_text(request, window, cx);
+                    self.send_prompt_text(&request, window, cx);
                 }
             }
             SkillAction::InstallChromePlugin => {
@@ -1586,6 +1588,57 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    /// With web search off Chrome opens only for what the person asks. The shortcut and its
+    /// button are that as much as the word "Chrome", whatever the words after it are.
+    #[gpui_kit::test]
+    fn the_browser_shortcut_and_its_button_ask_for_chrome_also_with_web_search_off(
+        cx: &mut TestAppContext,
+    ) {
+        const WORDS: &str = "opening hours of the library";
+        for on in [true, false] {
+            let (client, commands, _events) = Client::loopback();
+            cx.update(|cx| crate::init(client, cx));
+            let (shell, window) = open(cx, viewport(1280., 820.));
+            for by_button in [false, true] {
+                cx.update_window(window.into(), |_, window, cx| {
+                    let mut preferences = sovra_core::models::ModelPreferences::default();
+                    preferences.agent_settings.web_search_enabled = on;
+                    let loaded = sovra_core::models::ModelEvent::Loaded {
+                        connections: Vec::new(),
+                        preferences,
+                    };
+                    let models = shell.read(cx).models();
+                    models.update(cx, |models, cx| models.apply(&loaded, cx));
+                    if by_button {
+                        shell.update(cx, |shell, cx| {
+                            shell.stop_generating(window, cx);
+                            shell.press_skill_action(SkillAction::BrowseWeb, WORDS, window, cx);
+                        });
+                    } else {
+                        draft(&shell, &format!("/browse-the-web {WORDS}"), window, cx);
+                        shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+                    }
+                })
+                .unwrap();
+                let (prompt, context) = sent(&commands)
+                    .into_iter()
+                    .find_map(|command| match command {
+                        Command::RunPrompt {
+                            prompt, context, ..
+                        } => Some((prompt, context)),
+                        _ => None,
+                    })
+                    .expect("it is sent to the AI");
+                assert!(prompt.ends_with(WORDS), "{prompt}");
+                assert_eq!(prompt == WORDS, on, "{prompt}");
+                assert!(
+                    sovra_core::chrome_helper::may_use_chrome(on, false, context.as_ref()),
+                    "web search on: {on}, by the button: {by_button}"
+                );
+            }
+        }
     }
 
     #[gpui_kit::test]

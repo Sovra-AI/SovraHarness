@@ -251,7 +251,14 @@ impl Shell {
         if !self.nobody_typed_the_draft(cx) && would_lose(&draft, arguments) {
             self.draft_stays = Some(self.state.session_id.clone());
         }
+        // The button says that it looks through a website, and its words are Sovra's own
+        // example. So to press it is to ask for Chrome as much as to type the shortcut.
+        let browses = matches!(action, sovra_core::skills::SkillAction::BrowseWeb);
+        let before = browses.then(|| self.state.typing(true));
         self.run_skill_action(action, arguments, window, cx);
+        if let Some(before) = before {
+            self.state.typing(before);
+        }
         self.draft_stays = None;
     }
 
