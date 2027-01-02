@@ -4878,10 +4878,23 @@ impl CodeView {
                 }])
         };
         let mut field = field.relative().child(self.box_edge(window, cx));
+        // The least the box can be: one line of words over the buttons, with its
+        // own edge and room, or the pill.
+        let least_box = if one_row {
+            t.cockpit.box_min_height
+        } else {
+            t.space.hair
+                + t.space.small
+                + t.space.small
+                + c.composer_line
+                + t.space.compact
+                + c.send_size
+        };
         if !menu_open && !one_row {
             // Shrink only down to the words and Send. A clip here trapped Send
             // under the cap, where scrolling the message box could not reach it.
-            field = field.flex_1().min_h_0();
+            // Under that least it does not shrink: the composer scrolls.
+            field = field.flex_1().min_h(least_box);
         }
         let mut words = div()
             .id("code-draft")
@@ -5041,16 +5054,6 @@ impl CodeView {
             // Room for the box's drag edge, which straddles its top border.
             .pt(t.space.small)
             .pb(t.cockpit.band_pad)
-            .children(
-                snapshot
-                    .goal
-                    .as_ref()
-                    .map(|goal| self.goal_panel(&session.id, goal, cx)),
-            )
-            .children(
-                (!snapshot.inbox.is_empty())
-                    .then(|| Self::inbox_panel(&session.id, &snapshot.inbox, cx)),
-            )
             .children(self.unsent_question(&session.id, &draft, cx))
             .children(slash_menu)
             .children(mention_menu)
@@ -5060,8 +5063,11 @@ impl CodeView {
             .children(goal_choice);
         let mut holder = design::chat_gutters(cx);
         if !menu_open {
-            column = column.flex_1().min_h_0();
-            holder = holder.flex_1().min_h_0();
+            // With a goal or waiting messages over it in a short pane, the box
+            // keeps its least height and the composer scrolls to the rest.
+            let least = least_box + t.space.small + t.cockpit.band_pad;
+            column = column.flex_1().min_h(least);
+            holder = holder.flex_1().min_h(least);
         }
         let focus_draft = draft.clone();
         let restore_bounds = draft_bounds;
@@ -5092,9 +5098,30 @@ impl CodeView {
         .w_full()
         .h(gpui_kit::px(0.))
         .flex_shrink_0();
+        // The goal and the messages that wait stand in the same column, in a
+        // box of their own that keeps its height: the box under them gives way
+        // to the room there is, and what does not fit is scrolled to.
+        let goal = snapshot
+            .goal
+            .as_ref()
+            .map(|goal| self.goal_panel(&session.id, goal, cx));
+        let waiting = (!snapshot.inbox.is_empty())
+            .then(|| Self::inbox_panel(&session.id, &snapshot.inbox, cx));
+        let over = (goal.is_some() || waiting.is_some()).then(|| {
+            design::chat_gutters(cx).flex_shrink_0().child(
+                design::chat_frame(cx)
+                    .flex()
+                    .flex_col()
+                    .gap(t.space.small)
+                    .pt(t.space.small)
+                    .children(goal)
+                    .children(waiting),
+            )
+        });
         // No band and no line over it: the box stands on the page, as drawn.
         composer
             .child(restore_focus)
+            .children(over)
             .child(holder.child(column))
             .into_any_element()
     }

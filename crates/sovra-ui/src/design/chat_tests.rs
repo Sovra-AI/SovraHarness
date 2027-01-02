@@ -314,7 +314,7 @@ fn a_reply_has_its_round_mark_beside_its_first_line_under_a_one_line_caption(
             cap.label(),
             Some("Claude · Opus · checkout-validation · 2 min ago")
         );
-        assert_eq!(cap.role(), Some(Role::Note));
+        assert_eq!(cap.role(), Some(Role::Caption));
         // The mark stands under the caption's line, and the words start 40 in.
         assert!(
             close(round.top() - cap.bounds().top(), drawn(16., window)),

@@ -294,7 +294,8 @@ pub(crate) fn line_about_a_run(
     // One quiet line under the replies, which names its workflow in its own
     // words. The line does not keep whether its run ended well, so it has the
     // plain mark and never a tick.
-    design::event_row(
+    let t = design::tokens(cx);
+    let line = design::event_row(
         ("workflow-line", index),
         design::RoundMark::Quiet,
         words.clone(),
@@ -302,18 +303,30 @@ pub(crate) fn line_about_a_run(
     )
     .role(gpui_kit::Role::Article)
     .aria_label(format!("{MARK}: {words}"))
-    .children(to_open.map(|(workflow, run)| {
-        div().flex_shrink_0().child(
-            design::text_button(("workflow-line-open", index), "Show the run", cx)
-                .mx_0()
-                .accessibility_label(format!("Show the run of {}", in_quotes(&about.title)))
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.open_run(workflow.clone(), run.clone(), false, cx);
-                }))
-                .map(design::in_sight),
-        )
-    }))
-    .into_any_element()
+    // The words keep a readable width: where the way to the run has no room
+    // beside them (a narrow pane, large text) it goes to the next line.
+    .flex_1()
+    .min_w(t.layout.card_min_width)
+    .max_w_full();
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .gap_x(t.space.small)
+        .child(line)
+        .children(to_open.map(|(workflow, run)| {
+            div().flex_shrink_0().ml_auto().child(
+                design::text_button(("workflow-line-open", index), "Show the run", cx)
+                    .mx_0()
+                    .accessibility_label(format!("Show the run of {}", in_quotes(&about.title)))
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.open_run(workflow.clone(), run.clone(), false, cx);
+                    }))
+                    .map(design::in_sight),
+            )
+        }))
+        .into_any_element()
 }
 
 /// A workflow on Skills: what it does in the words of its own page, and **Run**.

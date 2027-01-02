@@ -718,7 +718,7 @@ impl TrainingView {
             .filter(|talk| talk.model == id);
         let busy = self.pending || talk.is_some_and(Talk::busy);
         // Each new turn and the reply being written are the last lines.
-        let mut transcript = self
+        let transcript = self
             .talk_end
             .attach(
                 v_flex()
@@ -731,6 +731,9 @@ impl TrainingView {
             .min_w_0()
             .max_h(t.training.sample_max_height)
             .overflow_y_scroll();
+        // The rows keep room above and below themselves. Inside one column
+        // that room is part of what scrolls, so the end is the end.
+        let mut lines = v_flex().w_full().min_w_0();
         // A narrow card has no room for a column of marks: there the small
         // mark stands in the caption's line and the words take the width.
         let compact = self.compact();
@@ -789,7 +792,7 @@ impl TrainingView {
                                 .flex_shrink_0()
                         }
                     };
-                    transcript = transcript.child(turn);
+                    lines = lines.child(turn);
                 }
                 if talk.compare {
                     let original = match &talk.original {
@@ -821,7 +824,7 @@ impl TrainingView {
                     } else {
                         design::reply_row(mark, caption, words, cx)
                     };
-                    transcript = transcript.child(
+                    lines = lines.child(
                         row.id("tune-talk-original")
                             .test_support()
                             .role(Role::Status)
@@ -831,13 +834,14 @@ impl TrainingView {
                 }
             }
             _ => {
-                transcript = transcript.child(parts::labelled_caption(
+                lines = lines.child(parts::labelled_caption(
                     "tune-talk-empty",
                     "Ask it something about the text it learned from. Replies are written on this computer, so they take a few seconds.",
                     cx,
                 ));
             }
         }
+        let transcript = transcript.child(lines);
         let replying = talk.is_some_and(Talk::busy);
         let ready = !busy && !self.talk_input.read(cx).value().trim().is_empty();
         // The drawing's message box: who the words go to, the words, and the

@@ -141,16 +141,42 @@ fn the_conversation_is_the_drawings_column_with_one_caption_a_request(cx: &mut T
                     "28 at both sides at {at}: {column:?} in {pane:?}"
                 );
                 // One mark and one caption for the request, over its first reply.
-                let captions = (0..8usize)
-                    .filter(|index| window.try_find(("code-reply-caption", *index)).is_some())
-                    .count();
-                let replies = (0..8usize)
-                    .filter(|index| window.try_find(("code-reply-text", *index)).is_some())
-                    .count();
+                // The list draws only the rows near what is in view, so the
+                // whole conversation is read from its start to its end.
+                let mut seen = std::collections::BTreeSet::new();
+                window.scroll(
+                    "code-workspace-scroll",
+                    ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+                    cx,
+                );
+                for _ in 0..80 {
+                    window.render_frame(cx);
+                    for index in 0..8usize {
+                        for id in ["code-reply-caption", "code-reply-text"] {
+                            if window.try_find((id, index)).is_some() {
+                                seen.insert((id, index));
+                            }
+                        }
+                    }
+                    window.scroll(
+                        "code-workspace-scroll",
+                        ScrollDelta::Pixels(point(px(0.), -pane.size.height / 2.)),
+                        cx,
+                    );
+                }
+                window.render_frame(cx);
+                let count = |id: &str| seen.iter().filter(|(seen, _)| *seen == id).count();
+                let captions = count("code-reply-caption");
+                let replies = count("code-reply-text");
                 assert_eq!(
                     (replies, captions),
                     (2, 1),
                     "two replies under one caption at {at}"
+                );
+                window.scroll(
+                    "code-workspace-scroll",
+                    ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+                    cx,
                 );
                 reveal(
                     window,
@@ -173,6 +199,11 @@ fn the_conversation_is_the_drawings_column_with_one_caption_a_request(cx: &mut T
                     "Sovra's own helper keeps the logo at {at}"
                 );
                 // A reply's words keep the reading measure and start past the mark.
+                window.scroll(
+                    "code-workspace-scroll",
+                    ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+                    cx,
+                );
                 reveal(
                     window,
                     "code-workspace-scroll",
@@ -200,6 +231,13 @@ fn the_conversation_is_the_drawings_column_with_one_caption_a_request(cx: &mut T
                     "a later part starts at the same edge at {at}: {later:?} vs {words:?}"
                 );
                 // The person's own words: a bubble at the far side, at most 560.
+                // They are the first row, above what was just read, and the
+                // list draws only the rows near what is in view.
+                window.scroll(
+                    "code-workspace-scroll",
+                    ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+                    cx,
+                );
                 reveal(
                     window,
                     "code-workspace-scroll",
@@ -228,6 +266,24 @@ fn the_conversation_is_the_drawings_column_with_one_caption_a_request(cx: &mut T
                     "the words are inside the bubble at {at}: {said:?} in {bubble:?}"
                 );
                 // Two steps in a row stand on one rail: the same edge, 5 apart.
+                // The steps are near the end of a long conversation, and the
+                // list draws only the rows near what is in view.
+                window.scroll(
+                    "code-workspace-scroll",
+                    ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
+                    cx,
+                );
+                for _ in 0..400 {
+                    window.render_frame(cx);
+                    if window.try_find(step_id("look-2")).is_some() {
+                        break;
+                    }
+                    window.scroll(
+                        "code-workspace-scroll",
+                        ScrollDelta::Pixels(point(px(0.), px(32.))),
+                        cx,
+                    );
+                }
                 reveal(window, "code-workspace-scroll", step_id("look-2"), cx);
                 let (first, second) = (
                     window.find(step_id("look-1")).bounds(),

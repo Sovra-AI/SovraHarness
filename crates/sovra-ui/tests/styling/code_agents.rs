@@ -596,8 +596,8 @@ fn the_message_box_is_dragged_taller_and_keeps_its_size(cx: &mut TestAppContext)
     });
     assert_eq!(
         saved,
-        Some(Some(7)),
-        "five more lines of 20 pixels than the two it had"
+        Some(Some(6)),
+        "five more lines of 20 pixels than the one line the box rests at"
     );
     desk.draw(cx, |window, cx| {
         window.render_frame(cx);

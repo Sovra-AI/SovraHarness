@@ -809,8 +809,19 @@ fn wide_windows_keep_a_centred_readable_column(cx: &mut TestAppContext) {
             .column_width
             .to_pixels(window.rem_size());
         assert!(composer.size.width <= cap, "{composer:?} exceeds {cap:?}");
-        let left = composer.left() - main.left();
-        let right = main.right() - composer.right();
+        // The words stand after the chip inside the pill, so the pill is what
+        // is centred, at the drawing's frame.
+        let bar = window.find("sovra-composer-bar").bounds();
+        let frame = design::tokens(cx)
+            .cockpit
+            .column_width
+            .to_pixels(window.rem_size());
+        assert!(
+            bar.size.width <= frame + px(2.),
+            "{bar:?} exceeds {frame:?}"
+        );
+        let left = bar.left() - main.left();
+        let right = main.right() - bar.right();
         assert!(
             (left - right).abs() < px(80.),
             "column is centred: {left:?} vs {right:?}"

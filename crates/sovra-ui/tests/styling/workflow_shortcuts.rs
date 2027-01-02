@@ -1135,9 +1135,15 @@ fn a_line_of_the_menu_shows_the_title_before_the_shortcut(cx: &mut TestAppContex
                     let title = window.find(("skill-command-title", index)).bounds();
                     let name = window.find(("skill-command-name", index)).bounds();
                     if whole.len() == index {
-                        // The widest window has room for all of it, on one line.
+                        // The widest window shows the title whole.
                         whole.push(title.size);
-                        assert!((name.top() - title.top()).abs() < px(8.), "{at}");
+                        // The menu is the drawing's panel, at most 380 wide. So
+                        // the shortcut stands beside the title, or under a
+                        // title that is whole on its one line.
+                        let beside = (name.top() - title.top()).abs() < px(8.);
+                        let under = name.top() >= title.bottom() - px(1.)
+                            && title.size.height < name.size.height * 1.5;
+                        assert!(beside || under, "{at}: {name:?} and {title:?}");
                     }
                     let full = whole[index];
                     let wraps = title.size.height > full.height * 1.5;

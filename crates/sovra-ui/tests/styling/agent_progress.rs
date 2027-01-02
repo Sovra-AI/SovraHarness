@@ -234,6 +234,22 @@ fn a_step_that_did_not_work_is_said_on_the_first_line(cx: &mut TestAppContext) {
                         "it goes on in the next line: {line:?}"
                     );
                 }
+                // What did not work now has a line of its own under the fold,
+                // so in a short window the fold can be above what is in view.
+                for _ in 0..20 {
+                    let toggle = window.find(("work-log-toggle", 0_usize));
+                    if toggle.visible() {
+                        break;
+                    }
+                    let pane = window.find("chat-scroll-area").bounds();
+                    let by = pane.center().y - toggle.bounds().center().y;
+                    window.scroll(
+                        "chat-scroll-area",
+                        gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), by)),
+                        cx,
+                    );
+                    window.render_frame(cx);
+                }
                 window.click(("work-log-toggle", 0_usize), cx);
             })
             .unwrap();

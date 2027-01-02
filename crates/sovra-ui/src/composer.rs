@@ -368,7 +368,8 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                         })
                         .w_full()
                         .min_w_0()
-                        .py(t.space.compact)
+                        // The pill's own inset is the room above and below
+                        // the words, so one line makes the drawing's 52.
                         .gap(t.space.hair)
                         .child(
                             Textarea::new(composer_input)

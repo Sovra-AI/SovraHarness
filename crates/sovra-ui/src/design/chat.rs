@@ -261,7 +261,9 @@ pub fn caption_words(lead: &str, rest: &str) -> SharedString {
 
 /// The caption over a message (lines 253-254): `lead` in semibold ("name ·
 /// model"), then `rest` ("place · time") in the muted colour, 11.5, on one
-/// line that is cut at its end. It is a note that reads as the whole line.
+/// line that is cut at its end. It reads as the whole line, with the role of
+/// a caption. It is not a note: a paired phone reads the notes of a
+/// conversation as lines of it, and a caption is not one.
 /// Controls added as children stand after the words (read aloud).
 pub fn caption(
     id: impl Into<ElementId>,
@@ -279,7 +281,7 @@ pub fn caption(
     caption_line(cx)
         .id(id)
         .test_support()
-        .role(Role::Note)
+        .role(Role::Caption)
         .aria_label(says.clone())
         .child(
             div()
