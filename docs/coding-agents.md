@@ -12,7 +12,9 @@ Already running a helper in a terminal? [Find it in your project](#agents-in-oth
 ## Using it
 
 1. **New session** (⌘⇧N, or Ctrl+Shift+N). Say what it should do, pick who does the
-   work, and press **Start**. Check the project before you start. Choosing a different
+   work, and press **Start**. The box you write in is one rounded pill with a **New
+   session** mark at its start and a round arrow at its end; the arrow is **Start**
+   too, and lights up once nothing is missing. Check the project before you start. Choosing a different
    project fills in its last session’s helper and permission setting. **Another folder…**
    starts with **Sovra** and **Ask first**. You can change both here.
    Claude, Codex, Grok, OpenCode and Antigravity start in
@@ -687,7 +689,9 @@ Choose **Live panes** for side-by-side controls for helpers started in Sovra.
   sits in the middle of the page. **Ready for a task** means you can type in
   the box or choose **Explain project** or **Review changes** to fill it with
   an example. The examples only appear when the box is empty. Edit the message
-  and press **Send** when you want the agent to start.
+  and press the round arrow (**Send**) when you want the agent to start. A single
+  pane is as wide as a conversation is read at, and its replies are no wider than
+  prose is comfortable to read.
 - **Details** shows the working folder, the project folder if it differs,
   permissions and the model. As the agent works, look here for its first request,
   the current step in its plan and up to three files it changed. Select the
@@ -723,7 +727,9 @@ Choose **Live panes** for side-by-side controls for helpers started in Sovra.
   medium-sized window the list at the left steps aside while the page is in front,
   so two panes fit; Ctrl+Shift+J (⌘⇧J) shows it again. In a small window, or at a
   large text size, the panes fold into a list with one of them open; press a row to
-  open that one in its place.
+  open that one in its place. A folded row is one line: the program's round mark
+  with the ring of its state, its number and name, what it is doing in words, and
+  when it last did something; where it works is the line under it.
 - **Your own terminals stand beside the sessions.** **Terminal** at the foot of a
   session's pane opens your own command line in that session's folder, as a pane of its
   own straight after it: a development server, a log or a test watcher runs there
@@ -738,7 +744,17 @@ Choose **Live panes** for side-by-side controls for helpers started in Sovra.
   model (*Sovra · Claude Haiku 5.5*, *Grok · Grok 4*; the list at the left says the
   same), the project and branch, and its state in words: **Needs you**, **Couldn't finish**,
   **Finished**, **Working**, **Idle** or **Ready for a task**. Below that is what the agent wrote and
-  did, newest last. It is plain text: you can scroll it, select it and copy it. It
+  did, newest last, drawn as a chat. A reply stands under the program's round mark
+  and a small line with its number, name and model; several replies in a row share
+  one. What you told it is a bubble at the right under **You to** and its name; a
+  message from another session stays at the left and says who wrote it. Steps that
+  are over fold into one line, such as **Took 11 steps · last: Ran npm test**; press
+  it to read them in place, and press again to fold them. A run in which a step
+  failed has a red mark and says how many failed. A step that is still running, or
+  that waits for you, stands alone so you see it. What Sovra notes has a small round
+  mark before it, a red one for a problem. A message you sent while it works shows
+  at the end as a bubble with a dashed edge under **Waiting: it reads this when it
+  finishes**. You can scroll all of it, select it and copy it. It
   scrolls inside the pane, so a long conversation never makes a pane taller. It
   follows the newest line unless you scrolled up to read. A pane holds the newest
   40 entries and says how many earlier ones there are; long ones are shortened.
@@ -787,8 +803,12 @@ Choose **Live panes** for side-by-side controls for helpers started in Sovra.
 - **Answering from the list at the left.** A short step or question is written out
   under its row with its buttons. A longer one, or one that changes files, has
   **See what it asks** instead, which goes to the session's pane.
-- **Writing in any session.** Each pane has its own message box. Press Enter
-  or **Send** without opening the full conversation. A working agent
+- **Writing in any session.** Each pane has its own message box: one rounded
+  pill with a mark that says who the words are for (**To #3 Fix the login page**,
+  or the number alone where panes stand side by side), the words, and a round
+  arrow that is **Send**. In a narrow pane or at a large text size the words and
+  the arrow go under the mark, inside the same pill. Press Enter
+  or the arrow without opening the full conversation. A working agent
   reads the message when its current step ends, and the pane says how many
   messages are waiting (at most 20). What you typed is the same draft the agent's
   own conversation shows, so opening it loses nothing. The box in a pane grows to
@@ -1223,7 +1243,9 @@ to open the panel with a draft. The older `/tell-agents` shortcut still
 works. You can also choose **Message several coding sessions** in **Skills**.
 You review the message and recipients before anything is sent.
 
-1. Write a plain text message. Enter adds a new line. Commands starting with
+1. Write a plain text message in the pill at the top. The mark at its start says
+   who gets it: **No sessions chosen yet**, the one session by its name, or how
+   many. Enter adds a new line. Commands starting with
    `/` or `!` belong in a single session. If you enter one here, **Send** stays
    disabled and the panel explains where to type it.
 2. Choose the sessions. None are selected by default. Each row shows a
@@ -1345,6 +1367,17 @@ programs. The receiver sees who wrote, in words that say it is **not** you and
   times. Two agents cannot keep each other busy all night.
 
 ### The message box
+
+In an open session the box rests as one rounded line: **+** to attach pictures or
+files, a chip that says how much the helper asks (press it, or Shift+Tab, to change
+it), your words, what does the coding, and the round arrow that sends. Round
+buttons for **Undo** and **Redo** join them when there is something to undo or bring
+back, and **Stop** stands beside the arrow while the helper works. The box grows as
+you write. Once your words have a line break, something is attached, a list is
+open, you dragged the box taller, or the window is narrow, the words stand over the
+buttons in two rows. The goal is one quiet line over the box, and a message that
+waits shows there as your own bubble with a dashed edge, a line that says when it
+goes in, and **Send now** and a remove button beside it.
 
 Drag its top edge, or focus the edge and press the arrow keys. Double-click the
 edge (or press Home) to let it follow its text again. The size is kept for every

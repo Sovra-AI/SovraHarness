@@ -136,8 +136,11 @@ impl CodeView {
             .flex_shrink_0()
             .gap(t.space.small)
             .py(t.space.small)
-            .child(
-                caption(heading, cx)
+            // At the edge a reply's words start at, as every quiet line of a
+            // single pane.
+            .child(talk_rows::quiet(
+                Room::Wide,
+                talk_rows::quiet_words(heading, cx)
                     .id(SharedString::from(format!(
                         "code-agent-tail-empty-{}",
                         row.id
@@ -145,9 +148,10 @@ impl CodeView {
                     .test_support()
                     .role(Role::Status)
                     .aria_label(heading),
-            );
+                cx,
+            ));
         if !has_draft {
-            let mut examples = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
+            let mut examples = h_flex().flex_1().min_w_0().flex_wrap().gap(t.space.small);
             for (key, name, text) in [
                 (
                     "explain",
@@ -174,7 +178,7 @@ impl CodeView {
                         })),
                 );
             }
-            body = body.child(examples);
+            body = body.child(talk_rows::quiet(Room::Wide, examples, cx));
         }
         body.into_any_element()
     }

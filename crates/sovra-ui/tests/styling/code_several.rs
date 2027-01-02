@@ -1069,3 +1069,81 @@ fn a_card_says_what_its_agent_is_changing_and_who_else_has_that_file(cx: &mut Te
         settle(cx);
     }
 }
+
+/// The words are written in the drawing's pill, whose chip says who gets them;
+/// **Send** stays the last step, under the sessions and what is said of them.
+#[gpui_kit::test]
+fn the_box_is_the_pill_that_says_who_gets_the_words_at_every_size(cx: &mut TestAppContext) {
+    for at in SIZES {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let desk = five(cx, at);
+            cx.update(|cx| Theme::change(mode, None, cx));
+            desk.draw(cx, |window, cx| {
+                open_panel(window, cx);
+                on_page(window, "code-tell-to", cx);
+                assert_eq!(
+                    label(window, "code-tell-to"),
+                    "No sessions chosen yet",
+                    "at {at:?}"
+                );
+                on_page(window, "code-tell-agent-one", cx);
+                window.click("code-tell-agent-one", cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    label(window, "code-tell-to"),
+                    "To #1 Fix the login page",
+                    "one session is said by its name at {at:?}"
+                );
+                on_page(window, "code-tell-agent-two", cx);
+                window.click("code-tell-agent-two", cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    label(window, "code-tell-to"),
+                    "To 2 sessions",
+                    "the count is read beside the words at {at:?}"
+                );
+                let rem = window.rem_size();
+                let panel = window.find("code-tell").bounds();
+                let pill = window.find("code-tell-box").bounds();
+                let chip = window.find("code-tell-to").bounds();
+                let field = window.find("code-tell-message").bounds();
+                let send = window.find("code-tell-send").bounds();
+                let last = window.find("code-tell-agent-five").bounds();
+                assert!(
+                    panel.size.width <= rem * 53.75 + px(1.),
+                    "the panel is no wider than the 860 column at {at:?}: {panel:?}"
+                );
+                assert!(
+                    pill.left() >= panel.left() && pill.right() <= panel.right() + px(1.),
+                    "the pill is in the panel at {at:?}: {pill:?} in {panel:?}"
+                );
+                for (name, part) in [("chip", chip), ("field", field)] {
+                    assert!(
+                        part.left() >= pill.left() - px(1.)
+                            && part.right() <= pill.right() + px(1.)
+                            && part.top() >= pill.top() - px(1.)
+                            && part.bottom() <= pill.bottom() + px(1.),
+                        "the {name} is inside the pill at {at:?}: {part:?} in {pill:?}"
+                    );
+                }
+                assert!(
+                    field.size.width >= rem * 5.,
+                    "there is room to type at {at:?}: {field:?}"
+                );
+                assert!(
+                    send.top() >= last.bottom() - px(1.),
+                    "Send comes after the list of sessions at {at:?}: {send:?} vs {last:?}"
+                );
+                assert!(
+                    send.left() >= panel.left()
+                        && send.right() <= panel.right() + px(1.)
+                        && send.bottom() <= panel.bottom() + px(1.),
+                    "Send is inside the panel at {at:?}: {send:?} in {panel:?}"
+                );
+            });
+            cx.update_window(desk.window, |_, window, _| window.remove_window())
+                .expect("the window is open");
+            settle(cx);
+        }
+    }
+}

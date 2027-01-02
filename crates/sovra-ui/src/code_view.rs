@@ -22,6 +22,7 @@ mod review;
 mod rows;
 mod session_list;
 mod several;
+mod talk_rows;
 mod terminal_agents;
 mod transcript;
 pub(crate) mod unfinished;

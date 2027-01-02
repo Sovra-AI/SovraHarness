@@ -81,7 +81,9 @@ impl Several {
             message: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .placeholder("The address field is now called “street”…")
-                    .auto_grow(2, 8)
+                    // One line at rest, so the pill it stands in is as high as
+                    // the drawing's.
+                    .auto_grow(1, 8)
             }),
             project: None,
             choices: BTreeMap::new(),
@@ -397,6 +399,35 @@ impl CodeView {
         let missing = feature::check(&ids, &typed).err();
         let warnings = feature::warnings(chosen.iter().copied());
         let send_label = feature::send_label(chosen.len());
+        // Who gets the words, beside them: how many sessions, the one by its
+        // name, or that none is chosen yet.
+        let to = match chosen.as_slice() {
+            // Quiet, not a problem: the panel opens like this.
+            [] => design::message_chip(
+                "code-tell-to",
+                design::ChipKind::To,
+                None,
+                "No sessions chosen yet",
+                cx,
+            ),
+            [one] => design::message_chip(
+                "code-tell-to",
+                design::ChipKind::To,
+                Some("To"),
+                match one.number {
+                    Some(number) => format!("#{number} {}", one.title),
+                    None => one.title.clone(),
+                },
+                cx,
+            ),
+            many => design::message_chip(
+                "code-tell-to",
+                design::ChipKind::To,
+                Some("To"),
+                format!("{} sessions", many.len()),
+                cx,
+            ),
+        };
         let explained = "Each session reads this as a message from you, and still asks before a step exactly as it did before. Plain words only: a / or ! command belongs in one session's own box. What is typed or attached in a session's own box stays there.";
         let mut panel = v_flex()
             .id("code-tell")
@@ -408,7 +439,8 @@ impl CodeView {
                 view.close_several(window, cx);
             }))
             .w_full()
-            .max_w(t.layout.reading_width)
+            // The drawing's column.
+            .max_w(t.cockpit.column_width)
             .min_w_0()
             .flex_shrink_0()
             .gap(t.space.small)
@@ -432,26 +464,34 @@ impl CodeView {
                     .role(Role::Note)
                     .aria_label(explained),
             )
-            .child(
+            .child(talk_rows::pill(
+                "code-tell-box",
+                self.several
+                    .message
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window),
+                to,
                 div()
                     .id("code-tell-message")
                     .test_support()
                     .w_full()
                     .min_w_0()
-                    .px(t.space.medium)
-                    .py(t.space.small)
-                    .bg(t.chat.composer_background)
-                    .rounded(t.chat.composer_radius)
-                    .border_1()
-                    .border_color(cx.theme().input)
                     .child(
                         Textarea::new(&self.several.message)
                             .aria_label("What the sessions should know")
+                            // The pill is the box: the words have no edge of
+                            // their own.
                             .appearance(false)
                             .bordered(false)
                             .w_full(),
                     ),
-            );
+                // Sending is the last step, under the sessions and what is
+                // said about them: the words are written first, then who gets
+                // them is ticked and read.
+                None,
+                cx,
+            ));
         if listed.projects.len() > 1 {
             let mut choice = h_flex()
                 .w_full()
