@@ -301,8 +301,12 @@ see [the memory contract](memory-capture-and-recall.md#how-withdrawal-blocks-rec
 
 **People** lists everyone you can write to. Search by name, number or app, and
 choose somebody to open them: beside the list in a wide window, in its place in a
-narrow one. Write a message and choose **Message on WhatsApp**. You read it once
-more before it goes, and nothing is sent until you press **Send**. What you write
+narrow one. The message box names who it is for in a chip (**To** and the
+name, with the number when there are several; above the box in a narrow pane).
+Write a message and press the round arrow, **Message on WhatsApp**. You read it
+once more before it goes, and nothing is sent until you press **Send**. Pressed
+with an empty box, the arrow says **Write a message first.** Enter starts a new
+line. What you write
 stays with that person, marked **Not sent yet** in the list, until you send it.
 
 People come in from your phone once [WhatsApp](communications.md) is connected.

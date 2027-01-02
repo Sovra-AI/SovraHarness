@@ -78,6 +78,14 @@ pub(crate) struct TrainingView {
     _subscriptions: Vec<Subscription>,
 }
 
+/// Where the keyboard is, as far as the box to talk in is concerned.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Keys {
+    #[default]
+    Elsewhere,
+    InTalkBox,
+}
+
 /// What the Teach a real AI model section remembers between frames.
 #[derive(Default)]
 struct TuneUi {
@@ -87,6 +95,8 @@ struct TuneUi {
     compare: bool,
     /// The message was sent: empty the box on the next frame.
     clear_talk: bool,
+    /// Whether the box to talk in has the keyboard, so its pill shows the focus edge.
+    talk_keys: Keys,
     /// The model whose Remove download asks for a second press.
     confirm_remove: Option<ModelKey>,
     /// "Start over" on a paused teaching run asks for a second press.
@@ -205,9 +215,17 @@ impl TrainingView {
         subscriptions.push(cx.subscribe_in(
             &talk_input,
             window,
-            |view, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    view.send_talk(cx);
+            |view, _, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter { .. } => view.send_talk(cx),
+                // The round arrow turns ready as soon as there are words.
+                InputEvent::Change => cx.notify(),
+                InputEvent::Focus | InputEvent::Blur => {
+                    view.tune.talk_keys = if matches!(event, InputEvent::Focus) {
+                        Keys::InTalkBox
+                    } else {
+                        Keys::Elsewhere
+                    };
+                    cx.notify();
                 }
             },
         ));

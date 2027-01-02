@@ -209,14 +209,148 @@ impl ModelsView {
             .test_support()
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
-            .p(t.space.medium)
-            .sovra_surface(Surface::Matte, cx)
-            .child(
-                Input::new(&self.groups_form.share)
-                    .id("groups-share-input")
-                    .aria_label("Write a note to share with your group"),
+            .gap(t.space.small);
+        // The drawing's message box: who sees the note as a chip to press, the
+        // words, the paperclip and the round arrow, in one glass pill.
+        let chip = design::message_chip_button(
+            "groups-audience-toggle",
+            design::ChipKind::To,
+            Some("To"),
+            aud_label.clone(),
+            audience_open,
+            cx,
+        )
+        .toggled(audience_open)
+        .accessibility_label(format!("Choose audience (currently {aud_label})"))
+        .tooltip("Choose who sees this note")
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.groups_form.audience_open = !view.groups_form.audience_open;
+            cx.notify();
+        }));
+        let attach = design::round_fill_button(
+            "groups-attach-file",
+            gpui_kit::assets::IconName::Paperclip,
+            t.cockpit.chip_height,
+            "Attach a file to share with your group",
+            cx,
+        )
+        .on_click(cx.listener(|view, _, _, cx| {
+            let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Choose a file to share".into()),
+            });
+            let entity = cx.entity().downgrade();
+            cx.spawn(async move |_, cx| {
+                if let Ok(Ok(Some(mut chosen))) = paths.await
+                    && let Some(first) = chosen.pop()
+                {
+                    let path = first.to_string_lossy().into_owned();
+                    let _ = entity.update(cx, |view, cx| {
+                        view.groups_form.pending_file_path = Some(path);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+            let _ = view;
+        }));
+        // The arrow cannot say it is busy: its name does, and the line under
+        // the box says "Sharing…" in words.
+        let share_name = if sending { "Sharing…" } else { "Share" };
+        let share = design::send_button("groups-share", can_send, cx)
+            .accessibility_label(share_name)
+            .tooltip(share_name)
+            .on_click(cx.listener(|view, _, _, cx| {
+                if view.groups_form.pending_share_request.is_some()
+                    || view.groups_form.note_sending.is_some()
+                {
+                    return;
+                }
+                let caption_or_text = value(&view.groups_form.share, cx);
+                let space = view.current_space();
+                if let Some(path) = view.groups_form.pending_file_path.clone() {
+                    let file_name = std::path::Path::new(&path)
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("file")
+                        .to_owned();
+                    let req = view.groups_form.alloc_request_id();
+                    let cmd = GroupCommand::ShareFile {
+                        path,
+                        file_name,
+                        mime_type: "application/octet-stream".into(),
+                        caption: caption_or_text,
+                        space,
+                        request_id: Some(req),
+                    };
+                    if sent(cmd, cx) {
+                        view.groups_form.pending_share_request = Some(req);
+                        view.groups_form.share_toast = None;
+                    }
+                    cx.notify();
+                    return;
+                }
+                if check_share(&caption_or_text, &[]).is_err() {
+                    return;
+                }
+                let command = match view.groups_form.share_department {
+                    Some(department) => GroupCommand::ShareInDepartment {
+                        department,
+                        text: caption_or_text.clone(),
+                        about: Vec::new(),
+                    },
+                    None => GroupCommand::Share {
+                        text: caption_or_text.clone(),
+                        about: Vec::new(),
+                        with: view.groups_form.share_with,
+                    },
+                };
+                if sent(command, cx) {
+                    let existing = view
+                        .groups
+                        .knowledge
+                        .iter()
+                        .filter(|d| Some(d.author) == view.groups.this_computer)
+                        .map(|d| d.id)
+                        .collect();
+                    view.groups_form.note_sending = Some((caption_or_text, existing));
+                    view.groups_form.note_status = Some("Sharing…".into());
+                    view.groups_form.share_toast = None;
+                }
+                cx.notify();
+            }));
+        // A narrow column has no room for the audience beside the words: there
+        // the chip stands above the box.
+        let chip_above = self.groups_form.width_class == design::WidthClass::Compact;
+        let mut pill =
+            design::message_pill("groups-composer-pill", self.groups_form.share_focused, cx);
+        if chip_above {
+            card = card.child(h_flex().w_full().min_w_0().child(chip));
+        } else {
+            // The audience gives way at half the box, so the words keep room.
+            pill = pill.child(
+                h_flex()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .max_w(gpui_kit::relative(0.5))
+                    .child(chip),
             );
+        }
+        card = card.child(
+            pill.child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.groups_form.share)
+                        .id("groups-share-input")
+                        .aria_label("Write a note to share with your group")
+                        .appearance(false)
+                        .bordered(false),
+                ),
+            )
+            .child(attach)
+            .child(share),
+        );
 
         if let Some(path) = &file_pending {
             let name = std::path::Path::new(path)
@@ -285,132 +419,6 @@ impl ModelsView {
             );
         }
 
-        card = card.child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(t.space.small)
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap(t.space.compact)
-                        .child(
-                            design::button("groups-attach-file", "Attach File", cx)
-                                .small()
-                                .ghost()
-                                .accessibility_label("Attach a file to share with your group")
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-                                        files: true,
-                                        directories: false,
-                                        multiple: false,
-                                        prompt: Some("Choose a file to share".into()),
-                                    });
-                                    let entity = cx.entity().downgrade();
-                                    cx.spawn(async move |_, cx| {
-                                        if let Ok(Ok(Some(mut chosen))) = paths.await
-                                            && let Some(first) = chosen.pop()
-                                        {
-                                            let path = first.to_string_lossy().into_owned();
-                                            let _ = entity.update(cx, |view, cx| {
-                                                view.groups_form.pending_file_path = Some(path);
-                                                cx.notify();
-                                            });
-                                        }
-                                    })
-                                    .detach();
-                                    let _ = view;
-                                })),
-                        )
-                        .child(
-                            design::button(
-                                "groups-audience-toggle",
-                                format!("To: {aud_label} ▾"),
-                                cx,
-                            )
-                            .small()
-                            .min_w_0()
-                            .selected(audience_open)
-                            .toggled(audience_open)
-                            .accessibility_label(format!("Choose audience (currently {aud_label})"))
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.groups_form.audience_open = !view.groups_form.audience_open;
-                                cx.notify();
-                            })),
-                        ),
-                )
-                .child(
-                    design::primary_button(
-                        "groups-share",
-                        if sending { "Sharing…" } else { "Share" },
-                        cx,
-                    )
-                    .small()
-                    .disabled(!can_send)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        if view.groups_form.pending_share_request.is_some()
-                            || view.groups_form.note_sending.is_some()
-                        {
-                            return;
-                        }
-                        let caption_or_text = value(&view.groups_form.share, cx);
-                        let space = view.current_space();
-                        if let Some(path) = view.groups_form.pending_file_path.clone() {
-                            let file_name = std::path::Path::new(&path)
-                                .file_name()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or("file")
-                                .to_owned();
-                            let req = view.groups_form.alloc_request_id();
-                            let cmd = GroupCommand::ShareFile {
-                                path,
-                                file_name,
-                                mime_type: "application/octet-stream".into(),
-                                caption: caption_or_text,
-                                space,
-                                request_id: Some(req),
-                            };
-                            if sent(cmd, cx) {
-                                view.groups_form.pending_share_request = Some(req);
-                                view.groups_form.share_toast = None;
-                            }
-                            cx.notify();
-                            return;
-                        }
-                        if check_share(&caption_or_text, &[]).is_err() {
-                            return;
-                        }
-                        let command = match view.groups_form.share_department {
-                            Some(department) => GroupCommand::ShareInDepartment {
-                                department,
-                                text: caption_or_text.clone(),
-                                about: Vec::new(),
-                            },
-                            None => GroupCommand::Share {
-                                text: caption_or_text.clone(),
-                                about: Vec::new(),
-                                with: view.groups_form.share_with,
-                            },
-                        };
-                        if sent(command, cx) {
-                            let existing = view
-                                .groups
-                                .knowledge
-                                .iter()
-                                .filter(|d| Some(d.author) == view.groups.this_computer)
-                                .map(|d| d.id)
-                                .collect();
-                            view.groups_form.note_sending = Some((caption_or_text, existing));
-                            view.groups_form.note_status = Some("Sharing…".into());
-                            view.groups_form.share_toast = None;
-                        }
-                        cx.notify();
-                    })),
-                ),
-        );
-
         let status_text = if self.groups_form.share_toast.is_some() {
             "Shared notes stay private to your chosen audience.".into()
         } else {
@@ -420,7 +428,13 @@ impl ModelsView {
                 .unwrap_or_else(|| "Shared notes stay private to your chosen audience.".into())
         };
         card = card.child(
-            caption(status_text.clone(), cx)
+            div()
+                .sovra_text(TextRole::Fine, cx)
+                .text_color(t.text_secondary)
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .child(status_text.clone())
                 .id("groups-share-status")
                 .role(gpui_kit::Role::Status)
                 .aria_label(status_text)
@@ -428,14 +442,12 @@ impl ModelsView {
         );
 
         if audience_open && let Some(group) = &self.groups.group {
-            let mut picker = v_flex()
-                .id("groups-audience-picker")
-                .test_support()
-                .w_full()
-                .min_w_0()
+            // The drawing's menu under the box: a glass panel, no wider than
+            // the column it is in.
+            let mut picker = design::menu_panel("groups-audience-picker", cx)
+                .role(gpui_kit::Role::Group)
+                .aria_label("Who sees this note")
                 .gap(t.space.compact)
-                .p(t.space.compact)
-                .sovra_surface(Surface::Subtle, cx)
                 .child(
                     Input::new(&self.groups_form.audience_search)
                         .id("groups-audience-search")

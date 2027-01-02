@@ -7,19 +7,31 @@ use gpui_kit::component::{
     input::Input, v_flex,
 };
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _,
 };
 use sovra_core::group::{
     FederatedSettings, GroupCommand, Reachability, WorkSettings, check_relay, relay_summary,
 };
+use sovra_core::{Timestamp, format_relative_time};
 
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::model_connection_editor::field;
 use crate::models_view::{ModelsView, caption};
 
-use super::{heading, send, switch_row, value, words};
+use super::{heading, now_millis, send, switch_row, value, words};
+
+/// How long ago an answer was saved on the computer it came from, in words:
+/// "just now", "3h ago".
+fn saved_words(at: Timestamp, now: Timestamp) -> String {
+    let ago = format_relative_time(at, now);
+    if ago == "now" {
+        "just now".to_owned()
+    } else {
+        format!("{ago} ago")
+    }
+}
 
 impl ModelsView {
     pub(super) fn render_ai_settings_tab(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -40,15 +52,43 @@ impl ModelsView {
         let ask_empty = value(&self.groups_form.ask, cx).is_empty();
         let ask_disabled = asking || ask_empty;
         let ask_label = if asking { "Asking…" } else { "Ask group" };
-        let ask_button = if ask_disabled {
-            design::button("groups-ask", ask_label, cx).disabled(true)
-        } else {
-            design::primary_button("groups-ask", ask_label, cx)
-        };
+        let ask_to = self
+            .groups
+            .group
+            .as_ref()
+            .map_or_else(|| "your group".to_owned(), |group| group.name.clone());
+        // The drawing's message box: the chip that says who is asked, the
+        // words, and the round arrow, in one glass pill.
+        let ask_box = design::message_pill("groups-ask-box", self.groups_form.ask_focused, cx)
+            .child(design::message_chip(
+                "groups-ask-to",
+                design::ChipKind::To,
+                Some("To"),
+                ask_to,
+                cx,
+            ))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.groups_form.ask)
+                        .id("groups-ask-input")
+                        .aria_label("Ask your group's memories")
+                        .appearance(false)
+                        .bordered(false),
+                ),
+            )
+            .child(
+                design::send_button("groups-ask", !ask_disabled, cx)
+                    .accessibility_label(ask_label)
+                    .tooltip(ask_label)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.submit_ask_group(cx);
+                    })),
+            );
         let mut ask_card = v_flex()
             .id("groups-federated")
             .test_support()
             .w_full()
+            .min_w_0()
             .gap(t.space.small)
             .p(t.space.medium)
             .sovra_surface(Surface::Subtle, cx)
@@ -57,51 +97,76 @@ impl ModelsView {
                 "Questions go only to computers that have answering turned on. Everything else stays private on each device.",
                 cx,
             ))
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(t.space.small)
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&self.groups_form.ask)
-                                .id("groups-ask-input")
-                                .aria_label("Ask your group's memories"),
-                        ),
-                    )
-                    .child(ask_button.on_click(cx.listener(|view, _, _, cx| {
-                        view.submit_ask_group(cx);
-                    }))),
-            );
+            .child(ask_box)
+            // The arrow cannot say it is busy, so a line under the box does.
+            .children(asking.then(|| {
+                design::announced(
+                    div()
+                        .id("groups-asking")
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label("Asking…"),
+                )
+                .sovra_text(TextRole::Fine, cx)
+                .text_color(t.text_secondary)
+                .child("Asking…")
+            }));
         if let Some((question, answers)) = &self.groups.answers
             && self.groups_form.asking.is_none()
         {
+            let now = Timestamp(now_millis());
+            // One exchange as the drawing has a conversation: the question in
+            // the person's own bubble, each answer as a reply on the page.
             let mut list = v_flex()
                 .id("groups-answers")
                 .test_support()
+                .role(Role::Group)
+                .aria_label(format!("Answers to “{question}”"))
                 .w_full()
-                .gap(t.space.compact)
-                .p(t.space.compact)
-                .sovra_surface(Surface::Matte, cx)
-                .child(caption(format!("Results for “{question}”"), cx));
+                .min_w_0()
+                .child(
+                    design::own_bubble("groups-question", question.clone()).caption(
+                        design::caption("groups-question-caption", "", "You to the group", cx),
+                    ),
+                );
             if answers.is_empty() {
-                list = list.child(words("No answers came back from online members.", cx));
+                let none = "No answers came back from online members.";
+                list = list.child(
+                    design::event_row("groups-no-answers", design::RoundMark::Quiet, none, cx)
+                        .role(Role::Note)
+                        .aria_label(none),
+                );
             }
             for (index, answer) in answers.iter().enumerate() {
+                let rest = format!(
+                    "{} · saved {}",
+                    answer.computer,
+                    saved_words(answer.recorded_at, now)
+                );
                 list = list.child(
-                    v_flex()
-                        .id(("groups-answer", index))
-                        .test_support()
-                        .child(
-                            div()
-                                .whitespace_normal()
-                                .sovra_text(TextRole::Body, cx)
-                                .child(answer.statement.clone()),
-                        )
-                        .child(caption(
-                            format!("{} · {}", answer.from, answer.computer),
+                    design::reply_row(
+                        design::logo_mark(
+                            ("groups-answer-mark", index),
+                            design::AvatarSize::Reply,
+                            None,
                             cx,
-                        )),
+                        ),
+                        design::caption(
+                            ("groups-answer-caption", index),
+                            answer.from.clone(),
+                            rest,
+                            cx,
+                        ),
+                        // An answer is read in full: it wraps and is never cut.
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .child(answer.statement.clone()),
+                        cx,
+                    )
+                    .id(("groups-answer", index))
+                    .test_support(),
                 );
             }
             ask_card = ask_card.child(list);
@@ -111,8 +176,14 @@ impl ModelsView {
                 .id("groups-asked-log")
                 .test_support()
                 .w_full()
+                .min_w_0()
                 .gap(t.space.hair)
-                .child(caption("Recent questions asked to this computer", cx));
+                .child(
+                    div()
+                        .sovra_text(TextRole::Fine, cx)
+                        .text_color(t.text_secondary)
+                        .child("Recent questions asked to this computer"),
+                );
             for (index, ask) in self.groups.recent_asks.iter().enumerate() {
                 let line = format!(
                     "{} ({}) asked “{}” · {} {}",
@@ -126,13 +197,21 @@ impl ModelsView {
                         "answers"
                     }
                 );
-                log = log.child(
-                    caption(line.clone(), cx)
-                        .id(("groups-asked", index))
-                        .aria_label(line)
-                        .test_support()
-                        .whitespace_normal(),
-                );
+                // The owner reads what was asked of this computer, so the
+                // question wraps in full and is never cut to one line.
+                let row = design::event_row(
+                    ("groups-asked", index),
+                    design::RoundMark::Quiet,
+                    line.clone(),
+                    cx,
+                )
+                .role(Role::Note)
+                .aria_label(line);
+                log = log.child(if design::is_rtl(cx) {
+                    row.pr_0()
+                } else {
+                    row.pl_0()
+                });
             }
             ask_card = ask_card.child(log);
         }
@@ -458,7 +537,7 @@ impl ModelsView {
                 div()
                     .id("groups-audit-headline")
                     .test_support()
-                    .role(gpui_kit::Role::Note)
+                    .role(Role::Note)
                     .aria_label(headline.clone())
                     .child(caption(headline, cx))
             });
@@ -467,7 +546,7 @@ impl ModelsView {
                 div()
                     .id("groups-audit-fleet")
                     .test_support()
-                    .role(gpui_kit::Role::Note)
+                    .role(Role::Note)
                     .aria_label(line.clone())
                     .child(caption(line, cx)),
             );
@@ -477,7 +556,7 @@ impl ModelsView {
                 div()
                     .id("groups-audit-witnesses")
                     .test_support()
-                    .role(gpui_kit::Role::Note)
+                    .role(Role::Note)
                     .aria_label(witnesses.clone())
                     .child(caption(witnesses, cx)),
             );
@@ -487,7 +566,7 @@ impl ModelsView {
                 div()
                     .id(("groups-audit-line", index))
                     .test_support()
-                    .role(gpui_kit::Role::Note)
+                    .role(Role::Note)
                     .aria_label(line.words.clone())
                     .child(caption(line.words.clone(), cx)),
             );

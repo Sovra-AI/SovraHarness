@@ -689,7 +689,7 @@ impl TrainingView {
         let t = design::tokens(cx);
         let key = model.card.base;
         let id = model.id;
-        let mut panel = v_flex().w_full().min_w_0().gap(t.space.small);
+        let panel = v_flex().w_full().min_w_0().gap(t.space.small);
         if !self.state.tune.download(key).ready() {
             let downloading = self.state.tune.download(key).active();
             return panel
@@ -730,40 +730,66 @@ impl TrainingView {
             .w_full()
             .min_w_0()
             .max_h(t.training.sample_max_height)
-            .overflow_y_scroll()
-            .gap(t.space.small);
+            .overflow_y_scroll();
+        // A narrow card has no room for a column of marks: there the small
+        // mark stands in the caption's line and the words take the width.
+        let compact = self.compact();
+        let mark_size = if compact {
+            design::AvatarSize::Line
+        } else {
+            design::AvatarSize::Reply
+        };
+        let name = model.card.name.clone();
         match talk {
             Some(talk) if !talk.turns.is_empty() => {
                 for (index, turn) in talk.turns.iter().enumerate() {
-                    let (who, surface) = match turn.speaker {
-                        Speaker::Person => ("You".to_owned(), Surface::Canvas),
-                        Speaker::Model => (model.card.name.clone(), Surface::Subtle),
-                    };
                     let text = if turn.text.is_empty() {
                         "Writing…".to_owned()
                     } else {
                         turn.text.clone()
                     };
-                    transcript = transcript.child(
-                        v_flex()
+                    let turn = match turn.speaker {
+                        // The person's own words: the drawing's bubble at the far side.
+                        Speaker::Person => div()
                             .id(("tune-talk-turn", index))
                             .test_support()
-                            .aria_label(format!("{who}: {text}"))
+                            .aria_label(format!("You: {text}"))
                             .flex_shrink_0()
                             .w_full()
                             .min_w_0()
-                            .gap(t.space.hair)
-                            .p(t.space.small)
-                            .sovra_surface(surface, cx)
-                            .child(parts::caption(who, cx))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .whitespace_normal()
-                                    .sovra_text(TextRole::Reading, cx)
-                                    .child(text),
-                            ),
-                    );
+                            .child(design::own_bubble(("tune-talk-said", index), text).caption(
+                                design::caption(
+                                    ("tune-talk-said-to", index),
+                                    "",
+                                    format!("You to {name}"),
+                                    cx,
+                                ),
+                            )),
+                        // What the taught model wrote: its mark, its name over
+                        // the words, and no ground of its own.
+                        Speaker::Model => {
+                            let says = format!("{name}: {text}");
+                            let mark = design::avatar(("tune-talk-mark", index), None, mark_size)
+                                .label(name.clone());
+                            let caption = design::caption(
+                                ("tune-talk-by", index),
+                                name.clone(),
+                                key.info().title,
+                                cx,
+                            );
+                            let words = div().w_full().min_w_0().whitespace_normal().child(text);
+                            let row = if compact {
+                                design::reply_row_compact(mark, caption, words, cx)
+                            } else {
+                                design::reply_row(mark, caption, words, cx)
+                            };
+                            row.id(("tune-talk-turn", index))
+                                .test_support()
+                                .aria_label(says)
+                                .flex_shrink_0()
+                        }
+                    };
+                    transcript = transcript.child(turn);
                 }
                 if talk.compare {
                     let original = match &talk.original {
@@ -772,32 +798,35 @@ impl TrainingView {
                         None if talk.original_replying => "Waiting for its turn…".to_owned(),
                         Some(_) | None => "It did not answer.".to_owned(),
                     };
+                    // A second reply under the taught one, in the quieter
+                    // colour, so the taught answer stays the one in front.
+                    let says = format!("The original AI model: {original}");
+                    let mark =
+                        design::avatar("tune-talk-original-mark", Some("original"), mark_size)
+                            .label(key.info().real_name);
+                    let caption = design::caption(
+                        "tune-talk-original-by",
+                        key.info().real_name,
+                        "before teaching, to the same message",
+                        cx,
+                    );
+                    let words = div()
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_color(t.text_secondary)
+                        .child(original);
+                    let row = if compact {
+                        design::reply_row_compact(mark, caption, words, cx)
+                    } else {
+                        design::reply_row(mark, caption, words, cx)
+                    };
                     transcript = transcript.child(
-                        v_flex()
-                            .id("tune-talk-original")
+                        row.id("tune-talk-original")
                             .test_support()
                             .role(Role::Status)
-                            .aria_label(format!("The original AI model: {original}"))
-                            .flex_shrink_0()
-                            .w_full()
-                            .min_w_0()
-                            .gap(t.space.hair)
-                            .p(t.space.small)
-                            .sovra_surface(Surface::Matte, cx)
-                            .child(parts::caption(
-                                format!(
-                                    "{} before teaching, to the same message",
-                                    key.info().real_name
-                                ),
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .whitespace_normal()
-                                    .sovra_text(TextRole::Reading, cx)
-                                    .child(original),
-                            ),
+                            .aria_label(says)
+                            .flex_shrink_0(),
                     );
                 }
             }
@@ -809,61 +838,108 @@ impl TrainingView {
                 ));
             }
         }
-        panel = panel.child(transcript).child(
-            h_flex().min_w_0().flex_wrap().child(
-                Switch::new("tune-compare")
-                    .checked(self.tune.compare)
-                    .label("Compare")
-                    .accessibility_label(if self.tune.compare {
-                        "Compare with the original AI model: on"
-                    } else {
-                        "Compare with the original AI model: off"
-                    })
-                    .disabled(busy)
-                    .on_click(cx.listener(|view, checked: &bool, _, cx| {
-                        view.tune.compare = *checked;
-                        cx.notify();
-                    })),
-            ),
-        );
-        panel = panel.child(parts::caption(
-            "With Compare on, the AI model as it was before teaching answers each message too, so you can see what it learned.",
-            cx,
-        ));
         let replying = talk.is_some_and(Talk::busy);
-        panel.child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .flex_wrap()
-                .gap(t.space.small)
-                .child(
+        let ready = !busy && !self.talk_input.read(cx).value().trim().is_empty();
+        // The drawing's message box: who the words go to, the words, and the
+        // round arrow, which is the round Stop while a reply is being written.
+        let chip = design::message_chip(
+            "tune-talk-to",
+            design::ChipKind::To,
+            Some("To"),
+            name.clone(),
+            cx,
+        );
+        let end = if replying {
+            design::round_fill_button(
+                "tune-talk-stop",
+                gpui_kit::assets::IconName::Square,
+                t.chat.send_size,
+                "Stop",
+                cx,
+            )
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.send_tune(TuneCommand::StopReply, cx);
+            }))
+        } else {
+            design::send_button("tune-talk-send", ready, cx)
+                .accessibility_label("Send")
+                .tooltip("Send")
+                .on_click(cx.listener(|view, _, _, cx| view.send_talk(cx)))
+        };
+        let mut pill = design::message_pill(
+            "tune-talk-box",
+            self.tune.talk_keys == super::Keys::InTalkBox,
+            cx,
+        );
+        let mut above = None;
+        if compact {
+            above = Some(h_flex().w_full().min_w_0().child(chip));
+        } else {
+            // The name gives way at half the box, so the words keep room.
+            pill = pill.child(
+                h_flex()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .max_w(gpui_kit::relative(0.5))
+                    .child(chip),
+            );
+        }
+        let pill = pill
+            .child(
+                div().flex_1().min_w_0().child(
                     Input::new(&self.talk_input)
                         .id("tune-talk-input")
-                        .aria_label(format!("Message to {}", model.card.name))
+                        .aria_label(format!("Message to {name}"))
                         .disabled(busy)
-                        .prefer_width(t.layout.card_min_width),
-                )
-                .child(
-                    design::button("tune-talk-send", "Send", cx)
-                        .disabled(busy)
-                        .on_click(cx.listener(|view, _, _, cx| view.send_talk(cx))),
-                )
-                .child(
-                    design::button("tune-talk-stop", "Stop", cx)
-                        .disabled(!replying)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.send_tune(TuneCommand::StopReply, cx);
-                        })),
-                )
-                .child(
-                    design::button("tune-talk-new", "New conversation", cx)
-                        .disabled(busy || talk.is_none_or(|talk| talk.turns.is_empty()))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.send_tune(TuneCommand::NewConversation(id), cx);
-                        })),
+                        .appearance(false)
+                        .bordered(false),
                 ),
-        )
+            )
+            .child(end);
+        panel
+            .child(transcript)
+            .children(above)
+            .child(pill)
+            // What is beside the talk stands in one quiet row under the box.
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(
+                        Switch::new("tune-compare")
+                            .checked(self.tune.compare)
+                            .label("Compare")
+                            .accessibility_label(if self.tune.compare {
+                                "Compare with the original AI model: on"
+                            } else {
+                                "Compare with the original AI model: off"
+                            })
+                            .disabled(busy)
+                            .on_click(cx.listener(|view, checked: &bool, _, cx| {
+                                view.tune.compare = *checked;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        design::text_button("tune-talk-new", "New conversation", cx)
+                            .disabled(busy || talk.is_none_or(|talk| talk.turns.is_empty()))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.send_tune(TuneCommand::NewConversation(id), cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Small, cx)
+                    .text_color(t.text_secondary)
+                    .child("With Compare on, the AI model as it was before teaching answers each message too, so you can see what it learned."),
+            )
     }
 
     pub(super) fn taught_card(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

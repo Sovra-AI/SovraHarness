@@ -99,6 +99,10 @@ pub(crate) struct GroupsForm {
     pub(super) rename_input: Entity<InputState>,
     pub(super) editing_name: bool,
     pub(super) share: Entity<InputState>,
+    /// The note box has the keyboard, so its pill shows the focus edge.
+    pub(super) share_focused: bool,
+    /// The box that asks the group has the keyboard.
+    pub(super) ask_focused: bool,
     pub(super) audience_search: Entity<InputState>,
     pub(super) audience_open: bool,
     pub(super) share_with: Option<PersonId>,
@@ -308,7 +312,18 @@ impl GroupsForm {
                         _ => {}
                     },
                 ),
-                sub(&share, window, cx),
+                cx.subscribe_in(
+                    &share,
+                    window,
+                    |view, _, event: &InputEvent, _, cx| match event {
+                        InputEvent::Change => cx.notify(),
+                        InputEvent::Focus | InputEvent::Blur => {
+                            view.groups_form.share_focused = matches!(event, InputEvent::Focus);
+                            cx.notify();
+                        }
+                        InputEvent::PressEnter { .. } => {}
+                    },
+                ),
                 sub(&audience_search, window, cx),
                 cx.subscribe_in(&correction, window, |view, _, event: &InputEvent, _, cx| {
                     match event {
@@ -332,7 +347,10 @@ impl GroupsForm {
                     |view, _, event: &InputEvent, _, cx| match event {
                         InputEvent::Change => cx.notify(),
                         InputEvent::PressEnter { .. } => view.submit_ask_group(cx),
-                        _ => {}
+                        InputEvent::Focus | InputEvent::Blur => {
+                            view.groups_form.ask_focused = matches!(event, InputEvent::Focus);
+                            cx.notify();
+                        }
                     },
                 ),
                 sub(&department_name, window, cx),
@@ -369,6 +387,8 @@ impl GroupsForm {
             rename_input,
             editing_name: false,
             share,
+            share_focused: false,
+            ask_focused: false,
             audience_search,
             audience_open: false,
             share_with: None,

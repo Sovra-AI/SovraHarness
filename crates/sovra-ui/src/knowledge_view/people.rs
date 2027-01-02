@@ -59,6 +59,8 @@ pub(crate) struct PeoplePage {
     sending: Option<Sending>,
     /// `WhatsApp` was asked for its people again and has not answered.
     asking: bool,
+    /// The message box has the keyboard, so its pill shows the focus edge.
+    writing: bool,
 }
 
 /// The name the window knows it by.
@@ -229,15 +231,22 @@ impl Typed {
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .placeholder("Write a message")
-                    .auto_grow(2, 8)
+                    // One line at rest, so the empty pill is the drawing's 52.
+                    .auto_grow(1, 8)
             });
-            let heard = cx.subscribe(&input, |shell, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
+            let heard = cx.subscribe(&input, |shell, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
                     if let Some(typed) = shell.typed_for_open() {
                         typed.problem = None;
                     }
                     cx.notify();
                 }
+                InputEvent::Focus | InputEvent::Blur => {
+                    shell.people_page.writing = matches!(event, InputEvent::Focus);
+                    cx.notify();
+                }
+                // Enter is a new line here: only the press goes on.
+                InputEvent::PressEnter { .. } => {}
             });
             self.message = Some(Field {
                 input,
@@ -300,6 +309,7 @@ impl PeoplePage {
             open: Opened::default(),
             sending: None,
             asking: false,
+            writing: false,
         }
     }
 
@@ -1438,12 +1448,18 @@ fn person_body(shell: &Shell, person: &Person, cx: &mut Context<Shell>) -> Vec<A
         if numbers.len() > 1 {
             body.push(which_number(shell, &numbers, cx));
         }
-        let press = design::primary_button(
-            ("person-prepare", place_of(shell, Open::Person(person))),
-            "Message on WhatsApp",
-            cx,
-        );
-        body.push(writing(shell, &person.title(), press, cx));
+        // With several numbers the chip says which one the message goes to.
+        let to = match shell.chosen_number(&numbers) {
+            Some(number) if numbers.len() > 1 => {
+                format!("{} · {}", person.title(), number.label)
+            }
+            Some(_) | None => person.title(),
+        };
+        let press = Press {
+            id: ("person-prepare", place_of(shell, Open::Person(person))).into(),
+            name: "Message on WhatsApp",
+        };
+        body.push(writing(shell, &person.title(), to, press, cx));
         body.extend(other_words(shell, person, cx));
     }
     if let Some(said) = about.and_then(|open| open.said.as_ref()) {
@@ -1466,7 +1482,10 @@ fn person_body(shell: &Shell, person: &Person, cx: &mut Context<Shell>) -> Vec<A
 fn group_body(shell: &Shell, group: &SyncedGroup, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     let t = design::tokens(cx);
     let place = place_of(shell, Open::Group(group));
-    let press = design::primary_button(("whatsapp-group-prepare", place), "Message this group", cx);
+    let press = Press {
+        id: ("whatsapp-group-prepare", place).into(),
+        name: "Message this group",
+    };
     let open = is_more_open(shell);
     let details = v_flex()
         .w_full()
@@ -1489,7 +1508,7 @@ fn group_body(shell: &Shell, group: &SyncedGroup, cx: &mut Context<Shell>) -> Ve
                 .child(design::paragraph(words))
         }));
     vec![
-        writing(shell, group.title(), press, cx),
+        writing(shell, group.title(), group.title().to_owned(), press, cx),
         details.into_any_element(),
     ]
 }
@@ -1525,9 +1544,25 @@ fn more(
     )
 }
 
+/// The round arrow of the message box: its id and what it is called. A press
+/// prepares a review in the chat and sends nothing, so it keeps its name.
+struct Press {
+    id: ElementId,
+    name: &'static str,
+}
+
+/// What the arrow says under the mouse: the message is looked at before it goes.
+const REVIEWED_FIRST: &str = "Review this message before it is sent";
+
 /// The message box, what happens after it, and the press that goes on. `name`
-/// is who reads it.
-fn writing(shell: &Shell, name: &str, press: Button, cx: &mut Context<Shell>) -> AnyElement {
+/// is who reads it, and `to` what the chip calls them.
+fn writing(
+    shell: &Shell,
+    name: &str,
+    to: String,
+    press: Press,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     let t = design::tokens(cx);
     let typed = shell
         .people_selected
@@ -1535,6 +1570,7 @@ fn writing(shell: &Shell, name: &str, press: Button, cx: &mut Context<Shell>) ->
         .and_then(|id| shell.people_page.typed.get(id));
     let message = typed.and_then(|typed| typed.message.as_ref());
     let problem = typed.and_then(|typed| typed.problem.clone());
+    let ready = typed.is_some_and(|typed| !typed.words(cx).is_empty());
     // In a low window with large text the name alone fills the page.
     let in_sight = message.and(shell.people_selected.as_ref()).map(|id| {
         design::library::comes_into_sight(
@@ -1542,21 +1578,65 @@ fn writing(shell: &Shell, name: &str, press: Button, cx: &mut Context<Shell>) ->
             [&shell.knowledge_scroll],
         )
     });
+    // Who the message is for, or why it cannot go anywhere yet.
+    let chip = if problem.as_deref() == Some(NOT_CONNECTED) {
+        design::message_chip(
+            "people-message-to",
+            design::ChipKind::Problem,
+            None,
+            "WhatsApp is not connected",
+            cx,
+        )
+    } else {
+        design::message_chip(
+            "people-message-to",
+            design::ChipKind::To,
+            Some("To"),
+            to,
+            cx,
+        )
+    };
+    // A narrow pane has no room for a name beside the words: there the chip
+    // stands above the box, and the words keep the whole line.
+    let chip_above = shell.people_page.room == WidthClass::Compact;
+    // The arrow can be pressed while the box is empty, so that the page can
+    // say "Write a message first." to somebody who cannot see that it is idle.
+    let arrow = design::send_button_pressable(press.id, ready, cx)
+        .accessibility_label(press.name)
+        .tooltip(REVIEWED_FIRST)
+        .on_click(cx.listener(|shell, _, _, cx| shell.write_to_open(cx)));
+    let mut pill =
+        design::message_pill_growing("people-message-box", shell.people_page.writing, cx);
+    let mut above = None;
+    if chip_above {
+        above = Some(h_flex().w_full().min_w_0().child(chip));
+    } else {
+        // The name gives way at half the box, so the words keep room.
+        pill = pill.child(design::pill_chip_slot(chip, cx).max_w(gpui_kit::relative(0.5)));
+    }
+    let pill = pill
+        .children(message.map(|field| {
+            design::pill_field(
+                Textarea::new(&field.input)
+                    .aria_label(format!("Write a message to {name}"))
+                    .appearance(false)
+                    .bordered(false)
+                    .w_full(),
+                cx,
+            )
+            .id("people-message")
+            .test_support()
+        }))
+        // Without a box to write in, the arrow still stands at the far end.
+        .children(message.is_none().then(|| div().flex_1().min_w_0()))
+        .child(design::pill_slot(design::in_sight(arrow), cx));
     let writes = v_flex()
         .relative()
         .w_full()
         .min_w_0()
         .gap(t.space.small)
-        .children(message.map(|field| {
-            div().id("people-message").test_support().w_full().child(
-                Textarea::new(&field.input)
-                    .aria_label(format!("Write a message to {name}"))
-                    .w_full(),
-            )
-        }))
-        .child(div().self_start().child(design::in_sight(
-            press.on_click(cx.listener(|shell, _, _, cx| shell.write_to_open(cx))),
-        )))
+        .children(above)
+        .child(pill)
         .children(in_sight);
     v_flex()
         .w_full()
@@ -1594,10 +1674,23 @@ fn other_words(shell: &Shell, person: &Person, cx: &mut Context<Shell>) -> Vec<A
             let said = SharedString::from(format!(
                 "You also wrote this on the card of {name}, which is part of this one now: “{words}”"
             ));
+            let why = format!("You wrote this on the card of {name}, which is part of this one now");
+            // The drawing's waiting message: the words whole in a dashed
+            // bubble, under a line that says where they were written.
+            let kept = design::own_bubble(
+                ("people-other-words-kept", index),
+                design::paragraph(words),
+            )
+            .waiting(true)
+            .caption(
+                design::caption_line(cx)
+                    .whitespace_normal()
+                    .child(div().min_w_0().child(why)),
+            );
             v_flex()
                 .w_full()
                 .min_w_0()
-                .items_start()
+                .items_end()
                 .gap(t.space.compact)
                 .child(
                     design::announced(
@@ -1605,13 +1698,11 @@ fn other_words(shell: &Shell, person: &Person, cx: &mut Context<Shell>) -> Vec<A
                             .id(("people-other-words", index))
                             .test_support()
                             .role(Role::Status)
-                            .aria_label(said.clone()),
+                            .aria_label(said),
                     )
                     .w_full()
                     .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Body, cx)
-                    .child(design::paragraph(said)),
+                    .child(kept),
                 )
                 .child(design::in_sight(
                     design::calm_button(
@@ -1694,7 +1785,6 @@ fn cannot_message(shell: &Shell, person: &Person, cx: &mut Context<Shell>) -> An
 
 /// What was just done, with the press that takes it back.
 fn what_was_done(said: &Said, cx: &mut Context<Shell>) -> AnyElement {
-    let t = design::tokens(cx);
     let words = said.words();
     let undo = said.undo().map(|(command, then)| {
         design::in_sight(
@@ -1705,27 +1795,24 @@ fn what_was_done(said: &Said, cx: &mut Context<Shell>) -> AnyElement {
             )),
         )
     });
-    h_flex()
-        .w_full()
-        .min_w_0()
-        .flex_wrap()
-        .items_center()
-        .gap(t.space.small)
-        .child(
-            design::announced(
-                div()
-                    .id("people-said")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(words.clone()),
-            )
-            .min_w_0()
-            .whitespace_normal()
-            .sovra_text(TextRole::Detail, cx)
-            .child(design::paragraph(words)),
+    // The drawing's event row: a small green tick, then what was done.
+    let row = design::announced(
+        design::event_row(
+            "people-said",
+            design::RoundMark::Done,
+            design::paragraph(words.clone()),
+            cx,
         )
-        .children(undo)
-        .into_any_element()
+        .role(Role::Status)
+        .aria_label(words),
+    );
+    // The card has no column of marks, so the row starts at its edge.
+    let row = if design::is_rtl(cx) {
+        row.pr_0()
+    } else {
+        row.pl_0()
+    };
+    row.flex_wrap().children(undo).into_any_element()
 }
 
 /// Asks whether another card is the same person, one card at a time. The
