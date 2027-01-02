@@ -96,7 +96,7 @@ pub(crate) enum ShareItem {
 
 impl ShareItem {
     /// What it can hold of a group. What a live project sends is decided text by text.
-    fn from_group(&self) -> Option<FromGroup> {
+    fn mark(&self) -> Option<FromGroup> {
         match self {
             Self::ChatMessage { from, .. }
             | Self::Artifact { from, .. }
@@ -332,7 +332,7 @@ impl GroupShareSheet {
             who,
         };
         let named = groups.iter().map(|group| (group.group, &*group.name));
-        let why = to.have_not_seen(item.from_group(), name, named)?;
+        let why = to.have_not_seen(item.mark(), name, named)?;
         Some((format!("This was {why}"), name.to_owned()))
     }
 

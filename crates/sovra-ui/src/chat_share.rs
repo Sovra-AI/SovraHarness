@@ -188,7 +188,7 @@ impl ChatShare {
                             message_id: sheet_message.clone(),
                             text,
                             as_document: false,
-                            from: shell.from_group_of(&sheet_message),
+                            from: shell.mark_of_message(&sheet_message),
                         };
                         shell.open_share_sheet(item, window, cx);
                     }
@@ -223,7 +223,7 @@ impl Shell {
         let Some(text) = crate::chat_view::message_words(&self.state, message) else {
             return;
         };
-        let from = self.from_group_of(message);
+        let from = self.mark_of_message(message);
         let to = ShareTo {
             group,
             who: Who::Everyone,
@@ -246,7 +246,7 @@ impl Shell {
     }
 
     /// What the message can hold of a group.
-    fn from_group_of(&self, message: &str) -> Option<FromGroup> {
+    fn mark_of_message(&self, message: &str) -> Option<FromGroup> {
         let index = (self.state.messages.iter()).rposition(|known| known.id == message)?;
         self.state.from_group_at(index)
     }

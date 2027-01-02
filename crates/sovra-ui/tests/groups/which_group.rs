@@ -138,7 +138,7 @@ impl Desk {
     fn label(&self, cx: &mut TestAppContext, id: &'static str) -> String {
         let mut label = String::new();
         self.act(cx, |_, window, _| {
-            label = (window.find(id).label().unwrap_or_default()).to_owned();
+            label.push_str(window.find(id).label().unwrap_or_default());
         });
         label
     }
