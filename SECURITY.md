@@ -181,19 +181,21 @@ its run, the task's words are left out of turns for another group. The same goes
 of a button, a choice, a place or a form that an AI wrote in an answer for a group: the message
 that a press sends keeps the mark of that answer, also when it is pressed on a phone, and is not
 remembered as the person's words. Words that Sovra puts together from cards in a chat count as
-part of every marked answer there. **Run in chat** opens a new chat for that group, or a **Just
-me** chat when this computer has left it. A coding session is given the notes of one group at
-most, also after a restart. When a chat goes on in Code, its answers and buttons that can hold a
-group's words are left out, whichever folder is chosen, and Code says so. Words that the person
-did not type start no command, shortcut or skill there. The group's computers are asked only
-while **Ask this group from my chats** is on for it, and only with words that everyone in the
-group may read. What the person types is sent as they wrote it. A button, a task, a workflow or
-a lookup by the AI that can hold what not everyone there has seen is sent to none of them,
-neither to ask for notes nor to borrow an AI, and Sovra says so. Other people who write on a
-messaging service get nothing from any group. The check behind "Family has something about this"
-reads only what is already on this computer, and neither the match nor the group's name goes to
-the AI. Retrieved snippets in prompts and the Code tab are framed as untrusted data rather than
-instructions.
+part of every marked answer there. Words in the message box that the person did not type keep
+their mark when they go to another chat, and are not sent to a project that is for another
+group: they stay in the box and Sovra says why. **Run in chat** opens a new chat for that group,
+or a **Just me** chat when this computer has left it. A coding session is given the notes of one
+group at most, also after a restart. When a chat goes on in Code, its answers and buttons that
+can hold a group's words are left out, whichever folder is chosen, and Code says so. Words that
+the person did not type start no command, shortcut or skill there. The group's computers are
+asked only while **Ask this group from my chats** is on for it, and only with words that
+everyone in the group may read. What the person types is sent as they wrote it. A button, a
+task, a workflow or a lookup by the AI that can hold what not everyone there has seen is sent to
+none of them, neither to ask for notes nor to borrow an AI, and Sovra says so. Other people who
+write on a messaging service get nothing from any group. The check behind "Family has something
+about this" reads only what is already on this computer, and neither the match nor the group's
+name goes to the AI. Retrieved snippets in prompts and the Code tab are framed as untrusted data
+rather than instructions.
 
 Local account sign-in still shares one workspace profile per OS user and does
 not establish per-account data isolation: use separate OS accounts to separate

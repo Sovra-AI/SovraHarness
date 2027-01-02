@@ -617,20 +617,23 @@ mark with each thing read. `may_read` leaves marked replies, documents, screens,
 and workflows out of turns that are not for that group. A message that a marked task asked, or
 that a button, place, choice or form of a marked answer sent, has that mark too
 (`words_of_group`, decided in `crates/sovra-core/src/workspace/pressed.rs`) and is not recorded
-as user evidence. A request that goes from a chat to Code leaves marked messages out
-(`crates/sovra-core/src/workspace/for_code.rs`), because its folder is chosen afterwards and can
-belong to another group. Only the kind of board on an offer goes along. `starting_nothing` puts
-a leading `!command` or `/command`, and every `@name`, in backticks when the person did not type
-them. `Notes::may_ask` lets a question leave for a group's computers only when the mark of its
-words is for everyone in that group, and `Lender::for_words_of` does the same for a borrowed AI.
-Prompts of unattended runs and of marked tasks are not recorded as user evidence. The mark stays
-on this computer. Facts about folders that the person approves, files on disk, the terminal and
-connected services carry no mark. Replies and work saved before this was added cannot be
-recognised. Retrieved passages and memories inserted into prompts or the Code tab are framed as
-untrusted data rather than instructions. Removal still cannot erase plaintext already received
-or saved outside the group store. Evidence: [lane-key
-policy](../crates/sovra-core/src/group/lane_keys.rs), [SQLite and blob
-store](../crates/sovra-mesh/src/sqlite_store.rs), [borrowed AI
+as user evidence. `WorkspaceState::put_in_the_box` keeps the mark of words that stand in a
+chat's message box. When such words go to another chat (a message that names a project, a
+workflow asked for beside files, a new chat with helpers), `mark_of_sent` gives the mark they
+take along, and `project_takes_words_of` refuses a project of another group. A request that goes
+from a chat to Code leaves marked messages out (`crates/sovra-core/src/workspace/for_code.rs`),
+because its folder is chosen afterwards and can belong to another group. Only the kind of board
+on an offer goes along. `starting_nothing` puts a leading `!command` or `/command`, and every
+`@name`, in backticks when the person did not type them. `Notes::may_ask` lets a question leave
+for a group's computers only when the mark of its words is for everyone in that group, and
+`Lender::for_words_of` does the same for a borrowed AI. Prompts of unattended runs and of marked
+tasks are not recorded as user evidence. The mark stays on this computer. Facts about folders
+that the person approves, files on disk, the terminal and connected services carry no mark.
+Replies and work saved before this was added cannot be recognised. Retrieved passages and
+memories inserted into prompts or the Code tab are framed as untrusted data rather than
+instructions. Removal still cannot erase plaintext already received or saved outside the group
+store. Evidence: [lane-key policy](../crates/sovra-core/src/group/lane_keys.rs), [SQLite and
+blob store](../crates/sovra-mesh/src/sqlite_store.rs), [borrowed AI
 isolation](../crates/sovra-adk/src/group_work.rs).
 
 **UI observation, voice and connected accounts.**
