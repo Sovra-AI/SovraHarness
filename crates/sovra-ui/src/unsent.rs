@@ -128,7 +128,7 @@ impl Shell {
     /// open chat's message box: a message that still holds them was not typed.
     pub(crate) fn put_not_typed(&mut self, words: Vec<String>) {
         let words =
-            (words.iter().map(|words| on_one_line(words))).filter(|words| !words.is_empty());
+            (words.into_iter().map(|words| on_one_line(&words))).filter(|words| !words.is_empty());
         self.not_typed
             .entry(self.state.session_id.clone())
             .or_default()

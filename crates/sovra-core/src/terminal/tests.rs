@@ -970,7 +970,7 @@ fn a_task_kept_offline_asks_before_it_reads_a_web_page_whatever_is_always_allowe
     let Verdict::Ask(card) = policy(&[]).evaluate_kept_offline("curl example.com", os) else {
         panic!("it ran without asking");
     };
-    assert!(card.suggested_rules.is_empty());
+    assert_eq!(card.suggested_rules, []);
     // What only reads, or copies files, or is the person's own program, is as before.
     for command in [
         "ls -la",

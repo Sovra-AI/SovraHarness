@@ -5,7 +5,9 @@
 mod tests {
     use gpui_kit::component::Root;
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, px, size};
+    use gpui_kit::{
+        AppContext as _, Entity, Focusable as _, TestAppContext, WindowHandle, px, size,
+    };
     use sovra_core::screens::ScreenEvent;
     use sovra_core::{Command, ScheduleCommand};
     use sovra_runtime::Client;
@@ -460,9 +462,12 @@ mod tests {
             .unwrap();
             cx.run_until_parked();
             cx.update_window(window.into(), |_, window, cx| {
-                // More is typed after it, and all of it is sent.
-                window.click("chat-composer-input", cx);
+                // More is typed after it, and all of it is sent. A click would put the
+                // cursor in the middle of the words.
+                let input = shell.read(cx).composer_input.read(cx).focus_handle(cx);
+                input.focus(window, cx);
                 window.input(" please", cx);
+                assert!(composer(&shell, cx).ends_with(" please"), "{shown}");
             })
             .unwrap();
             cx.run_until_parked();
