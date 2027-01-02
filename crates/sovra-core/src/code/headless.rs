@@ -440,6 +440,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::FileClosed { session_id, .. }
         | CodeEvent::FilesFound { session_id, .. }
         | CodeEvent::FileFailed { session_id, .. }
+        | CodeEvent::TerminalAgent { session_id, .. }
         | CodeEvent::Notice { session_id, .. } => Some(session_id),
         CodeEvent::Loaded { .. }
         | CodeEvent::Integration(_)
@@ -612,6 +613,7 @@ mod tests {
             language: None,
             worktree_root: None,
             project: None,
+            surface: crate::code::Surface::Transcript,
         };
         let sessions = [
             session("newest-other", "/other", false),

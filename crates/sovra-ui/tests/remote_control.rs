@@ -1639,6 +1639,7 @@ fn atomic_send_code_submits_to_active_session_and_rejects_mismatch(cx: &mut Test
         project: None,
         engine: None,
         agent: None,
+        surface: sovra_core::code::Surface::Transcript,
     };
     let with_draft = CodeSessionSummary {
         id: "code-draft".into(),

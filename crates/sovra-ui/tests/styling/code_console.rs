@@ -93,6 +93,7 @@ fn session() -> CodeSessionSummary {
         language: None,
         worktree_root: None,
         project: None,
+        surface: sovra_core::code::Surface::Transcript,
     }
 }
 
@@ -624,6 +625,60 @@ fn function_keys_editor_arrows_and_a_marked_paste_reach_the_shell(cx: &mut TestA
         typed(cx, "ctrl-shift-v"),
         "\u{1b}[200~cargo test\rrm -rf target\r\u{1b}[201~"
     );
+}
+
+/// Esc, Tab and Shift+Tab belong to the program while the terminal has the
+/// keyboard: a coding program stops, completes and changes mode with them. They
+/// must not close the terminal, move to the next control or change the mode here.
+#[gpui_kit::test]
+fn escape_tab_and_shifted_keys_reach_the_program_in_the_terminal(cx: &mut TestAppContext) {
+    let (window, _shell, commands, events) = desk(cx, false);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("code-terminal-tab", cx);
+    })
+    .unwrap();
+    settle(cx);
+    deliver(
+        &events,
+        CodeEvent::Console {
+            session_id: "t".into(),
+            console: 1,
+            screen: Some(screen(0, 0)),
+        },
+        cx,
+    );
+    while commands.try_recv().is_ok() {}
+    let typed = |cx: &mut TestAppContext, key: &'static str| {
+        cx.update_window(window, |_, window, cx| {
+            aim(window, cx);
+            window.click("code-console", cx);
+            window.press(key, cx);
+        })
+        .unwrap();
+        settle(cx);
+        let seen: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            !seen.iter().any(|command| matches!(
+                command,
+                sovra_core::Command::Code(CodeCommand::SetMode { .. })
+            )),
+            "{key} changed how much the helper asks: {seen:?}"
+        );
+        seen.iter()
+            .find_map(|command| match command {
+                sovra_core::Command::Code(CodeCommand::ConsoleInput { data, .. }) => {
+                    Some(data.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{key}: nothing reached the program among {seen:?}"))
+    };
+    assert_eq!(typed(cx, "escape"), "\u{1b}");
+    assert_eq!(typed(cx, "tab"), "\t");
+    assert_eq!(typed(cx, "shift-tab"), "\u{1b}[Z");
+    assert_eq!(typed(cx, "shift-enter"), "\u{1b}\r");
+    assert_eq!(typed(cx, "shift-left"), "\u{1b}[1;2D");
 }
 
 #[gpui_kit::test]

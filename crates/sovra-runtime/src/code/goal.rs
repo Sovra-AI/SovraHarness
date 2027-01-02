@@ -640,6 +640,7 @@ mod tests {
             redo: HashMap::new(),
             attached: HashMap::new(),
             consoles: HashMap::new(),
+            terminal_runs: HashMap::new(),
             pages: super::super::live_output::Keeper::start(
                 super::super::live_output::Pages::default(),
                 async_channel::unbounded().0.into(),
@@ -678,6 +679,7 @@ mod tests {
             language: None,
             worktree_root: None,
             project: None,
+            surface: sovra_core::code::Surface::Transcript,
         };
         actor.book.sessions.push(session.clone());
         actor.book.goal_serial = 1;

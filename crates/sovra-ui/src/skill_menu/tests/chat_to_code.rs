@@ -193,6 +193,7 @@ impl Desk {
             language: None,
             worktree_root: None,
             project: None,
+            surface: sovra_core::code::Surface::Transcript,
         };
         self.deliver(Event::Code(CodeEvent::Opened(session)), cx);
         self.asked()

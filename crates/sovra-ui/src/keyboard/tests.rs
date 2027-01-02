@@ -408,6 +408,7 @@ fn open_code(bench: &Bench, cx: &mut TestAppContext) {
         language: None,
         worktree_root: None,
         project: None,
+        surface: sovra_core::code::Surface::Transcript,
     };
     let status = GitStatus::parse(&format!(
         "# branch.oid {}\0# branch.head main\0? notes.txt\0",

@@ -85,7 +85,8 @@ only then does the conversation say the helper stopped and how to continue.
 The message box is one box, like the chat's: your words on top and one quiet row under
 them. On that row, the first button says how much the helper asks before it acts
 (**Ask first**, **Edits allowed**, **Plan only** or **Auto**); click it for the list,
-which says in a few words what each one does, or press Shift+Tab to switch. Next to it
+which says in a few words what each one does, or press Shift+Tab to switch
+(while a terminal has the keyboard, Shift+Tab goes to the program in it instead). Next to it
 a chip says which model is working and how hard it thinks; click it to change either
 under **More**, where **How much it thinks** offers No thinking, Think a little (the
 default: fast, and good for most coding), Think, Think hard and Think deeply. The choice
@@ -342,6 +343,47 @@ If that helper is not on this computer yet, what happens depends on the helper:
 
 - **Antigravity** uses Google’s own command-line program. **Set up** opens
   [Google’s instructions](https://antigravity.google/docs/getting-started/?tab=cli).
+
+### Use its own screen
+
+Claude, Codex, Grok, OpenCode and Antigravity each have their own screen, the one
+you get by typing `claude` or `codex` in a terminal. A session can run that screen
+inside Sovra. **New session** has **Use its own screen** for these five, switched
+on to begin with. Switch it off and the helper answers in Sovra's conversation
+instead, like Sovra's own helper.
+
+- **Its model (optional)** takes the model's name as that program writes it, for
+  example `haiku` or `sonnet` for Claude. Leave it empty for the program's usual
+  model. OpenCode has no such box: choose its model inside OpenCode with `/models`.
+- The program is found the same way Sovra finds it for conversations, and signs in
+  with its own account. Its own questions, such as whether to trust the folder,
+  appear in its screen for you to answer there.
+- Every key goes to the program while its screen has the keyboard, including Esc,
+  Tab, Shift+Tab and Shift+Enter, so its own shortcuts and commands work.
+- Above the screen Sovra says **Working…**, **Waiting for you**, **Asked for you**
+  (it rang for you), **Finished** or **Ended with a problem**, and what it is
+  working on: the title the program gives its window, or your first request. A
+  screen that only repaints itself, or shows what you type, does not count as
+  working.
+- The session counts in **needs you** like any other while its program waits, so
+  **Go to the next that needs you** and the numbers on the project reach it.
+- In **Sessions → Live panes** its pane shows the same screen. The pane's message
+  box types your message into the program and presses Enter; **Stop** sends it Esc.
+  [One message to several sessions](coding-agents.md#one-message-to-several-sessions)
+  types it into each.
+- **End** closes the program. After that, or after Sovra restarts, the page says
+  the program is not running and **Resume** starts it again on the newest
+  conversation it had in that session's folder. If it has none there, it starts
+  fresh. A model typed when the session began is not remembered for **Resume**.
+- The program uses its own permissions. It can run commands or change files
+  without asking Sovra, even outside the project copy. Check its settings
+  before you start. Switch off **Use its own screen** to see **How much it
+  asks first** in Sovra.
+- You can start the request with a bulleted list. In the model box, enter
+  only a model name. Keep secrets out of both boxes because other programs
+  on your computer may see the launch arguments.
+- On a phone the session is listed with its name and counts in what needs you. Its
+  screen is on the computer.
 
 To set up a helper that has a Sovra plugin, follow these steps.
 
@@ -998,6 +1040,14 @@ folder before running a command. Paste with ⌘V or Ctrl+Shift+V. In the full
 tab, if a paste could run several lines immediately, check the warning before
 continuing. Programs that support bracketed paste receive one paste. Function
 keys and arrow keys work in editors and pagers.
+
+While the terminal has the keyboard, Esc, Tab, Shift+Tab and Shift+Enter go to
+the program running in it, as do the arrow keys, Home and End with Shift. A
+coding program run here, such as `claude` or `codex`, can be stopped with Esc
+and switched between its modes with Shift+Tab. Sovra's own uses of those keys
+(closing a panel, changing how much the helper asks, moving to the next
+button) apply when the keyboard is anywhere else. Hide a docked terminal with
+**Terminal** or its cross.
 
 Drag to select text and use **Copy**, Ctrl+Shift+C or ⌘C. Ctrl+C still
 interrupts a command. New output clears the selection. Use Shift+Page Up to

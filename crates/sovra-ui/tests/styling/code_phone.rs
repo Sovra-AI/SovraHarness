@@ -85,6 +85,7 @@ pub(super) fn project(id: &str, title: &str, folder: &str) -> CodeSessionSummary
         project: None,
         engine: None,
         agent: None,
+        surface: sovra_core::code::Surface::Transcript,
     }
 }
 

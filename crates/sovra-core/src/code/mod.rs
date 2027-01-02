@@ -57,6 +57,7 @@ pub mod starting_point;
 pub mod subagent;
 pub mod tail;
 pub mod terminal_agents;
+pub mod terminal_state;
 pub mod text_calls;
 pub mod title;
 mod tools;
@@ -144,6 +145,29 @@ pub use tools::{
     is_media_path, readable, search_regex, validate_todos,
 };
 
+/// What a session's page is made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Surface {
+    /// The conversation Sovra draws itself, from what the helper reports.
+    #[default]
+    Transcript,
+    /// The coding program's own terminal interface, run in a terminal Sovra owns
+    /// ([`console::AGENT`]).
+    Terminal,
+}
+
+impl Surface {
+    /// Kept out of saved sessions: a file written for a conversation stays exactly
+    /// as it was before sessions could be terminals.
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's `skip_serializing_if` calls it with a reference"
+    )]
+    fn is_transcript(&self) -> bool {
+        *self == Self::Transcript
+    }
+}
+
 /// One Code session as the session sidebar lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeSessionSummary {
@@ -201,6 +225,10 @@ pub struct CodeSessionSummary {
     /// saved before features existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<feature::Feature>,
+    /// What its page is made of. [`Surface::Transcript`] in a file saved before a
+    /// session could be a program's own terminal.
+    #[serde(default, skip_serializing_if = "Surface::is_transcript")]
+    pub surface: Surface,
 }
 
 /// The thinking levels a Code project offers, deepest last. The model's own default
@@ -360,6 +388,14 @@ pub struct AgentStart {
     /// `prompt` is its own part. An empty id joins the feature with the same goal
     /// in this project, or starts a new one ([`feature::joins`]).
     pub feature: Option<feature::Feature>,
+    /// What its page is made of: Sovra's conversation, or the program's own
+    /// terminal interface. The second needs an `engine`.
+    pub surface: Surface,
+    /// The program's own name for the model it should use, such as `haiku`. Only
+    /// used for a [`Surface::Terminal`] session, where it is given to the program
+    /// when it starts ([`engine::tui_command`]); `None` leaves the choice to the
+    /// program.
+    pub engine_model: Option<String>,
 }
 
 impl AgentStart {
@@ -939,6 +975,14 @@ pub enum CodeEvent {
         sandboxed: bool,
     },
     Opened(CodeSessionSummary),
+    /// Where the program in a [`Surface::Terminal`] session stands, and one line on
+    /// what it works on ([`terminal_state::working_on`]). Sent when either changes,
+    /// not on every look at the terminal.
+    TerminalAgent {
+        session_id: String,
+        state: terminal_state::TerminalState,
+        working_on: String,
+    },
     /// A [`CodeCommand::StartAgent`] came to nothing, or left a session whose first
     /// request could not go out (it waits in the box).
     AgentNotStarted {
@@ -1431,6 +1475,9 @@ pub struct CodeState {
     /// The last things each agent wrote and did, as plain text, for every session
     /// and not only the open one.
     pub tails: BTreeMap<String, tail::LiveTail>,
+    /// Where the program in each terminal session stands and what it works on, as
+    /// last told ([`CodeEvent::TerminalAgent`]).
+    pub terminal_states: BTreeMap<String, (terminal_state::TerminalState, String)>,
     /// The time the next event is folded at; whoever owns the state sets it, so the
     /// reducer reads no clock.
     pub clock: crate::Timestamp,
@@ -1655,6 +1702,11 @@ impl CodeState {
                     .map(|session| session.for_display(*sandboxed))
                     .collect();
                 self.loaded = true;
+                self.terminal_states.retain(|id, _| {
+                    self.sessions
+                        .iter()
+                        .any(|session| session.id == *id && !session.archived)
+                });
                 self.tails.retain(|id, _| {
                     self.sessions
                         .iter()
@@ -1683,6 +1735,17 @@ impl CodeState {
                 self.active = Some(session.id.clone());
                 self.sessions.insert(0, session);
                 self.error = None;
+            }
+            CodeEvent::TerminalAgent {
+                session_id,
+                state,
+                working_on,
+            } => {
+                // A late word about a session that was archived meanwhile is dropped.
+                if self.open_session(session_id).is_some() {
+                    self.terminal_states
+                        .insert(session_id.clone(), (*state, working_on.clone()));
+                }
             }
             CodeEvent::Renamed { session_id, title } => {
                 if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
@@ -1887,6 +1950,7 @@ impl CodeState {
                     self.error = None;
                 }
                 self.tails.remove(session_id);
+                self.terminal_states.remove(session_id);
                 self.held.remove(session_id);
                 self.instructions.remove(session_id);
                 self.git.remove(session_id);

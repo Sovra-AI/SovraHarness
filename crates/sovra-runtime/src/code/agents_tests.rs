@@ -100,6 +100,8 @@ fn start(project: &Path, prompt: &str, mode: PermissionMode) -> CodeCommand {
         mode,
         own_copy: true,
         starting_point: StartingPoint::Ask,
+        surface: sovra_core::code::Surface::Transcript,
+        engine_model: None,
     })
 }
 
@@ -275,6 +277,8 @@ fn start_with(project: &Path, starting_point: StartingPoint) -> CodeCommand {
         mode: PermissionMode::Manual,
         own_copy: true,
         starting_point,
+        surface: sovra_core::code::Surface::Transcript,
+        engine_model: None,
     })
 }
 

@@ -13,6 +13,27 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.86.0] — 2027-01-02
+
+- **New session** explains when a coding program uses its own permissions and hides the Sovra approval setting in that mode. A first request starting with a dash stays part of the message.
+
+- **A session can be a coding program's own screen.** Claude Code, Codex, Grok,
+  OpenCode and Antigravity can run in a session as they do in your own terminal,
+  in a terminal Sovra holds, each in its own copy of the project. Sovra says
+  whether each one is working, waiting for you or finished, and what it is
+  working on. A message sent to such a session is typed into the program, Stop
+  sends it Esc, and a program that has ended is carried on from where it left
+  off. **New session** offers **Use its own screen** and the program's model;
+  see [Use its own screen](docs/code-tab.md#use-its-own-screen).
+
+- **A program in the terminal gets Esc, Tab, Shift+Tab and Shift+Enter.** While
+  the terminal has the keyboard these keys go to what is running in it, so a
+  coding program such as Claude Code or Codex can be stopped, completed and
+  switched between its modes there. Before, Esc hid the terminal, Shift+Tab
+  changed how much Sovra's helper asks, and Tab moved to the next button. Shift
+  with an arrow key, Home or End now reaches the program too. To hide a docked
+  terminal use its **Hide** button; Esc still closes panels everywhere else.
+
 ## [0.85.0] — 2027-01-02
 
 - **Highlighted deep research plan review, team customization, and live site telemetry.** Interactive deep research now drafts and highlights the plan immediately using your saved defaults, pauses with an auto-start countdown (10 seconds by default) before searching, and freezes the timer the moment you pause or customize. Choose report length, team size (`Auto`, `1`, `2`, `3`, `4`, or `6`), built-in research angles or active **Team** helpers, an optional focus note, and **Remember as my defaults** (also editable under Settings → Deep research defaults). Live runs now show a 4-step phase stepper, progress bar, sites found, pages read, domains, searches, facts noted, sites currently being viewed, an optional Plan/Board toggle, and a compact live bar above the message box.
@@ -7125,7 +7146,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.85.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.86.0...HEAD
+[0.86.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.85.0...v0.86.0
 [0.85.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.84.0...v0.85.0
 [0.84.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.4...v0.84.0
 [0.83.4]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.3...v0.83.4

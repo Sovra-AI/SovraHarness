@@ -927,6 +927,17 @@ asks which group the chat is for. Chats in a project, scheduled tasks and messag
 people are handed to nobody, nor is a message whose words can hold what not everyone in the
 group has seen.
 
+### Coding programs in their own screens
+
+With [Use its own screen](code-tab.md#use-its-own-screen) on, Sovra starts the
+installed program in the session folder with your account's permissions.
+The program controls its own approvals, credentials, network access and tools.
+It can read or change files outside a project copy and run commands without
+asking Sovra. Requests and project content can go to its provider. The first
+request and model name are launch arguments, which may be visible to other
+local processes. Keep secrets out of them. Review the program's own settings
+and trust prompts before using this mode.
+
 ### Interactive project terminal
 
 [Terminal](code-tab.md#project-terminal) uses the existing local
