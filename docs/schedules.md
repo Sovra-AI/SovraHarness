@@ -59,6 +59,12 @@ finished, or as **Didn't finish** with the reason, when they end.
 Skills that need you there (a file you attach, a Send button, an approval card)
 cannot finish unattended: the run is recorded as **Didn't finish** with the reason.
 
+A skill of yours with **Use it on its own when a request fits** off is only started by
+you. Add the task on this page yourself, or name the skill in your message when you ask
+in chat: "every Friday at 9 run /pay-bills". If you do not name it, the AI cannot put it
+in a task, and cannot start or resume a task that begins with it. It tells you to do
+that here. Tasks you already have keep running.
+
 The page shows active and paused tasks, how many are on, how many ran today,
 and how many finished in the last 30 days, plus recent results and a timeline
 for 24 hours, 7 days or 30 days. A prompt task has **Run in chat**, **Pause**

@@ -561,7 +561,10 @@ and refused outcomes; an ambiguous lost send is not blindly repeated.
 
 A trusted recipient can receive a limited number of sends per turn without
 review; UI-prepared drafts still require review. Confirmed scheduled jobs also
-send without a new review at execution time. Thus “every message requires a
+send without a new review at execution time. The AI cannot
+write a task that names a skill its person keeps for themselves, nor run or resume one that
+begins with it, unless the person named that skill in the message being answered. Tasks that
+come due are not asked again. Thus “every message requires a
 fresh confirmation” would be inaccurate. Trusting a chat and scheduling a send
 are security-relevant grants, especially when external message text enters
 model context. The recipient's service and devices also hold their own copies;
@@ -871,7 +874,20 @@ and the tasks on its first board. Meetings with their notes and archived tasks g
 person ticked them for that exact group and audience. Notes, files, chats, coding links,
 reminders and other boards never go. The choice and the exact place (group, people and the
 project's name there) are saved with the project. Later changes go only to recorded places, and
-Sovra never looks for another group that holds a project of the same name. A caller that gives
+Sovra never looks for another group that holds a project of the same name.
+
+A project is for one group at most. The group is saved when the project is first shared live or
+added from a group, as a live or a one-time copy, and it stays when sharing ends. Sovra checks
+this before anything is sent. It refuses a second group, a copy whose group is not known, and a
+project that was saved with two groups. Another group can still be sent a one-time copy, because
+the person reads that exact text first; it can contain what people in the first group wrote.
+Inside one group, text received from one audience is not sent to another until the person
+changes that text. The name, the instructions and each title, details and notes are tracked one
+by one, and tasks Sovra makes from somebody's meeting notes count as that person's. Text that a
+helper writes in the project counts as written by the person, so it goes to every audience the
+project is shared with.
+
+A caller that gives
 no choice sends neither meetings nor archived tasks. If Sovra cannot tell who the person is in
 the chosen group, nothing is sent. Static snapshot preview pages
 hold up to 6,000 bytes and the whole copy up to 512 KB, omitting file contents,
@@ -1043,7 +1059,9 @@ name shows exactly as it would be saved; the computer refuses any other list, so
 never saves more than the window would. **Save these changes** and **Bring into project** also
 look for passwords and keys that the project's history does not hold yet, in exactly what is
 about to be saved, including the steps an agent saved in its own copy. Such files are named and
-go in only after a separate yes at the computer; a paired phone cannot give it. What a person
+go in only after a separate yes at the computer; a paired phone cannot give it. A phone that controls
+the window is refused the offer, the yes and the tick boxes, and is told to finish at the
+computer. What a person
 saves with **Save a checkpoint…** or in a terminal is not checked. It is
 refused while an agent works in the project folder itself, or when the unsaved files
 are no longer the ones shown. **Ask this session to fit its work to the project** and **Update this copy
@@ -1058,7 +1076,7 @@ it, so what a person staged in a step of their own stays.
 To make copies of a folder that has no saved history, Sovra can save a starting
 point of it: it runs `git init` there when needed and saves the folder's files as one
 local state. It does this only after the person at the computer agreed to a question
-that names the number of files, never for a request from a phone, never for a folder
+that names the number of files, never for a request from a phone, nor by a phone that controls the window, never for a folder
 that is part of another project with nothing saved or that holds other projects with
 their own history, never for the home folder, a folder above it, a general folder
 directly inside it (Desktop, Documents, Downloads and the like, matched by English

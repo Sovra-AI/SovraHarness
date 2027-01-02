@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use sovra_core::file_index::{FileIndex, IndexCommand, IndexEvent, IndexStatus};
-use sovra_core::group::MAX_SHARED_ARTIFACT_BYTES;
+use sovra_core::group::{GroupId, MAX_SHARED_ARTIFACT_BYTES, Space};
 use sovra_core::projects::{
     FileScope, JoinedProject, MAX_PROJECT_NAME, MAX_PROJECT_NOTE, PROJECT_RECORD, Project,
     ProjectBook, ProjectCommand, ProjectError, ProjectEvent, ProjectSource, SharedPiece,
@@ -696,6 +696,7 @@ impl Shared {
         id: String,
         name: String,
         by: String,
+        (group, space): (GroupId, Space),
         version: String,
         text: String,
     ) {
@@ -741,6 +742,9 @@ impl Shared {
                     "This project was deleted. Restore it under Recently deleted first.".into(),
                 )
                 .await;
+        }
+        if let Some(why) = known.as_ref().and_then(|known| known.cannot_take(group)) {
+            return self.failed(Some(&id), why.words().into()).await;
         }
         let fresh = known.is_none();
         let worker = self.clone();
@@ -828,6 +832,7 @@ impl Shared {
                 changed.push(book.create(&id, &name, crate::now())?);
             }
             changed.push(book.set_joined(&id, &home, joined, crate::now())?);
+            changed.push(book.set_copied_from(&id, group, space, crate::now())?);
             if let Some(own) = kept {
                 changed.push(book.add_sources(&id, None, vec![own], crate::now())?);
             }
@@ -1332,9 +1337,10 @@ impl ProjectsRuntime {
                 id,
                 name,
                 by,
+                from,
                 shared: version,
                 text,
-            } => shared.join(id, name, by, version, text).await,
+            } => shared.join(id, name, by, from, version, text).await,
             ProjectCommand::LoadChats { id } => {
                 self.jobs.spawn_on(shared.load_chats(id), &self.handle);
             }

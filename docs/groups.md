@@ -154,7 +154,28 @@ Unticking stops later changes; what the group has already stays there.
 **Where changes go.** Sovra writes down each place a project is shared with: the
 group, the people in it, and the project's name there. A change goes to those
 places and nowhere else, even if another group holds a project with the same name.
-What you receive from one group is not passed on to another by itself.
+
+**A project is for one group at most.** What a group writes becomes part of the
+project: its chats read it, and it would go out again with your next change. So a
+project you shared live with Family, or added from Family, cannot be shared live with
+Work, also after you stop sharing it. The share window says so as soon as you choose
+Work, and **Send a one-time copy** takes you to the page where you read the exact
+text before Work gets it. Before you share a project live for the first time, the
+window tells you that it will be for that group only.
+
+Sovra writes down the group when you share a project live or add one from a group. For
+a project you added with an earlier version it looks the group up. If it cannot find
+it, the project cannot be shared live, and you can still send a one-time copy.
+
+**Several people in one group.** You can share a project with Anna and, separately,
+with Bob. What you write goes to both. What Anna writes is for you, and does not go on
+to Bob until you change that text yourself. Then it counts as yours, and all of that
+text goes. The name, the instructions, and the title and details of each task count one
+by one: when you move a task Anna reworded, Bob's copy moves too and keeps the words he
+already had. A task Bob never had, and that Anna wrote, is not sent to him. The share
+window says how many things stay out for that reason. If you then bring Bob's copy up
+to date here, the words Anna wrote stay as they are, and you find Bob's words for the
+same thing in **Groups → Shared**.
 
 **Archived and removed tasks.** When you archive a task the group already has, the
 group is told to put it away, in the words it already had. Otherwise everybody

@@ -652,7 +652,8 @@ impl Actor {
             return Ok("Delivered. It will read this when its current turn ends.".into());
         }
         let shown = agent_talk::shown(&letter);
-        self.send_shown(target.id, letter, shown).await?;
+        self.send_shown(target.id, letter, shown, String::new())
+            .await?;
         Ok(if target.state == AgentState::Working {
             "Delivered.".into()
         } else {
@@ -701,7 +702,7 @@ impl Actor {
             ),
         };
         self.talk_budget.person_spoke(&session_id);
-        self.send_shown(session_id, prompt, Some(shown.to_owned()))
+        self.send_shown(session_id, prompt, Some(shown.to_owned()), String::new())
             .await
     }
 

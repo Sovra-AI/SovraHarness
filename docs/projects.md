@@ -400,6 +400,10 @@ looks up to the AI you chose, as any chat does.
 This sends one copy, as it is now. To keep a group up to date with what you change
 later, use [a live copy](groups.md#share-a-project-live-or-snapshot) instead.
 
+A project is for one group at most once it is shared live or came from a group, because
+what that group writes becomes part of it and would go out with your next change. You
+can still send any group a one-time copy, since you read exactly what goes each time.
+
 1. Open the project and press **Share**. Choose a [group](groups.md) from the
    list. You can pick any group where you can add things, regardless of which
    group is open on the Groups page. If you have none, press **Open Groups**
@@ -437,7 +441,9 @@ copy up to date. Any edits they made to the earlier note are kept as
 **My changed copy**. If the note was switched off, the new version and
 the edited copy both stay off. If the project has no room for both copies,
 free a space and press **Get it** again. Your edits stay where they are
-until the update succeeds. Choose another group to share a separate copy.
+until the update succeeds. Choose another group to share a separate copy. If the
+project is for one group and you send a copy to another, the page reminds you that
+people in the first one may have written parts of it.
 
 **Stop sharing** asks for confirmation. It withdraws that group's document.
 It cannot recall a copy someone has already kept. Helpers on computers that

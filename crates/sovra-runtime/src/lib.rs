@@ -1816,7 +1816,7 @@ async fn serve(
                     .unwrap_or(base);
                 let storage_tools = storage.tools().await;
                 let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
-                let schedule_tools = schedules.tools_for(&session_id, holds);
+                let schedule_tools = schedules.tools_for(&session_id, &prompt, holds);
                 let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
                 let base = base.with_chat_media_provider(chat_media_provider.for_turn(holds));
                 if let Some(previous) = runs.remove(&session_id) {
@@ -2336,7 +2336,7 @@ async fn serve(
                         artifact_library.saver(&session_id, memory_control.projects(), holds);
                     let screen_maker = screens.maker(holds);
                     let terminal_access = terminal.access();
-                    let schedule_tools = schedules.tools_for(&session_id, holds);
+                    let schedule_tools = schedules.tools_for(&session_id, &prompt, holds);
                     let observer = inputs.clone();
                     let chrome_control: Arc<dyn sovra_core::chrome_helper::ChromeControl> =
                         Arc::new(chrome::SessionChromeControl::new(

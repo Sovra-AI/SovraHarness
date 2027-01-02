@@ -2,6 +2,7 @@
 //! and whether it gets its own copy are chosen already and can be changed here.
 
 use super::*;
+use crate::remote_control_view::decline_phone_action;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::prelude::FluentBuilder as _;
 use sovra_core::code::AgentStart;
@@ -10,7 +11,11 @@ use sovra_core::code::feature::Feature;
 use sovra_core::code::start_check::{
     NotReady, StartAnswer, StartForm, StartQuestion, copy_by_default, not_ready,
 };
-use sovra_core::code::{starting_point::StartingPoint, terminal_agents::Name};
+use sovra_core::code::{
+    bring_in::PASSWORD_AT_THE_COMPUTER,
+    starting_point::{SAVE_AT_THE_COMPUTER, StartingPoint},
+    terminal_agents::Name,
+};
 
 const PROMPT_LABEL: &str = "What the new session should do";
 /// Files with a password in them shown to choose from; the others are left out.
@@ -524,8 +529,12 @@ impl CodeView {
         }
     }
 
-    /// The person answered the open question.
+    /// The person answered the open question. Saving a starting point is not for a phone
+    /// to say yes to: the question stays open for the person at the computer.
     fn answer_start(&mut self, answer: StartAnswer, window: &mut Window, cx: &mut Context<Self>) {
+        if answer == StartAnswer::Save && decline_phone_action(SAVE_AT_THE_COMPUTER, cx) {
+            return;
+        }
         let Some(asked) = self.new_agent.question.take() else {
             return;
         };
@@ -1185,6 +1194,9 @@ impl CodeView {
                     .label(path)
                     .checked(file.include)
                     .on_click(cx.listener(move |view, checked: &bool, _, cx| {
+                        if decline_phone_action(PASSWORD_AT_THE_COMPUTER, cx) {
+                            return;
+                        }
                         if let Some(asked) = &mut view.new_agent.question {
                             asked.question.include(index, *checked);
                         }

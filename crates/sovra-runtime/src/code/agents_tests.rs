@@ -6,6 +6,9 @@ use super::*;
 use sovra_core::code::starting_point::{self, Agreed, NoCopy, StartingPoint};
 use sovra_core::code::{AgentStart, PermissionMode};
 
+#[path = "named_skills_tests.rs"]
+mod named_skills;
+
 /// Keep the short test prompts as names. A naming request must neither trigger
 /// tool calls nor count as a turn when checking what the coding helper heard.
 pub(super) fn naming_reply(request: &http::Request) -> Option<http::Reply> {

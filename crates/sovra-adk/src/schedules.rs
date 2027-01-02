@@ -117,6 +117,8 @@ A task can use a skill: when they name one, start the prompt with it, such as \
 \"/web-search today's headlines\"; the skill only works as the very first thing in the prompt. \
 \"/team\" followed by the request asks their helpers. \
 A skill that only opens a page, or one that is unknown or switched off, is refused. \
+So is a skill that only the person starts, unless they named it in the message you are \
+answering: ask them to add or run that task themselves on the Schedules page. \
 Never invent a run: list first, never invent when, who, or next-run. \
 Then create, pause, resume, or run now only when the person asked. \
 A task that sends a message cannot be run now by you; the person presses Run now in Schedules. \

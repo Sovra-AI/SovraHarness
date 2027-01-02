@@ -7,6 +7,7 @@
 //! phones read the same cards, so they always agree.
 
 use super::*;
+use crate::remote_control_view::decline_phone_action;
 use sovra_core::code::board::{AgentAsk, AgentCard, AgentState};
 use sovra_core::code::bring_in::{self, Blocked};
 use sovra_core::code::projects::{self, ProjectEntry};
@@ -1753,7 +1754,8 @@ impl CodeView {
     }
 
     /// A button that first asks, in a card under the row, and does its work only after
-    /// the yes.
+    /// the yes. What only the person at the computer may say yes to
+    /// ([`bring_in::only_at_the_computer`]) a paired phone can neither open nor answer.
     fn confirmed(
         &self,
         place: &'static str,
@@ -1764,12 +1766,18 @@ impl CodeView {
         let t = design::tokens(cx);
         let id = row.id.clone();
         let control = ask.control;
+        let only_here = bring_in::only_at_the_computer(&ask.command);
+        let from_a_phone =
+            move |cx: &mut App| only_here.is_some_and(|why| decline_phone_action(why, cx));
         if self.confirm_save.as_deref() != Some(row.id.as_str()) {
             return design::button(format!("{control}-{place}-{}", row.id), ask.offer, cx)
                 .small()
                 .accessibility_label(ask.offer_name)
                 .tooltip(ask.offer_tip)
                 .on_click(cx.listener(move |view, _, _, cx| {
+                    if from_a_phone(cx) {
+                        return;
+                    }
                     view.confirm_save = Some(id.clone());
                     cx.notify();
                 }))
@@ -1817,6 +1825,9 @@ impl CodeView {
                         .small()
                         .accessibility_label(ask.yes_name)
                         .on_click(cx.listener(move |view, _, _, cx| {
+                            if from_a_phone(cx) {
+                                return;
+                            }
                             view.confirm_save = None;
                             view.dispatch(command.clone(), cx);
                         })),

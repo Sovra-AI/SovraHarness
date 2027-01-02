@@ -13,6 +13,8 @@ pub(super) struct Found {
     pub(super) skills: Vec<CodeSkill>,
     /// `<skill_content>` blocks for skills the prompt names with `@id`.
     pub(super) mentioned: Vec<String>,
+    /// The skills kept for the developer that they named, by id.
+    pub(super) named: Vec<String>,
 }
 
 /// The folders outside the project that skills come from.
@@ -28,13 +30,15 @@ pub(super) struct Places {
 }
 
 /// Skills under the home folder (`~/.claude`, `~/.agents`), the global `OpenCode`
-/// folder and every folder from `root` (the git root) down to `folder`.
+/// folder and every folder from `root` (the git root) down to `folder`. `typed` is what
+/// the developer typed of `prompt`.
 pub(super) async fn discover(
     finder: Option<Arc<dyn SkillFiles>>,
     places: Places,
     root: PathBuf,
     folder: PathBuf,
     prompt: String,
+    typed: String,
 ) -> Found {
     let Some(finder) = finder else {
         return Found::default();
@@ -60,13 +64,15 @@ pub(super) async fn discover(
             }
         }
         let found = skills::merge(finder.discover(&roots));
-        let mentioned = skills::mentioned(&prompt, &found)
+        let mentioned = skills::mentioned(&prompt, &typed, &found)
             .into_iter()
             .map(|skill| skills::model_output(skill, &finder.sample_files(skill)))
             .collect();
+        let named = skills::named_to_keep(&typed, &found);
         Found {
-            skills: skills::for_this_request(found, &prompt),
+            skills: skills::for_this_request(found, &typed),
             mentioned,
+            named,
         }
     };
     tokio::task::spawn_blocking(scan)
@@ -138,7 +144,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_skill_kept_for_the_person_reaches_a_turn_only_when_they_name_it() {
-        let turn = |prompt: &str| {
+        let turn = |prompt: &str, typed: &str| {
             discover(
                 Some(Arc::new(Library)),
                 Places {
@@ -148,12 +154,22 @@ mod tests {
                 "/repo".into(),
                 "/repo".into(),
                 prompt.to_owned(),
+                typed.to_owned(),
             )
         };
-        let unnamed = turn("Write my invoices").await;
-        assert!(unnamed.skills.is_empty(), "{:?}", unnamed.skills);
-        assert_eq!(unnamed.mentioned, Vec::<String>::new());
-        let named = turn("@invoices for May").await;
+        for (prompt, typed) in [
+            ("Write my invoices", "Write my invoices"),
+            // Somebody else's words in the request.
+            ("@invoices for May", ""),
+            ("@invoices for May", "for May"),
+        ] {
+            let unnamed = turn(prompt, typed).await;
+            assert!(unnamed.skills.is_empty(), "{:?}", unnamed.skills);
+            assert_eq!(unnamed.mentioned, Vec::<String>::new());
+            assert_eq!(unnamed.named, Vec::<String>::new());
+        }
+        let named = turn("@invoices for May", "@invoices for May").await;
+        assert_eq!(named.named, ["invoices"]);
         assert_eq!(named.skills.len(), 1, "and its files can be read");
         assert!(named.mentioned[0].contains("Ask for the client first."));
     }

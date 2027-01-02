@@ -241,7 +241,7 @@ async fn making_a_look_up_task_while_the_switch_is_off_says_that_it_waits() {
         let bench = Bench::start(&ScheduleBook::default(), web);
         let answer = bench
             .runtime
-            .tools(None)
+            .tools_for("a-chat", "Look it up each morning", None)
             .call(ScheduleCommand::CreateResearch {
                 name: "News".into(),
                 cadence: "every day at 9".into(),

@@ -7,8 +7,10 @@ use super::*;
 /// One place, or an older copy whose group is not known.
 struct LiveLine {
     words: String,
-    /// Something waits, and the person can try again.
+    /// Something is not sent.
     failed: bool,
+    /// The person can try again.
+    retry: bool,
     place: Option<SharedPlace>,
 }
 
@@ -42,6 +44,7 @@ fn live_lines(project: &Project, groups: &[GroupSummary], at_home: bool) -> Vec<
                         from, so nothing was sent. You can add the project again in Groups."
                     .to_owned(),
                 failed: true,
+                retry: true,
                 place: None,
             })
             .into_iter()
@@ -50,16 +53,29 @@ fn live_lines(project: &Project, groups: &[GroupSummary], at_home: bool) -> Vec<
     (project.shared_places.iter())
         .filter_map(|place| {
             let name = place_name(place, groups);
-            let words = match place.not_shared() {
-                Some(why) => format!("Saved here, not shared yet with {name}. {why}"),
-                None if at_home => {
-                    format!("Shared live with {name}. What you change here is sent there, too.")
+            let refused = project.cannot_take(place.group);
+            let words = match (refused, place.not_shared()) {
+                (Some(why), _) => {
+                    format!("Not shared with {name} any more. {}", why.reason(None))
                 }
-                None => return None,
+                (None, Some(why)) => format!("Saved here, not shared yet with {name}. {why}"),
+                (None, None) if at_home => {
+                    let others = if project.holds_back_from(&place.space) {
+                        " What others wrote for other people is not."
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "Shared live with {name}. What you change here is sent there, too.{others}"
+                    )
+                }
+                (None, None) => return None,
             };
+            let failed = refused.is_some() || place.not_shared().is_some();
             Some(LiveLine {
                 words,
-                failed: place.not_shared().is_some(),
+                failed,
+                retry: failed && refused.is_none(),
                 place: Some(place.clone()),
             })
         })
@@ -123,7 +139,7 @@ impl ProjectsView {
             } else {
                 words
             })
-            .when(line.failed, |row| {
+            .when(line.retry, |row| {
                 row.child(design::in_sight(
                     design::calm_button(("project-live-retry", index), "Try again", cx).on_click(
                         cx.listener(|_, _, _, cx| {

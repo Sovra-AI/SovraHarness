@@ -226,6 +226,10 @@ pub fn within_limits(files: usize, bytes: u64) -> Result<(), NoCopy> {
     }
 }
 
+/// Said on a paired phone that answers the question before a starting point for the
+/// person. The question stays open on the computer.
+pub const SAVE_AT_THE_COMPUTER: &str = "Saving a starting point puts this folder's files into the project's history. Answer this on the computer.";
+
 /// Said when saving a starting point did not work. Whatever was begun is undone.
 pub const SAVE_FAILED: &str = "Couldn't save a starting point of this folder, so nothing in it was changed. Close other programs that are writing in it and try again, or start the session without its own copy.";
 

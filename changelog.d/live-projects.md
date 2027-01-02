@@ -3,6 +3,14 @@
   exact group and people, and sends changes there and nowhere else. Live copies you
   joined earlier are matched to their own group. Projects you shared live yourself need
   to be shared once more to go on sending changes.
+- **A project is for one group at most.** A project you added from Family could be
+  shared live with Work, and Family's words went along with your next change. Sovra now
+  refuses a second group before anything is sent, says so as soon as you choose it, and
+  offers a one-time copy that you read first. This also holds after you stop sharing.
+- **What one person wrote is not passed on to another.** If you share a project with
+  Anna and, separately, with Bob, what Anna writes stays between the two of you until
+  you change that text yourself. Name, instructions, titles and details are sent one by one,
+  so renaming a project or moving a task sends nothing else along.
 - **See what a live copy sends before it goes.** The share sheet lists the name,
   instructions and tasks that will be sent. Meetings with their notes and archived tasks
   are sent only if you tick them, and later changes keep to that choice.

@@ -2815,7 +2815,31 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let groups = self.models.read(cx).groups.groups_to_share_with();
-        self.share_sheet.open_with(item, &groups, window, cx);
+        let own_group = match &item {
+            crate::group_share_sheet::ShareItem::Project { project_id, .. } => {
+                (self.state.projects.book.get(project_id))
+                    .and_then(sovra_core::projects::Project::its_group)
+            }
+            _ => None,
+        };
+        self.share_sheet
+            .open_with(item, &groups, own_group, window, cx);
+    }
+
+    /// Opens the page that sends `group` a one-time copy of a project.
+    pub(crate) fn copy_project_to(
+        &mut self,
+        project: String,
+        group: sovra_core::group::GroupId,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.projects.open = Some(project.clone());
+        self.select_tab(NavTab::Projects, cx);
+        let view = self.projects_view.clone();
+        // The page asks this window for the groups, which is busy until the end of this.
+        cx.defer(move |cx| {
+            view.update(cx, |view, cx| view.copy_for_group(&project, group, cx));
+        });
     }
 
     pub fn select_tab(&mut self, tab: NavTab, cx: &mut Context<Self>) {

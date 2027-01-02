@@ -362,8 +362,15 @@ impl Actor {
         {
             return Ok(false);
         }
+        // The rest of it is Sovra's and the reviewer's: only the goal is the person's.
+        let typed = pending.expected.objective;
         if let Err(message) = self
-            .send_shown(session.to_owned(), pending.prompt, Some(pending.shown))
+            .send_shown(
+                session.to_owned(),
+                pending.prompt,
+                Some(pending.shown),
+                typed,
+            )
             .await
         {
             self.pause_goal(session, &format!("Could not start the goal: {message}"))

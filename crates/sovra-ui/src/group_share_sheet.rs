@@ -5,7 +5,9 @@
 //! 2. Pick Audience: Everyone, any Circle, or any 1-on-1 person (searchable, no cap).
 //! 3. Preview / item-specific options (Live vs Snapshot for Projects, Note vs Doc
 //!    for Chat messages, editable statement for Notes/Memories). A live project shows
-//!    what [`sovra_core::projects::live::changes`] sends, and nothing else.
+//!    what [`sovra_core::projects::live::changes`] sends, and nothing else. A group the
+//!    project may not be shared with is refused as soon as it is chosen, and the button
+//!    then opens the one-time copy for it.
 //! 4. `ShareRequestId`-tracked submit so concurrent shares never cross-talk.
 
 use gpui_kit::assets::IconName;
@@ -29,7 +31,7 @@ use sovra_core::group::{
     GroupCommand, GroupEvent, GroupId, GroupSummary, GroupsView, OpHash, PersonId, ShareRequestId,
     Space, Template,
 };
-use sovra_core::projects::{LiveChoice, LivePreview, ProjectBook, live};
+use sovra_core::projects::{LiveChoice, LivePreview, NotFor, ProjectBook, live};
 
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
@@ -109,6 +111,10 @@ pub(crate) struct LiveShare {
     preview: LivePreview,
     meetings: usize,
     archived: usize,
+    /// How many things others wrote for other people, which these people do not get.
+    held_back: usize,
+    /// Sharing it now makes it a project for this one group.
+    first_group: bool,
     not_sent: &'static str,
 }
 
@@ -162,12 +168,14 @@ impl GroupShareSheet {
         &mut self,
         item: ShareItem,
         groups: &[GroupSummary],
+        own_group: Option<GroupId>,
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) {
-        let default_group = self
-            .last_group
-            .filter(|id| groups.iter().any(|g| g.group == *id && g.can_share))
+        let can_share = |id: &GroupId| groups.iter().any(|g| g.group == *id && g.can_share);
+        let default_group = own_group
+            .filter(can_share)
+            .or_else(|| self.last_group.filter(can_share))
             .or_else(|| groups.iter().find(|g| g.can_share).map(|g| g.group))
             .or_else(|| groups.first().map(|g| g.group));
         self.selected_group = default_group;
@@ -252,8 +260,13 @@ impl GroupShareSheet {
         Some(Space::pair(me, person))
     }
 
-    /// What sharing the live project on this sheet would send now.
-    pub(crate) fn live(&self, book: &ProjectBook, groups: &GroupsView) -> Option<LiveShare> {
+    /// What sharing the live project on this sheet would send now, or why the chosen
+    /// group cannot get it.
+    pub(crate) fn live(
+        &self,
+        book: &ProjectBook,
+        groups: &GroupsView,
+    ) -> Option<Result<LiveShare, String>> {
         let Some(ShareItem::Project {
             project_id,
             live: true,
@@ -264,6 +277,15 @@ impl GroupShareSheet {
         };
         let project = book.get(project_id).filter(|project| project.is_active())?;
         let group = self.selected_group?;
+        if let Some(why) = project.not_for(group) {
+            let known = groups.groups_to_share_with();
+            let name = match why {
+                NotFor::For(other) => (known.iter().find(|known| known.group == other))
+                    .map(|known| known.name.as_str()),
+                NotFor::Unknown | NotFor::TwoGroups => None,
+            };
+            return Some(Err(why.reason(name)));
+        }
         let space = self.space(groups)?;
         let before = project.place_in(&group, &space);
         let had = before.map(|place| place.choice).unwrap_or_default();
@@ -277,7 +299,7 @@ impl GroupShareSheet {
                 && there.project_uid == place.project_uid
         });
         let items = live::newly_shared(project, before, choice, there);
-        Some(LiveShare {
+        Some(Ok(LiveShare {
             revision: project.revision,
             shared: before.is_some(),
             had,
@@ -287,8 +309,10 @@ impl GroupShareSheet {
             archived: (project.board.cards.iter())
                 .filter(|card| card.archived)
                 .count(),
+            held_back: live::held_back(project, &place, there),
+            first_group: project.its_group().is_none(),
             not_sent: live::stays_here(project),
-        })
+        }))
     }
 
     fn submit(shell: &mut Shell, cx: &mut Context<Shell>) {
@@ -406,10 +430,16 @@ impl GroupShareSheet {
                 if live {
                     let shown = (shell.share_sheet)
                         .live(&shell.state.projects.book, &shell.models().read(cx).groups);
-                    let Some(shown) = shown else {
-                        shell.share_sheet.error = Some("This project is no longer here.".into());
-                        cx.notify();
-                        return;
+                    let shown = match shown {
+                        Some(Ok(shown)) => shown,
+                        refused => {
+                            let why = refused.and_then(Result::err);
+                            shell.share_sheet.error = Some(
+                                why.unwrap_or_else(|| "This project is no longer here.".into()),
+                            );
+                            cx.notify();
+                            return;
+                        }
                     };
                     GroupCommand::ShareProjectLive {
                         project_id,
@@ -491,7 +521,7 @@ impl GroupShareSheet {
     pub(crate) fn render(
         &self,
         groups: &[GroupSummary],
-        live_share: Option<&LiveShare>,
+        live_share: Option<&Result<LiveShare, String>>,
         cx: &mut Context<Shell>,
     ) -> Option<AnyElement> {
         if !self.open {
@@ -513,6 +543,8 @@ impl GroupShareSheet {
             ShareItem::File { file_name, .. } => format!("Share {file_name}"),
         };
         let busy = self.pending.is_some();
+        // Said as soon as the group is chosen. Nothing below it would lead anywhere.
+        let refused = (live_share.and_then(|live| live.as_ref().err())).zip(chosen);
 
         let mut body = v_flex().w_full().min_w_0().gap(t.space.medium);
 
@@ -550,8 +582,27 @@ impl GroupShareSheet {
                 )),
         );
 
+        if let Some((why, group)) = refused {
+            let words = format!(
+                "{why} You can send {} a one-time copy instead. You read exactly what goes \
+                 before it is sent.",
+                group.name
+            );
+            body = body.child(design::announced(
+                div()
+                    .id("share-sheet-not-for-group")
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(words.clone())
+                    .w_full()
+                    .min_w_0()
+                    .sovra_text(TextRole::Detail, cx)
+                    .child(design::paragraph(words)),
+            ));
+        }
+
         // 2. Pick Audience (zero .take(4) truncation)
-        if let Some(group) = chosen {
+        if let Some(group) = chosen.filter(|_| refused.is_none()) {
             let mut audience = v_flex()
                 .gap(t.space.compact)
                 .child(caption("2. Audience", cx))
@@ -687,7 +738,9 @@ impl GroupShareSheet {
                     ),
             );
         }
-        if let ShareItem::Project { live, .. } = item {
+        if let ShareItem::Project { live, .. } = item
+            && refused.is_none()
+        {
             let is_live = *live;
             body = body.child(
                 v_flex()
@@ -746,7 +799,11 @@ impl GroupShareSheet {
                     .child(caption("3. Details", cx))
                     .child(Textarea::new(&self.draft).aria_label("Share details")),
             ),
-            Some(live_share) => body.child(self.what_is_sent(live_share, cx)),
+            Some(Ok(live_share)) => {
+                let name = chosen.map_or("this group", |group| group.name.as_str());
+                body.child(self.what_is_sent(live_share, name, cx))
+            }
+            Some(Err(_)) => body,
             None => {
                 let why = match (self.selected_group, self.selected_person) {
                     (Some(_), Some(_)) => WHO_IN_THAT_GROUP,
@@ -763,7 +820,8 @@ impl GroupShareSheet {
                 )
             }
         };
-        let nothing_to_share = is_live && live_share.is_none_or(LiveShare::nothing_new);
+        let nothing_to_share = is_live
+            && !live_share.is_some_and(|live| live.as_ref().is_ok_and(|live| !live.nothing_new()));
 
         if let Some(error) = &self.error {
             body = body.child(caption(error.clone(), cx).text_color(cx.theme().danger));
@@ -815,29 +873,57 @@ impl GroupShareSheet {
                         )
                         .child(body)
                         .child(
-                            h_flex().justify_end().gap(t.space.small).child(
-                                design::primary_button(
-                                    "share-sheet-submit",
-                                    if busy { "Sharing…" } else { "Share" },
-                                    cx,
-                                )
-                                .disabled(
-                                    busy || nothing_to_share || chosen.is_none_or(|g| !g.can_share),
-                                )
-                                .on_click(cx.listener(
-                                    |shell, _, _, cx| {
+                            h_flex()
+                                .justify_end()
+                                .gap(t.space.small)
+                                .child(match refused {
+                                    Some((_, group)) => design::primary_button(
+                                        "share-sheet-copy-instead",
+                                        "Send a one-time copy",
+                                        cx,
+                                    )
+                                    .accessibility_label(format!(
+                                        "Send {} a one-time copy",
+                                        group.name
+                                    ))
+                                    .on_click(cx.listener(|shell, _, _, cx| {
+                                        Self::copy_instead(shell, cx);
+                                    })),
+                                    None => design::primary_button(
+                                        "share-sheet-submit",
+                                        if busy { "Sharing…" } else { "Share" },
+                                        cx,
+                                    )
+                                    .disabled(
+                                        busy || nothing_to_share
+                                            || chosen.is_none_or(|g| !g.can_share),
+                                    )
+                                    .on_click(cx.listener(|shell, _, _, cx| {
                                         Self::submit(shell, cx);
-                                    },
-                                )),
-                            ),
+                                    })),
+                                }),
                         ),
                 )
                 .into_any_element(),
         )
     }
 
+    /// Goes on to the one-time copy of this project for the chosen group, where the exact
+    /// text is shown before it is sent.
+    fn copy_instead(shell: &mut Shell, cx: &mut Context<Shell>) {
+        let sheet = &mut shell.share_sheet;
+        let (Some(ShareItem::Project { project_id, .. }), Some(group)) =
+            (sheet.item.clone(), sheet.selected_group)
+        else {
+            return;
+        };
+        sheet.close();
+        shell.copy_project_to(project_id, group, cx);
+        cx.notify();
+    }
+
     /// The summary, the two ticks and, when asked for, every title that goes.
-    fn what_is_sent(&self, live: &LiveShare, cx: &mut Context<Shell>) -> AnyElement {
+    fn what_is_sent(&self, live: &LiveShare, group: &str, cx: &mut Context<Shell>) -> AnyElement {
         let t = design::tokens(cx);
         let choice = live.choice;
         let summary = match live.preview.in_words() {
@@ -872,6 +958,27 @@ impl GroupShareSheet {
                     .sovra_text(TextRole::Detail, cx)
                     .child(design::paragraph(summary)),
             )
+            .when(live.held_back > 0, |part| {
+                let words = if live.held_back == 1 {
+                    "1 thing stays here, because somebody else wrote it for other people. \
+                     Change it yourself to send it."
+                        .to_owned()
+                } else {
+                    format!(
+                        "{} things stay here, because others wrote them for other people. \
+                         Change one yourself to send it.",
+                        live.held_back
+                    )
+                };
+                part.child(Self::note("share-sheet-live-held-back", words, cx))
+            })
+            .when(live.first_group, |part| {
+                let words = format!(
+                    "A project is for one group at most. Once you share it, this one is for \
+                     {group} only. You can still send other groups a one-time copy."
+                );
+                part.child(Self::note("share-sheet-live-one-group", words, cx))
+            })
             .child(
                 tick(
                     "share-sheet-live-meetings",
@@ -928,6 +1035,16 @@ impl GroupShareSheet {
             .when(!nothing && self.live_details, |part| {
                 part.child(Self::everything_sent(&live.preview, cx))
             })
+            .into_any_element()
+    }
+
+    fn note(id: &'static str, words: String, cx: &mut Context<Shell>) -> AnyElement {
+        caption(words.clone(), cx)
+            .id(id)
+            .test_support()
+            .role(Role::Note)
+            .aria_label(words)
+            .whitespace_normal()
             .into_any_element()
     }
 
