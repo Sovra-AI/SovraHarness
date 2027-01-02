@@ -155,7 +155,7 @@ impl Skill {
         .to_owned();
 
         let summary = if self.name == "deep-research" {
-            "Builds a highlighted research plan first, pauses with a short countdown so you can choose your team size, research helpers, report length, or save your defaults, then tracks live sites and pages read before saving a sourced report.".to_owned()
+            "See the questions and who will check each one. Add topics or skip steps before Sovra searches the web and saves a report with links to its sources.".to_owned()
         } else {
             self.description
                 .strip_prefix("Consult this specialist when you need help with: ")

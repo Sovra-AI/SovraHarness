@@ -8,26 +8,39 @@ use serde::{Deserialize, Serialize};
 use super::{ResearchDepth, safe_source_url};
 use crate::teams::TeamMember;
 
-/// How many parallel research helpers to run.
+impl ResearchDepth {
+    /// Target for a new plan. Changing parallelism must never drop questions.
+    #[must_use]
+    pub fn planned_questions(self) -> usize {
+        match self {
+            Self::Short => 2,
+            Self::Detailed => 3,
+            Self::VeryDetailed => 5,
+        }
+    }
+}
+
+/// How many questions can be researched at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResearchTeamSize {
-    /// Picks a sensible team size based on the report depth.
+    /// Use the default concurrency limit.
     #[default]
     Auto,
-    /// Fixed number of helpers (always clamped to `1..=6` when executed).
+    /// Maximum number of simultaneous questions, clamped to `1..=6`.
     Fixed(u8),
 }
 
 impl ResearchTeamSize {
     pub const MIN: u8 = 1;
     pub const MAX: u8 = 6;
-    pub const PRESETS: [Self; 6] = [
+    pub const PRESETS: [Self; 7] = [
         Self::Auto,
         Self::Fixed(1),
         Self::Fixed(2),
         Self::Fixed(3),
         Self::Fixed(4),
+        Self::Fixed(5),
         Self::Fixed(6),
     ];
 
@@ -37,19 +50,6 @@ impl ResearchTeamSize {
         match self {
             Self::Auto => Self::Auto,
             Self::Fixed(n) => Self::Fixed(n.clamp(Self::MIN, Self::MAX)),
-        }
-    }
-
-    /// Number of research questions to plan.
-    #[must_use]
-    pub fn resolved_count(self, depth: ResearchDepth) -> usize {
-        match self {
-            Self::Auto => match depth {
-                ResearchDepth::Short => 2,
-                ResearchDepth::Detailed => 3,
-                ResearchDepth::VeryDetailed => 5,
-            },
-            Self::Fixed(n) => usize::from(n.clamp(Self::MIN, Self::MAX)),
         }
     }
 
@@ -65,7 +65,7 @@ impl ResearchTeamSize {
     /// Short button label.
     #[must_use]
     pub fn short_label(self) -> &'static str {
-        match self {
+        match self.normalized() {
             Self::Auto => "Auto",
             Self::Fixed(1) => "1",
             Self::Fixed(2) => "2",
@@ -76,17 +76,17 @@ impl ResearchTeamSize {
         }
     }
 
-    /// Plain-English hint explaining speed and credit trade-offs.
+    /// Explain the limit separately from the number of questions on the plan.
     #[must_use]
     pub fn summary_hint(self) -> &'static str {
-        match self {
-            Self::Auto => "Auto · picks 2–5 helpers to fit the report length",
-            Self::Fixed(1) => "1 helper · fast & light",
-            Self::Fixed(2) => "2 helpers · quick side-by-side look",
-            Self::Fixed(3) => "3 helpers · balanced speed & depth",
-            Self::Fixed(4) => "4 helpers · thorough · checks more sites",
-            Self::Fixed(5) => "5 helpers · deep · uses more AI credits",
-            Self::Fixed(_) => "6 helpers · widest coverage · uses more AI credits",
+        match self.normalized() {
+            Self::Auto => "Sovra checks up to 4 questions at once.",
+            Self::Fixed(1) => "Check 1 question at a time.",
+            Self::Fixed(2) => "Check up to 2 questions at once.",
+            Self::Fixed(3) => "Check up to 3 questions at once.",
+            Self::Fixed(4) => "Check up to 4 questions at once.",
+            Self::Fixed(5) => "Check up to 5 questions at once.",
+            Self::Fixed(_) => "Check up to 6 questions at once.",
         }
     }
 }
@@ -112,7 +112,7 @@ pub struct ResearchPreferences {
     #[serde(default)]
     pub selected_helpers: Vec<String>,
     /// Seconds to wait on the plan review card before auto-starting.
-    /// `Some(10)` is the default, `Some(0)` starts immediately, and `None` always pauses.
+    /// `Some(60)` is the default, `Some(0)` starts immediately, and `None` always pauses.
     #[serde(default = "default_countdown_secs")]
     pub countdown_secs: Option<u8>,
 }
@@ -122,7 +122,7 @@ pub struct ResearchPreferences {
     reason = "serde default for Option<u8> must return Option<u8>"
 )]
 const fn default_countdown_secs() -> Option<u8> {
-    Some(10)
+    Some(60)
 }
 
 impl Default for ResearchPreferences {
@@ -132,12 +132,22 @@ impl Default for ResearchPreferences {
             team_size: ResearchTeamSize::Auto,
             helper_mode: ResearchHelperMode::Auto,
             selected_helpers: Vec::new(),
-            countdown_secs: Some(10),
+            countdown_secs: default_countdown_secs(),
         }
     }
 }
 
 impl ResearchPreferences {
+    /// Review timer choices shared by Settings and the plan review card.
+    pub const COUNTDOWN_PRESETS: [Option<u8>; 6] = [
+        default_countdown_secs(),
+        Some(20),
+        Some(10),
+        Some(5),
+        None,
+        Some(0),
+    ];
+
     /// Clamps countdown and team size to safe bounds before storing or launching.
     #[must_use]
     pub fn normalized(mut self) -> Self {
@@ -160,6 +170,7 @@ impl ResearchPreferences {
             Some(5) => "5s",
             Some(10) => "10s",
             Some(20) => "20s",
+            Some(60) => "60s",
             Some(_) => "Custom",
         }
     }
@@ -335,82 +346,117 @@ pub fn available_research_helpers(team: &[TeamMember]) -> Vec<ResearchHelperProf
     out
 }
 
-/// Chooses the pool of helpers active for a run based on mode, user picks, and team size.
+/// The planner can choose from every built-in angle, even for a short report.
+/// A saved helper's perspective is only shared if the person picks that helper.
 #[must_use]
 pub fn active_research_helper_pool<'a>(
     available: &'a [ResearchHelperProfile],
     mode: ResearchHelperMode,
     selected: &[String],
-    limit: usize,
 ) -> Vec<&'a ResearchHelperProfile> {
-    if available.is_empty() {
-        return Vec::new();
-    }
+    helper_pool(available, mode, selected, |profile| &profile.badge)
+}
+
+// The planner has full profiles, but a preview only has badges. Both must
+// respect the same selection and handle deleted or inactive helpers alike.
+fn helper_pool<'a, T>(
+    available: &'a [T],
+    mode: ResearchHelperMode,
+    selected: &[String],
+    badge: impl Fn(&T) -> &ResearchHelperBadge,
+) -> Vec<&'a T> {
     if mode == ResearchHelperMode::Selected {
         let chosen: Vec<_> = selected
             .iter()
-            .filter_map(|id| available.iter().find(|h| h.badge.id == *id))
+            .filter_map(|id| available.iter().find(|h| badge(h).id == *id))
             .collect();
         if !chosen.is_empty() {
             return chosen;
         }
     }
-    available.iter().take(limit.max(1)).collect()
+    available
+        .iter()
+        .filter(|h| badge(h).origin == ResearchHelperOrigin::ResearchAngle)
+        .collect()
 }
 
-/// Deterministically assigns a helper badge to every parsed goal.
-///
-/// Honors a valid `helper_hint` from the planner when it belongs to the active
-/// pool; otherwise distributes helpers round-robin so parallel workers take
-/// distinct perspectives.
+/// Assign the same perspectives for plan review and execution. Prefer a
+/// valid planner suggestion, then a matching topic, then the least used
+/// helper. A revised question can have no suggestion yet.
 #[must_use]
 pub fn pick_helpers_for_goals<'a>(
-    hints: impl ExactSizeIterator<Item = Option<&'a str>>,
-    available: &[ResearchHelperProfile],
+    goals: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+    available: &[ResearchHelperBadge],
     mode: ResearchHelperMode,
     selected: &[String],
-    team_size: ResearchTeamSize,
-    depth: ResearchDepth,
 ) -> Vec<Option<ResearchHelperBadge>> {
-    if available.is_empty() {
-        return vec![None; hints.len()];
-    }
-    let pool = active_research_helper_pool(
-        available,
-        mode,
-        selected,
-        team_size.resolved_count(depth).max(available.len()),
-    );
-    if pool.is_empty() {
-        return vec![None; hints.len()];
-    }
-    let mut cursor = 0usize;
-    let mut used = HashSet::new();
-    hints
-        .map(|hint| {
-            if let Some(hint) = hint
-                && let Some(found) = pool
-                    .iter()
-                    .copied()
-                    .find(|h| h.badge.id.eq_ignore_ascii_case(hint))
-            {
-                used.insert(found.badge.id.clone());
-                return Some(found.badge.clone());
-            }
-            // Prefer an unused helper from the pool before cycling.
-            let next = pool
-                .iter()
-                .find(|h| !used.contains(&h.badge.id))
-                .copied()
-                .unwrap_or_else(|| {
-                    let item = pool[cursor % pool.len()];
-                    cursor += 1;
-                    item
-                });
-            used.insert(next.badge.id.clone());
-            Some(next.badge.clone())
+    let pool = helper_pool(available, mode, selected, |badge| badge);
+    let mut assignments = vec![0usize; pool.len()];
+    goals
+        .map(|(question, hint)| {
+            let suggested = hint.and_then(|id| {
+                let id = id.trim();
+                pool.iter()
+                    .position(|h| h.id.eq_ignore_ascii_case(id))
+                    .or_else(|| {
+                        // Some planners omit the built-in "angle:" prefix.
+                        pool.iter().position(|h| {
+                            h.origin == ResearchHelperOrigin::ResearchAngle
+                                && h.id
+                                    .strip_prefix("angle:")
+                                    .is_some_and(|name| name.eq_ignore_ascii_case(id))
+                        })
+                    })
+            });
+            let index = suggested.or_else(|| {
+                let words: Vec<_> = question
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|word| !word.is_empty())
+                    .collect();
+                (0..pool.len()).min_by_key(|&i| {
+                    let score = topic_score(&words, pool[i]);
+                    (std::cmp::Reverse(score), assignments[i])
+                })
+            })?;
+            assignments[index] += 1;
+            Some(pool[index].clone())
         })
         .collect()
+}
+
+// Local fallback for planners that skip the optional helper tag. Use whole
+// words so “history” matches, while “costume” never indicates a price.
+fn topic_score(words: &[&str], helper: &ResearchHelperBadge) -> usize {
+    let keywords = match helper.id.as_str() {
+        "angle:fact_checker" => {
+            "official figures data statistics evidence dates specifications sources"
+        }
+        "angle:skeptic" => {
+            "risk risks caveats limitations disadvantages problems criticism safety pitfalls"
+        }
+        "angle:strategist" => {
+            "compare comparison price prices cost costs fees savings budget benefits alternatives"
+        }
+        "angle:practitioner" => {
+            "setup install installation maintenance experience steps practical implementation"
+        }
+        "angle:historian" => {
+            "history historical timeline milestones background origins changed trends evolution"
+        }
+        "angle:editor" => "summary summarize summarise synthesis conclusions takeaways",
+        _ => helper.role.as_str(),
+    };
+    let matches = keywords
+        .split_whitespace()
+        .filter(|term| words.iter().any(|word| word.eq_ignore_ascii_case(term)))
+        .count();
+    matches
+        + usize::from(
+            helper.id == "angle:historian"
+                && words.windows(2).any(|pair| {
+                    pair[0].eq_ignore_ascii_case("over") && pair[1].eq_ignore_ascii_case("time")
+                }),
+        )
 }
 
 /// Countdown state while waiting on the Plan Review card before auto-starting.
@@ -535,7 +581,20 @@ mod tests {
         assert_eq!(empty.default_depth, ResearchDepth::Detailed);
         assert_eq!(empty.team_size, ResearchTeamSize::Auto);
         assert_eq!(empty.helper_mode, ResearchHelperMode::Auto);
-        assert_eq!(empty.countdown_secs, Some(10));
+        assert_eq!(empty, ResearchPreferences::default());
+        assert_eq!(empty.countdown_secs, Some(60));
+        assert_eq!(
+            ResearchPreferences::countdown_label(empty.countdown_secs),
+            "60s"
+        );
+        for countdown in ResearchPreferences::COUNTDOWN_PRESETS {
+            assert_ne!(ResearchPreferences::countdown_label(countdown), "Custom");
+            let saved: ResearchPreferences = serde_json::from_value(serde_json::json!({
+                "countdown_secs": countdown,
+            }))
+            .expect("existing preferences");
+            assert_eq!(saved.normalized().countdown_secs, countdown);
+        }
 
         let custom = ResearchPreferences {
             default_depth: ResearchDepth::VeryDetailed,
@@ -571,38 +630,102 @@ mod tests {
     }
 
     #[test]
-    fn pick_helpers_honors_hints_and_distributes_distinct_lenses() {
-        let team = default_team();
-        let available = available_research_helpers(&team);
-        let hints = [Some("priya"), None, None];
-        let assigned = pick_helpers_for_goals(
-            hints.into_iter(),
-            &available,
-            ResearchHelperMode::Auto,
-            &[],
-            ResearchTeamSize::Fixed(3),
-            ResearchDepth::Detailed,
+    fn research_depth_sets_scope_independently_of_parallelism() {
+        assert_eq!(
+            ResearchDepth::ALL.map(ResearchDepth::planned_questions),
+            [2, 3, 5]
         );
-        assert_eq!(assigned[0].as_ref().unwrap().id, "priya");
-        let distinct: HashSet<&str> = assigned
+        assert_eq!(ResearchTeamSize::Auto.max_parallel(), 4);
+        for size in ResearchTeamSize::PRESETS {
+            assert!(
+                size.summary_hint()
+                    .contains(&size.max_parallel().to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn auto_offers_all_angles_and_matches_missing_or_invalid_hints_to_the_question() {
+        let available = available_research_helpers(&default_team());
+        let pool = active_research_helper_pool(&available, ResearchHelperMode::Auto, &[]);
+        assert_eq!(pool.len(), builtin_research_angles().len());
+        assert!(
+            pool.iter()
+                .all(|h| h.badge.origin == ResearchHelperOrigin::ResearchAngle)
+        );
+        let badges: Vec<_> = available.into_iter().map(|profile| profile.badge).collect();
+        let goals = [
+            ("How did heat pumps change over time?", Some("priya")),
+            ("Compare equipment prices and tax credits", None),
+            ("How to install one in a small space", Some("unknown")),
+            ("What are the risks?", None),
+            ("Check official performance figures", None),
+            ("Compare carbon footprints", Some("fact_checker")),
+            (
+                "Synthesize practical risks and installation costs",
+                Some("ANGLE:EDITOR"),
+            ),
+        ];
+        let assigned =
+            pick_helpers_for_goals(goals.into_iter(), &badges, ResearchHelperMode::Auto, &[]);
+        let ids: Vec<_> = assigned
             .iter()
-            .filter_map(|b| b.as_ref().map(|b| b.id.as_str()))
+            .map(|badge| badge.as_ref().unwrap().id.as_str())
             .collect();
-        assert_eq!(distinct.len(), 3);
+        assert_eq!(
+            ids,
+            [
+                "angle:historian",
+                "angle:strategist",
+                "angle:practitioner",
+                "angle:skeptic",
+                "angle:fact_checker",
+                "angle:fact_checker",
+                "angle:editor"
+            ]
+        );
+    }
+
+    #[test]
+    fn picks_are_exclusive_and_unmatched_questions_rotate_between_them() {
+        let available = available_research_helpers(&default_team());
+        let picks = ["priya".into(), "angle:skeptic".into(), "inactive".into()];
+        let pool = active_research_helper_pool(&available, ResearchHelperMode::Selected, &picks);
+        assert_eq!(pool.len(), 2);
+        let badges: Vec<_> = available.into_iter().map(|profile| profile.badge).collect();
+        let goals = [
+            ("Compare risks", Some("priya")),
+            ("Other findings", Some("angle:editor")),
+            ("Another question", None),
+        ];
 
         let selected = pick_helpers_for_goals(
-            hints.into_iter(),
-            &available,
+            goals.into_iter(),
+            &badges,
             ResearchHelperMode::Selected,
-            &["angle:skeptic".into()],
-            ResearchTeamSize::Auto,
-            ResearchDepth::Detailed,
+            &picks,
         );
-        assert!(
-            selected
-                .iter()
-                .all(|badge| badge.as_ref().unwrap().id == "angle:skeptic"),
-            "a planner hint must not override an explicit selection"
+        let ids: Vec<_> = selected
+            .iter()
+            .map(|badge| badge.as_ref().unwrap().id.as_str())
+            .collect();
+        assert_eq!(ids, ["priya", "angle:skeptic", "priya"]);
+    }
+
+    #[test]
+    fn stale_choices_can_only_fall_back_to_builtin_angles() {
+        let available = available_research_helpers(&default_team());
+        let stale = ["inactive".into()];
+        let mode = ResearchHelperMode::Selected;
+        let pool = active_research_helper_pool(&available, mode, &stale);
+        assert_eq!(pool.len(), builtin_research_angles().len());
+        let goals = [("Inspect costs", Some("priya"))];
+        let badges: Vec<_> = available.into_iter().map(|profile| profile.badge).collect();
+        let assigned = pick_helpers_for_goals(goals.into_iter(), &badges, mode, &stale);
+        assert_eq!(assigned[0].as_ref().unwrap().id, "angle:strategist");
+        assert_eq!(
+            pick_helpers_for_goals(goals.into_iter(), &[], mode, &stale),
+            [None]
         );
     }
 

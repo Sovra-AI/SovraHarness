@@ -18,7 +18,9 @@ the opening paragraphs. **Search result** means it found a listing. Open
 a link to check the original. Neither label guarantees that a claim is correct.
 Citations in the report link to web addresses the tools actually returned.
 A section with references at the end gets numbered links to its sources.
-The short overview can also list pages consulted or search results.
+The short overview keeps a complete paragraph with its links. If it exceeds
+180 words, Sovra uses a brief finding from each question instead. It can
+also list pages consulted or search results.
 
 **Very detailed** asks for five or six distinct chapters of 750–1,100 words,
 plus a comparison and practical recommendations. The target is about 5,000
@@ -44,14 +46,35 @@ Links in a bibliography alone do not qualify.
 means some requested depth or evidence is missing. Look for the gaps listed
 in the report and ask a follow-up about those questions.
 
-Up to four steps work at once by default (or up to six when you pick a larger team size). Others wait their turn.
+By default you have **60 seconds** to review the questions before searches
+begin. Choose **Pause** to take your time or **Start now** to skip the wait.
+Choosing **Edit plan** or skipping a step also pauses the countdown.
 
-By default, **Plan review** gives you 10 seconds before searches begin. Choose
-**Pause** or **Customize** to stop the timer. Pick the length, team size and
-helpers, skip steps or add a focus note. **Start now** uses your choices with
-the questions shown. **Update plan** rewrites the questions for another review.
-Choose **Remember as my defaults** to reuse your settings. You can also set the
-timer to **Always pause** or **Start immediately** in Settings.
+1. Choose **Edit plan** and describe what to add or change. For example, enter
+   “Also compare annual maintenance costs.” You can change the report length here.
+2. Choose **Update plan**. The revised questions stay paused. To add another
+   topic, open **Edit plan** again and add it to your request. Sovra sends the
+   current questions and your request to the planner each time.
+3. Select a step to skip it or bring it back. Keep at least one research
+   question. Choose **Start research** when the questions look right.
+
+A plan can have up to six research questions. If the update fails or the
+planner returns too many questions, your previous steps and note stay
+available. You can combine topics, skip a step or reword the request and
+choose **Retry update**. **Start with these questions** uses the questions
+shown and gives your note to the helpers.
+
+Sovra picks a built-in helper for each question and shows what each one
+checks. **Edit plan → Research options** lets you choose helpers yourself.
+**Questions to research at once** controls how many can run together.
+Auto allows up to four. Choosing one still covers the whole plan.
+
+Choose **Remember as my defaults** to reuse the length, helpers and
+parallel limit and set the review time for future plans. These settings save
+when you update successfully or start. Your note and skipped steps apply
+only to this report. **Settings → Deep research defaults** also offers
+**Always pause**, **Start immediately** and **Reset defaults**. If you
+already have a saved timer, choose **60s** there to change just the timer.
 
 A paired phone with research controls can review the same plan. Scheduled
 tasks and unattended messages skip the review pause.

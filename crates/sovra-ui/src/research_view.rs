@@ -9,14 +9,14 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{Input, InputState},
+    input::{InputEvent, RopeExt as _, Textarea, TextareaState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
-    div, relative,
+    AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TestSupportExt as _, Window, div, relative,
 };
 use sovra_core::{
     AgUiWidget, Command, ResearchBoard, ResearchCommand, ResearchDepth, ResearchGoal,
@@ -50,7 +50,11 @@ pub(crate) struct ResearchUiState {
     pub disabled_goals: HashSet<String>,
     pub countdown_secs: Option<u8>,
     pub save_as_default: bool,
-    pub focus_input: Option<Entity<InputState>>,
+    focus_input: Option<Entity<TextareaState>>,
+    input_events: Option<Subscription>,
+    plan_revision: u32,
+    pending: bool,
+    options_open: bool,
     pub paused_sent: bool,
     pub initialized: bool,
 }
@@ -66,9 +70,13 @@ impl Default for ResearchUiState {
             helper_mode: ResearchHelperMode::Auto,
             selected_helpers: Vec::new(),
             disabled_goals: HashSet::new(),
-            countdown_secs: Some(10),
+            countdown_secs: ResearchPreferences::default().countdown_secs,
             save_as_default: false,
             focus_input: None,
+            input_events: None,
+            plan_revision: 0,
+            pending: false,
+            options_open: false,
             paused_sent: false,
             initialized: false,
         }
@@ -78,6 +86,7 @@ impl Default for ResearchUiState {
 impl ResearchUiState {
     fn from_board(board: &ResearchBoard) -> Self {
         Self {
+            plan_revision: board.plan_revision,
             depth: board.depth,
             team_size: board.team_size,
             helper_mode: board.helper_mode,
@@ -88,32 +97,76 @@ impl ResearchUiState {
                 .filter(|g| g.skipped)
                 .map(|g| g.id.clone())
                 .collect(),
-            countdown_secs: board
-                .countdown
-                .as_ref()
-                .map_or(Some(10), |c| (c.total_secs > 0).then_some(c.total_secs)),
+            countdown_secs: board.countdown.as_ref().map_or_else(
+                || ResearchPreferences::default().countdown_secs,
+                |c| (c.total_secs > 0).then_some(c.total_secs),
+            ),
             initialized: true,
             ..Self::default()
         }
     }
 
+    pub(crate) fn sync_review(&mut self, board: &ResearchBoard) {
+        if board.phase != ResearchPhase::Reviewing || board.plan_revision == self.plan_revision {
+            return;
+        }
+        // Goal IDs belong to one draft. A failed update keeps the editable
+        // request, while a successful one brings the reviewed questions back.
+        let mut next = Self::from_board(board);
+        if self.pending {
+            next.countdown_secs = self.countdown_secs;
+            next.save_as_default = self.save_as_default;
+            if board.plan_update_failed {
+                next.customize_open = self.focus_input.is_some();
+                next.focus_input = self.focus_input.take();
+                next.input_events = self.input_events.take();
+            }
+        }
+        *self = next;
+    }
+
+    fn needs_update(&self, board: &ResearchBoard, cx: &Context<Shell>) -> bool {
+        board.plan_update_failed
+            || self.depth != board.depth
+            || self
+                .focus_input
+                .as_ref()
+                .is_some_and(|input| input.read(cx).value().trim() != board.focus_note)
+    }
+
     fn ensure_input(
         &mut self,
         board: &ResearchBoard,
+        message: usize,
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) {
         if self.focus_input.is_none() {
             let initial = board.focus_note.clone();
             let input = cx.new(|cx| {
-                let mut state = InputState::new(window, cx)
-                    .placeholder("Optional focus (e.g. UK prices in 2026, official studies only)");
+                let mut state = TextareaState::new(window, cx)
+                    .auto_grow(2, 5)
+                    .placeholder("For example, also compare maintenance costs and warranties.");
                 if !initial.is_empty() {
-                    state.set_value(initial, window, cx);
+                    // A multiline field otherwise puts the caret before the
+                    // previous request. Leave a fresh line ready for additions.
+                    state.set_value(format!("{initial}\n"), window, cx);
+                    let end = state.text().offset_to_position(state.text().len());
+                    state.set_cursor_position(end, window, cx);
                 }
                 state
             });
+            self.input_events = Some(cx.subscribe(&input, move |shell, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    shell.chat.remeasure_cards(message);
+                    shell.refresh_transcript(cx);
+                    cx.notify();
+                }
+            }));
             self.focus_input = Some(input);
+        }
+        if let Some(input) = &self.focus_input {
+            input.read(cx).focus_handle(cx).focus(window, cx);
         }
     }
 
@@ -165,11 +218,11 @@ fn run_key(board: &ResearchBoard, index: usize) -> String {
     }
 }
 
-fn send_research(command: ResearchCommand, cx: &mut Context<Shell>) {
-    let _ = cx
-        .global::<crate::RuntimeClient>()
+fn send_research(command: ResearchCommand, cx: &mut Context<Shell>) -> bool {
+    cx.global::<crate::RuntimeClient>()
         .0
-        .send(Command::Research(command));
+        .send(Command::Research(command))
+        .is_ok()
 }
 
 fn ensure_paused(shell: &mut Shell, board: &ResearchBoard, key: &str, cx: &mut Context<Shell>) {
@@ -197,9 +250,93 @@ fn ensure_paused(shell: &mut Shell, board: &ResearchBoard, key: &str, cx: &mut C
     }
 }
 
+// The dock and the card always offer the same next step. Starting from
+// the dock must never bypass an edit still waiting to be reviewed.
+fn review_action(
+    board: &ResearchBoard,
+    ui: Option<&ResearchUiState>,
+    index: Option<usize>,
+    cx: &Context<Shell>,
+) -> Button {
+    let update = board.plan_update_failed || ui.is_some_and(|u| u.needs_update(board, cx));
+    let pending = ui.is_some_and(|u| u.pending);
+    let (id, label, icon) = if update {
+        (
+            "research-update-plan",
+            if board.plan_update_failed {
+                "Retry update"
+            } else {
+                "Update plan"
+            },
+            IconName::RefreshCw,
+        )
+    } else {
+        (
+            "research-start-now",
+            if board.countdown.is_some_and(|c| c.paused) {
+                "Start research"
+            } else {
+                "Start now"
+            },
+            IconName::Play,
+        )
+    };
+    let board = board.clone();
+    let key = run_key(&board, 0);
+    let button = if let Some(index) = index {
+        design::primary_button((id, index), label, cx)
+            .small()
+            .icon(Icon::new(icon))
+    } else {
+        design::primary_button("research-dock-start", label, cx).xsmall()
+    };
+    button
+        .disabled(pending)
+        .accessibility_label(if board.plan_update_failed {
+            "Retry update"
+        } else if update {
+            "Update plan for review"
+        } else {
+            "Start research now"
+        })
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            let ui = shell
+                .chat
+                .research_ui
+                .entry(key.clone())
+                .or_insert_with(|| ResearchUiState::from_board(&board));
+            if ui.pending
+                || ui.plan_revision != board.plan_revision
+                || ui.needs_update(&board, cx) != update
+            {
+                return;
+            }
+            let session_id = shell.state.session_id.clone();
+            let run_id = board.run_id.clone();
+            let config = ui.launch_config(&board, cx);
+            let command = if update {
+                ResearchCommand::RegeneratePlan {
+                    session_id,
+                    run_id,
+                    config,
+                }
+            } else {
+                ResearchCommand::StartNow {
+                    session_id,
+                    run_id,
+                    config,
+                }
+            };
+            ui.pending = send_research(command, cx);
+            shell.refresh_transcript(cx);
+            cx.notify();
+        }))
+}
+
 /// Compact live bar docked above the composer while a deep-research run is active.
 pub(crate) fn render_docked(
     board: &ResearchBoard,
+    chat: &ChatPresentation,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -282,8 +419,7 @@ pub(crate) fn render_docked(
         );
 
     if reviewing && !board.run_id.is_empty() {
-        let start_board = board_clone.clone();
-        let start_key = key.clone();
+        let ui = chat.research_ui.get(&key);
         let pause_board = board_clone;
         let pause_key = key;
         if board.countdown.as_ref().is_some_and(|c| !c.paused) {
@@ -297,28 +433,7 @@ pub(crate) fn render_docked(
                     })),
             );
         }
-        bar = bar.child(
-            design::primary_button("research-dock-start", "Start now", cx)
-                .xsmall()
-                .accessibility_label("Start research now")
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    let config = shell.chat.research_ui.get(&start_key).map_or_else(
-                        || {
-                            ResearchUiState::from_board(&start_board)
-                                .launch_config(&start_board, cx)
-                        },
-                        |ui| ui.launch_config(&start_board, cx),
-                    );
-                    send_research(
-                        ResearchCommand::StartNow {
-                            session_id: shell.state.session_id.clone(),
-                            run_id: start_board.run_id.clone(),
-                            config,
-                        },
-                        cx,
-                    );
-                })),
-        );
+        bar = bar.child(review_action(board, ui, None, cx));
     }
     bar
 }
@@ -355,20 +470,23 @@ pub(crate) fn render(
         }
     };
 
-    let active_helpers_count = board
+    let preview = ui_snapshot
+        .filter(|_| board.phase == ResearchPhase::Reviewing)
+        .map(|ui| {
+            let mut preview = board.clone();
+            preview.goals = board.reviewed_goals(&ui.launch_config(board, cx));
+            preview
+        });
+    let visible_plan = preview.as_ref().unwrap_or(board);
+    let count = visible_plan
         .goals
         .iter()
         .filter(|g| !g.skipped && g.kind == ResearchGoalKind::Research)
         .count();
-    let team_badge = match board.team_size {
-        ResearchTeamSize::Auto if active_helpers_count > 0 => {
-            format!("{} · {active_helpers_count} helpers", board.depth.label())
-        }
-        ResearchTeamSize::Auto => format!("{} · Auto", board.depth.label()),
-        ResearchTeamSize::Fixed(n) => {
-            let word = if n == 1 { "helper" } else { "helpers" };
-            format!("{} · {n} {word}", board.depth.label())
-        }
+    let team_badge = match count {
+        0 => board.depth.label().to_owned(),
+        1 => format!("{} · 1 question", board.depth.label()),
+        _ => format!("{} · {count} questions", board.depth.label()),
     };
 
     let mut card = v_flex()
@@ -424,7 +542,7 @@ pub(crate) fn render(
                                 .sovra_text(TextRole::SectionTitle, cx)
                                 .child("Deep research"),
                         )
-                        .child(meta_pill(team_badge, theme.primary, cx)),
+                        .child(meta_pill(team_badge, theme.link, cx)),
                 )
                 .child(
                     div()
@@ -521,14 +639,16 @@ pub(crate) fn render(
     // 3. Live Web & Evidence Telemetry strip (sites found, pages read, domains, searches, facts).
     let sources = distinct_sources(board);
     let source_page = chat.research_pages.get(&(index, None)).copied();
-    card = card.child(render_telemetry_strip(
-        board,
-        index,
-        message,
-        &sources,
-        source_page.is_some(),
-        cx,
-    ));
+    if board.phase != ResearchPhase::Reviewing || !sources.is_empty() {
+        card = card.child(render_telemetry_strip(
+            board,
+            index,
+            message,
+            &sources,
+            source_page.is_some(),
+            cx,
+        ));
+    }
 
     if let Some(page) = source_page
         && !sources.is_empty()
@@ -545,28 +665,54 @@ pub(crate) fn render(
         // 5. Highlighted Plan Blueprint (default) or 3-lane Board view (toggle).
         if !board.goals.is_empty() {
             if board_view {
-                card = card.child(render_kanban_board(board, index, cx));
+                card = card.child(render_kanban_board(visible_plan, index, cx));
             } else {
-                card = card.child(render_plan_blueprint(board, index, message, chat, &key, cx));
+                card = card.child(render_plan_blueprint(
+                    visible_plan,
+                    index,
+                    message,
+                    chat,
+                    &key,
+                    cx,
+                ));
             }
         }
 
         // 6. Countdown & Action Bar during Plan Review.
         if board.phase == ResearchPhase::Reviewing {
+            if customize_open {
+                card = card.child(render_customize_drawer(
+                    board, index, message, chat, &key, cx,
+                ));
+            } else {
+                let request = ui_snapshot
+                    .and_then(|ui| ui.focus_input.as_ref())
+                    .map_or_else(
+                        || board.focus_note.clone(),
+                        |input| input.read(cx).value().trim().to_owned(),
+                    );
+                if !request.is_empty() {
+                    card = card.child(
+                        design::paragraph(format!("Your request · {request}"))
+                            .sovra_text(TextRole::Body, cx)
+                            .whitespace_normal(),
+                    );
+                }
+            }
             card = card.child(render_review_bar(
                 board,
                 index,
                 message,
                 &key,
-                customize_open,
+                ui_snapshot,
                 cx,
             ));
-            if customize_open {
-                card = card.child(render_customize_drawer(
-                    board, index, message, chat, &key, cx,
-                ));
-            }
         }
+    }
+
+    // During review the controls already describe the countdown and next step.
+    if board.phase == ResearchPhase::Reviewing && !board.plan_update_failed {
+        return card;
     }
 
     // 7. Live status footer (kept at bottom so chat auto-follow keeps it visible).
@@ -934,7 +1080,7 @@ fn render_plan_blueprint(
     let theme = cx.theme();
     let reviewing = board.phase == ResearchPhase::Reviewing;
     let plan_heading = if reviewing {
-        "Highlighted research plan"
+        "Your research plan"
     } else {
         "Research plan"
     };
@@ -982,25 +1128,15 @@ fn render_plan_blueprint(
                         div()
                             .sovra_text(TextRole::Caption, cx)
                             .text_color(t.text_secondary)
-                            .child("Click any step to turn it on or off"),
+                            .child("Select a step to skip it or add it back."),
                     )
                 }),
         );
 
-    let ui = chat.research_ui.get(key);
     for (n, goal) in board.goals.iter().enumerate() {
         let page = chat.research_pages.get(&(index, Some(n))).copied();
-        let disabled_in_review = ui.is_some_and(|u| u.disabled_goals.contains(&goal.id));
         section = section.child(render_plan_step(
-            board,
-            goal,
-            index,
-            message,
-            n,
-            page,
-            key,
-            disabled_in_review,
-            cx,
+            board, goal, index, message, n, page, key, cx,
         ));
     }
     section
@@ -1018,19 +1154,18 @@ fn render_plan_step(
     n: usize,
     page: Option<usize>,
     key: &str,
-    disabled_in_review: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let theme = cx.theme();
     let reviewing = board.phase == ResearchPhase::Reviewing;
-    let skipped = goal.skipped || (reviewing && disabled_in_review);
+    let skipped = goal.skipped;
     let open = page.is_some();
 
     let (state_text, icon, accent) = if skipped {
         ("Skipped", IconName::Minus, t.text_secondary)
     } else if reviewing {
-        ("Planned", IconName::Sparkles, theme.primary)
+        ("Planned", IconName::Sparkles, theme.link)
     } else {
         match goal.state {
             ResearchGoalState::Waiting => ("Waiting", IconName::Clock, t.text_secondary),
@@ -1086,11 +1221,22 @@ fn render_plan_step(
                 .text_color(if skipped { t.text_secondary } else { accent })
                 .child(format!("Step {} · {pill_label}", n + 1)),
         );
-    if goal.kind == ResearchGoalKind::Deliverable {
-        top = top.child(meta_pill("Synthesis".to_owned(), t.accent.violet, cx));
+    if goal.kind == ResearchGoalKind::Deliverable && !reviewing {
+        top = top.child(meta_pill("Write-up".to_owned(), t.accent.violet, cx));
     }
-    if let Some(helper) = &goal.helper {
+    if let Some(helper) = &goal.helper
+        && !skipped
+    {
         top = top.child(helper_badge(helper, cx));
+        if reviewing && !helper.role.is_empty() && helper.role != helper.name {
+            top = top.child(
+                design::paragraph(helper.role.clone())
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary),
+            );
+        }
     }
 
     let badge = h_flex()
@@ -1155,18 +1301,36 @@ fn render_plan_step(
         );
 
     let button_id = SharedString::from(format!("research-step-{index}-{n}"));
-    let label = format!("Step {} · {pill_label} · {text}", n + 1);
+    let mut label = format!("Step {} · {pill_label} · {text}", n + 1);
+    if reviewing
+        && !skipped
+        && let Some(helper) = &goal.helper
+    {
+        label.push_str(" · ");
+        label.push_str(&helper.display_label());
+    }
     let button = if reviewing {
         let board_clone = board.clone();
         let key_owned = key.to_owned();
         let goal_id = goal.id.clone();
+        let required = !skipped
+            && goal.kind == ResearchGoalKind::Research
+            && !board.goals.iter().any(|other| {
+                other.kind == ResearchGoalKind::Research && !other.skipped && other.id != goal_id
+            });
         design::button(button_id, "", cx)
             .ghost()
             .w_full()
             .h_auto()
             .py(t.space.compact)
             .toggled(!skipped)
-            .accessibility_label(if skipped {
+            .disabled(required)
+            .when(required, |button| {
+                button.tooltip("Keep at least one research question")
+            })
+            .accessibility_label(if required {
+                format!("Keep at least one question · {label}")
+            } else if skipped {
                 format!("Include {label}")
             } else {
                 format!("Skip {label}")
@@ -1389,27 +1553,32 @@ fn render_review_bar(
     index: usize,
     message: usize,
     key: &str,
-    customize_open: bool,
+    ui: Option<&ResearchUiState>,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    let customize_open = ui.is_some_and(|u| u.customize_open);
     let countdown = board.countdown.as_ref();
     let paused = countdown.is_none_or(|c| c.paused);
     let remaining = countdown.map_or(0, |c| c.remaining_secs);
-    let total = countdown.map_or(10, |c| c.total_secs.max(1));
+    let total = countdown.map_or(1, |c| c.total_secs.max(1));
     let fraction = if paused {
         1.0
     } else {
         (f32::from(remaining) / f32::from(total)).clamp(0.0, 1.0)
     };
-    let status_text = if paused {
-        "Paused — adjust options below or press Start".to_owned()
+    let status_text = if board.plan_update_failed {
+        "Your previous plan is safe. Edit your request or try again.".to_owned()
+    } else if ui.is_some_and(|u| u.needs_update(board, cx)) {
+        "Review the new questions before searching.".to_owned()
+    } else if paused && board.plan_revision > 0 {
+        "Plan updated. Check the questions, then start when ready.".to_owned()
+    } else if paused {
+        "Paused. You can edit the plan or start research.".to_owned()
     } else {
         format!("Starting automatically in {remaining}s…")
     };
 
-    let board_start = board.clone();
-    let key_start = key.to_owned();
     let board_pause = board.clone();
     let key_pause = key.to_owned();
     let board_cust = board.clone();
@@ -1452,34 +1621,42 @@ fn render_review_bar(
         .flex_wrap()
         .items_center()
         .gap(t.space.compact)
-        .child(
-            design::primary_button(
-                ("research-start-now", index),
-                if paused {
-                    "Start research"
-                } else {
-                    "Start now"
-                },
+        .child(review_action(board, ui, Some(index), cx));
+
+    if board.plan_update_failed {
+        let previous = board.clone();
+        let key = key.to_owned();
+        actions = actions.child(
+            design::button(
+                ("research-use-previous", index),
+                "Start with these questions",
                 cx,
             )
             .small()
-            .icon(Icon::new(IconName::Play))
-            .accessibility_label("Start research now")
+            .disabled(ui.is_some_and(|u| u.pending))
+            .accessibility_label("Start with these questions and your note")
             .on_click(cx.listener(move |shell, _, _, cx| {
-                let config = shell.chat.research_ui.get(&key_start).map_or_else(
-                    || ResearchUiState::from_board(&board_start).launch_config(&board_start, cx),
-                    |ui| ui.launch_config(&board_start, cx),
-                );
-                send_research(
+                let ui = shell
+                    .chat
+                    .research_ui
+                    .entry(key.clone())
+                    .or_insert_with(|| ResearchUiState::from_board(&previous));
+                if ui.pending || ui.plan_revision != previous.plan_revision {
+                    return;
+                }
+                ui.pending = send_research(
                     ResearchCommand::StartNow {
                         session_id: shell.state.session_id.clone(),
-                        run_id: board_start.run_id.clone(),
-                        config,
+                        run_id: previous.run_id.clone(),
+                        config: ui.launch_config(&previous, cx),
                     },
                     cx,
                 );
+                shell.refresh_transcript(cx);
+                cx.notify();
             })),
         );
+    }
 
     if !paused {
         actions = actions.child(
@@ -1496,25 +1673,38 @@ fn render_review_bar(
 
     actions = actions
         .child(
-            design::button(("research-customize", index), "Customize", cx)
-                .small()
-                .toggled(customize_open)
-                .icon(chevron(customize_open))
-                .accessibility_label("Customize team size, helpers, and report length")
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    ensure_paused(shell, &board_cust, &key_cust, cx);
-                    let ui = shell
-                        .chat
-                        .research_ui
-                        .entry(key_cust.clone())
-                        .or_insert_with(|| ResearchUiState::from_board(&board_cust));
-                    ui.customize_open = !ui.customize_open;
-                    if ui.customize_open {
-                        ui.ensure_input(&board_cust, window, cx);
-                    }
-                    shell.chat.remeasure_cards(message);
-                    shell.refresh_transcript(cx);
-                })),
+            design::button(
+                ("research-customize", index),
+                if customize_open {
+                    "Hide edits"
+                } else {
+                    "Edit plan"
+                },
+                cx,
+            )
+            .small()
+            .toggled(customize_open)
+            .icon(chevron(customize_open))
+            .accessibility_label(if customize_open {
+                "Hide plan edits"
+            } else {
+                "Edit plan"
+            })
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                ensure_paused(shell, &board_cust, &key_cust, cx);
+                let ui = shell
+                    .chat
+                    .research_ui
+                    .entry(key_cust.clone())
+                    .or_insert_with(|| ResearchUiState::from_board(&board_cust));
+                ui.customize_open = !ui.customize_open;
+                if ui.customize_open {
+                    ui.board_view = false;
+                    ui.ensure_input(&board_cust, message, window, cx);
+                }
+                shell.chat.remeasure_cards(message);
+                shell.refresh_transcript(cx);
+            })),
         )
         .child(
             design::button(("research-cancel", index), "Cancel", cx)
@@ -1536,6 +1726,8 @@ fn render_review_bar(
         div()
             .id(("research-countdown-status", index))
             .test_support()
+            .role(Role::Status)
+            .aria_label(status_text.clone())
             .sovra_text(TextRole::Caption, cx)
             .text_color(t.text_secondary)
             .child(status_text),
@@ -1574,6 +1766,27 @@ fn render_customize_drawer(
         .gap(t.space.small)
         .sovra_surface(Surface::Subtle, cx);
 
+    if let Some(input) = &ui.focus_input {
+        drawer = drawer
+            .child(
+                div()
+                    .sovra_text(TextRole::Body, cx)
+                    .child("What should we add or change?"),
+            )
+            .child(
+                div()
+                    .id(("research-request", index))
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .child(
+                        Textarea::new(input)
+                            .accessibility_id(format!("research-plan-note-{index}"))
+                            .aria_label("What should we add or change?")
+                            .disabled(ui.pending),
+                    ),
+            );
+    }
     // Report length
     let depth_buttons = ResearchDepth::ALL.into_iter().map(|depth| {
         let board_clone = board.clone();
@@ -1593,6 +1806,7 @@ fn render_customize_drawer(
                 .entry(key_owned.clone())
                 .or_insert_with(|| ResearchUiState::from_board(&board_clone));
             state.depth = depth;
+            cx.notify();
             shell.chat.remeasure_cards(message);
             shell.refresh_transcript(cx);
         }))
@@ -1618,6 +1832,45 @@ fn render_customize_drawer(
                     .child(ui.depth.summary()),
             ),
     );
+
+    let key_options = key.to_owned();
+    let open = ui.options_open;
+    drawer = drawer.child(
+        h_flex()
+            .flex_wrap()
+            .gap(t.space.compact)
+            .child(
+                design::button(("research-options", index), "Research options", cx)
+                    .small()
+                    .icon(chevron(open))
+                    .toggled(open)
+                    .accessibility_label("Research options")
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        if let Some(state) = shell.chat.research_ui.get_mut(&key_options) {
+                            state.options_open = !state.options_open;
+                        }
+                        shell.chat.remeasure_cards(message);
+                        shell.refresh_transcript(cx);
+                    })),
+            )
+            .child(
+                div()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(
+                        if ui.helper_mode == ResearchHelperMode::Selected
+                            && !ui.selected_helpers.is_empty()
+                        {
+                            "Using your chosen helpers"
+                        } else {
+                            "Sovra matches a helper to each question."
+                        },
+                    ),
+            ),
+    );
+    if !open {
+        return drawer;
+    }
 
     // Team size
     let size_buttons = ResearchTeamSize::PRESETS.into_iter().map(|preset| {
@@ -1645,7 +1898,11 @@ fn render_customize_drawer(
     drawer = drawer.child(
         v_flex()
             .gap(t.space.hair)
-            .child(div().sovra_text(TextRole::Caption, cx).child("Team size"))
+            .child(
+                div()
+                    .sovra_text(TextRole::Caption, cx)
+                    .child("Questions to research at once"),
+            )
             .child(
                 h_flex()
                     .flex_wrap()
@@ -1670,14 +1927,14 @@ fn render_customize_drawer(
         .child(
             div()
                 .sovra_text(TextRole::Caption, cx)
-                .child("Helpers & angles"),
+                .child("Who should check the questions?"),
         )
         .child(
             h_flex()
                 .flex_wrap()
                 .gap(t.space.compact)
                 .child(
-                    design::button(("research-helper-auto", index), "Auto-match", cx)
+                    design::button(("research-helper-auto", index), "Let Sovra choose", cx)
                         .xsmall()
                         .selected(ui.helper_mode == ResearchHelperMode::Auto)
                         .on_click(cx.listener(move |shell, _, _, cx| {
@@ -1711,9 +1968,15 @@ fn render_customize_drawer(
         );
 
     if ui.helper_mode == ResearchHelperMode::Selected {
+        helper_section = helper_section.child(
+            div()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child("Choose one or more. With none selected, Sovra chooses for you."),
+        );
         if !angles.is_empty() {
             helper_section = helper_section.child(helper_chip_group(
-                "Research angles",
+                "Built-in helpers",
                 &angles,
                 &ui.selected_helpers,
                 board,
@@ -1738,128 +2001,91 @@ fn render_customize_drawer(
     }
     drawer = drawer.child(helper_section);
 
-    // Focus note + Update plan button
-    let board_regen = board.clone();
-    let key_regen = key.to_owned();
-    let mut focus_row = v_flex().gap(t.space.hair).child(
-        div()
-            .sovra_text(TextRole::Caption, cx)
-            .child("Focus note (optional)"),
-    );
-    if let Some(input) = &ui.focus_input {
-        focus_row = focus_row.child(Input::new(input).cleanable(true));
-    }
-    focus_row = focus_row.child(
-        h_flex().flex_wrap().gap(t.space.compact).child(
-            design::button(("research-update-plan", index), "Update plan", cx)
-                .xsmall()
-                .icon(Icon::new(IconName::RefreshCw))
-                .accessibility_label("Regenerate the research plan with these options")
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    let config = shell.chat.research_ui.get(&key_regen).map_or_else(
-                        || {
-                            ResearchUiState::from_board(&board_regen)
-                                .launch_config(&board_regen, cx)
-                        },
-                        |u| u.launch_config(&board_regen, cx),
-                    );
-                    send_research(
-                        ResearchCommand::RegeneratePlan {
-                            session_id: shell.state.session_id.clone(),
-                            run_id: board_regen.run_id.clone(),
-                            config,
-                        },
-                        cx,
-                    );
-                })),
-        ),
-    );
-    drawer = drawer.child(focus_row);
-
     // Auto-start timer
-    let timers: [Option<u8>; 5] = [None, Some(5), Some(10), Some(20), Some(0)];
-    drawer = drawer.child(
-        v_flex()
-            .gap(t.space.hair)
-            .child(
-                div()
-                    .sovra_text(TextRole::Caption, cx)
-                    .child("Auto-start timer"),
-            )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap(t.space.compact)
-                    .children(timers.into_iter().map(|timer| {
-                        let board_clone = board.clone();
-                        let key_owned = key.to_owned();
-                        let label = ResearchPreferences::countdown_label(timer);
-                        design::button(
-                            SharedString::from(format!("research-timer-{index}-{label}")),
-                            label,
-                            cx,
-                        )
-                        .xsmall()
-                        .selected(ui.countdown_secs == timer)
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            ensure_paused(shell, &board_clone, &key_owned, cx);
-                            let state = shell
-                                .chat
-                                .research_ui
-                                .entry(key_owned.clone())
-                                .or_insert_with(|| ResearchUiState::from_board(&board_clone));
-                            state.countdown_secs = timer;
-                            shell.chat.remeasure_cards(message);
-                            shell.refresh_transcript(cx);
-                        }))
-                    })),
-            ),
-    );
+    let timers = ResearchPreferences::COUNTDOWN_PRESETS;
+    let timer_row = v_flex()
+        .gap(t.space.hair)
+        .child(
+            div()
+                .sovra_text(TextRole::Caption, cx)
+                .child("Review time for future plans"),
+        )
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap(t.space.compact)
+                .children(timers.into_iter().map(|timer| {
+                    let board_clone = board.clone();
+                    let key_owned = key.to_owned();
+                    let label = ResearchPreferences::countdown_label(timer);
+                    design::button(
+                        SharedString::from(format!("research-timer-{index}-{label}")),
+                        label,
+                        cx,
+                    )
+                    .xsmall()
+                    .selected(ui.countdown_secs == timer)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        ensure_paused(shell, &board_clone, &key_owned, cx);
+                        let state = shell
+                            .chat
+                            .research_ui
+                            .entry(key_owned.clone())
+                            .or_insert_with(|| ResearchUiState::from_board(&board_clone));
+                        state.countdown_secs = timer;
+                        shell.chat.remeasure_cards(message);
+                        shell.refresh_transcript(cx);
+                    }))
+                })),
+        );
 
     // Save as default toggle
     let board_save = board.clone();
     let key_save = key.to_owned();
     let save_on = ui.save_as_default;
-    drawer.child(
-        h_flex()
-            .w_full()
-            .flex_wrap()
-            .items_center()
-            .gap(t.space.compact)
-            .child(
-                design::button(
-                    ("research-save-defaults", index),
-                    "Remember as my defaults",
-                    cx,
+    drawer
+        .child(
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.compact)
+                .child(
+                    design::button(
+                        ("research-save-defaults", index),
+                        "Remember as my defaults",
+                        cx,
+                    )
+                    .xsmall()
+                    .toggled(save_on)
+                    .icon(Icon::new(if save_on {
+                        IconName::Check
+                    } else {
+                        IconName::Bookmark
+                    }))
+                    .accessibility_label("Remember these deep research settings for future runs")
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        ensure_paused(shell, &board_save, &key_save, cx);
+                        let state = shell
+                            .chat
+                            .research_ui
+                            .entry(key_save.clone())
+                            .or_insert_with(|| ResearchUiState::from_board(&board_save));
+                        state.save_as_default = !state.save_as_default;
+                        shell.chat.remeasure_cards(message);
+                        shell.refresh_transcript(cx);
+                    })),
                 )
-                .xsmall()
-                .toggled(save_on)
-                .icon(Icon::new(if save_on {
-                    IconName::Check
-                } else {
-                    IconName::Bookmark
-                }))
-                .accessibility_label("Remember these deep research settings for future runs")
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    ensure_paused(shell, &board_save, &key_save, cx);
-                    let state = shell
-                        .chat
-                        .research_ui
-                        .entry(key_save.clone())
-                        .or_insert_with(|| ResearchUiState::from_board(&board_save));
-                    state.save_as_default = !state.save_as_default;
-                    shell.refresh_transcript(cx);
-                })),
-            )
-            .when(save_on, |el| {
-                el.child(
-                    div()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(cx.theme().success)
-                        .child("Saved when you update or start"),
-                )
-            }),
-    )
+                .when(save_on, |el| {
+                    el.child(
+                        div()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(cx.theme().success)
+                            .child("Saved when you update or start"),
+                    )
+                }),
+        )
+        .when(save_on, |drawer| drawer.child(timer_row))
 }
 
 #[expect(
@@ -1896,10 +2122,19 @@ fn helper_chip_group(
                     let key_owned = key.to_owned();
                     design::button(
                         SharedString::from(format!("research-helper-{index}-{id}")),
-                        format!("{} {}", helper.icon, helper.name),
+                        "",
                         cx,
                     )
-                    .xsmall()
+                    .small()
+                    .h_auto()
+                    .max_w_full()
+                    .py(t.space.compact)
+                    .child(
+                        design::paragraph(helper.display_label())
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Caption, cx),
+                    )
                     .selected(active)
                     .tooltip(helper.role.clone())
                     .accessibility_label(format!("{} · {}", helper.name, helper.role))
@@ -1925,7 +2160,7 @@ fn helper_chip_group(
 fn helper_badge(helper: &ResearchHelperBadge, cx: &Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let accent = match helper.origin {
-        ResearchHelperOrigin::ResearchAngle => cx.theme().primary,
+        ResearchHelperOrigin::ResearchAngle => cx.theme().link,
         ResearchHelperOrigin::TeamHelper => t.accent.violet,
     };
     h_flex()
@@ -2188,6 +2423,32 @@ fn source_link(source: &ResearchSource, id: String, cx: &Context<Shell>) -> Butt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_revised_plan_replaces_local_skips_and_unlocks_the_editor() {
+        let mut board = ResearchBoard::planning("Home heating");
+        board.phase = ResearchPhase::Reviewing;
+        let mut ui = ResearchUiState::from_board(&board);
+        ui.disabled_goals.insert("goal-0".into());
+        ui.pending = true;
+        ui.customize_open = true;
+        ui.sync_review(&board);
+        assert!(
+            ui.pending,
+            "a late countdown snapshot must not permit a second update"
+        );
+        board.plan_revision += 1;
+        board.goals = sovra_core::parse_research_plan("- Check warranty\n- Compare prices")
+            .into_iter()
+            .map(sovra_core::ParsedResearchGoal::into_goal)
+            .collect();
+        board.goals[1].skipped = true;
+        ui.sync_review(&board);
+        assert!(!ui.pending && !ui.customize_open);
+        assert!(!ui.disabled_goals.contains("goal-0"));
+        assert!(ui.disabled_goals.contains("goal-1"));
+        assert_eq!(ui.countdown_secs, Some(60));
+    }
 
     #[test]
     fn remembering_review_options_preserves_always_pause() {

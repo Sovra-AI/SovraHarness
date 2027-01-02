@@ -2597,7 +2597,7 @@
       "visible": false,
       "bounds": {
         "x": 384.0,
-        "y": 1664.0,
+        "y": 1718.0,
         "width": 768.0,
         "height": 22.5
       }
@@ -2607,19 +2607,19 @@
       "visible": false,
       "bounds": {
         "x": 384.0,
-        "y": 1664.0,
+        "y": 1718.0,
         "width": 768.0,
         "height": 342.5
       }
     },
     {
       "target": "41844a50058ccd13",
-      "label": "Choose the starting report length, team size, and review countdown for deep research. You can still change any of these on the plan review card.",
+      "label": "Sovra matches helpers to each question. You have 60 seconds by default to review the plan. Choose Always pause to start every search yourself.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 384.0,
-        "y": 1694.5,
+        "y": 1748.5,
         "width": 768.0,
         "height": 36.0
       }
@@ -2631,7 +2631,7 @@
       "visible": false,
       "bounds": {
         "x": 384.0,
-        "y": 1758.5,
+        "y": 1812.5,
         "width": 74.0,
         "height": 36.0
       }
@@ -2643,7 +2643,7 @@
       "visible": false,
       "bounds": {
         "x": 462.0,
-        "y": 1758.5,
+        "y": 1812.5,
         "width": 100.0,
         "height": 36.0
       }
@@ -2655,7 +2655,7 @@
       "visible": false,
       "bounds": {
         "x": 566.0,
-        "y": 1758.5,
+        "y": 1812.5,
         "width": 142.0,
         "height": 36.0
       }
@@ -2667,7 +2667,7 @@
       "visible": false,
       "bounds": {
         "x": 384.0,
-        "y": 1842.5,
+        "y": 1896.5,
         "width": 66.0,
         "height": 36.0
       }
@@ -2679,7 +2679,7 @@
       "visible": false,
       "bounds": {
         "x": 454.0,
-        "y": 1842.5,
+        "y": 1896.5,
         "width": 41.0,
         "height": 36.0
       }
@@ -2691,7 +2691,7 @@
       "visible": false,
       "bounds": {
         "x": 499.0,
-        "y": 1842.5,
+        "y": 1896.5,
         "width": 41.0,
         "height": 36.0
       }
@@ -2703,7 +2703,7 @@
       "visible": false,
       "bounds": {
         "x": 544.0,
-        "y": 1842.5,
+        "y": 1896.5,
         "width": 41.0,
         "height": 36.0
       }
@@ -2715,7 +2715,19 @@
       "visible": false,
       "bounds": {
         "x": 589.0,
-        "y": 1842.5,
+        "y": 1896.5,
+        "width": 41.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "820dc4f6962f6185",
+      "label": "5",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 634.0,
+        "y": 1896.5,
         "width": 41.0,
         "height": 36.0
       }
@@ -2726,44 +2738,20 @@
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 634.0,
-        "y": 1842.5,
+        "x": 679.0,
+        "y": 1896.5,
         "width": 41.0,
         "height": 36.0
       }
     },
     {
-      "target": "5d9164e2e76bc35d",
-      "label": "Always pause",
+      "target": "24a6e6fa6d978c61",
+      "label": "60s",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 384.0,
-        "y": 1926.5,
-        "width": 133.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "1a90bc6bfd79a867",
-      "label": "5s",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 521.0,
-        "y": 1926.5,
-        "width": 49.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "28575063c21e1cb8",
-      "label": "10s",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 574.0,
-        "y": 1926.5,
+        "y": 1980.5,
         "width": 58.0,
         "height": 36.0
       }
@@ -2774,9 +2762,45 @@
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 636.0,
-        "y": 1926.5,
+        "x": 446.0,
+        "y": 1980.5,
         "width": 58.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "28575063c21e1cb8",
+      "label": "10s",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 508.0,
+        "y": 1980.5,
+        "width": 58.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "1a90bc6bfd79a867",
+      "label": "5s",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 570.0,
+        "y": 1980.5,
+        "width": 49.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "5d9164e2e76bc35d",
+      "label": "Always pause",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 623.0,
+        "y": 1980.5,
+        "width": 133.0,
         "height": 36.0
       }
     },
@@ -2786,8 +2810,8 @@
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 698.0,
-        "y": 1926.5,
+        "x": 760.0,
+        "y": 1980.5,
         "width": 175.0,
         "height": 36.0
       }
@@ -2800,7 +2824,7 @@
       "disabled": true,
       "bounds": {
         "x": 384.0,
-        "y": 1970.5,
+        "y": 2024.5,
         "width": 150.0,
         "height": 36.0
       }
