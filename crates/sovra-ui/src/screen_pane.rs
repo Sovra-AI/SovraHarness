@@ -14,6 +14,7 @@ use sovra_core::plugins::WorkspaceOutcome;
 use sovra_core::screens::{
     ScreenCommand, ScreenEvent, ScreenQuestion, ScreenSpec, UNKEPT_SCREEN_MESSAGE,
 };
+use sovra_core::skills::without_shortcuts;
 use sovra_core::{Command, NavTab};
 
 use crate::RuntimeClient;
@@ -276,9 +277,13 @@ impl Shell {
             }
             ScreenEvent::Picked { session, part } if is_live(session) => {
                 open.showing = Showing::Screen;
-                words = Some(format!("On my screen, change {part}: "));
+                let part = without_shortcuts(part);
+                words = Some((format!("On my screen, change {part}: "), part));
             }
-            ScreenEvent::Draft { session, text } if is_live(session) => words = Some(text.clone()),
+            ScreenEvent::Draft { session, text } if is_live(session) => {
+                let text = without_shortcuts(text);
+                words = Some((text.clone(), text));
+            }
             ScreenEvent::Closed { session, reason } if is_live(session) => {
                 open.stage = Stage::Stopped(reason.clone());
             }
@@ -293,8 +298,10 @@ impl Shell {
             | ScreenEvent::Draft { .. }
             | ScreenEvent::Closed { .. } => {}
         }
-        if let Some(words) = words {
+        if let Some((words, theirs)) = words {
             self.add_to_composer(&words, cx);
+            // The AI wrote the screen, and so what it says here.
+            self.put_not_typed(vec![theirs]);
             self.uncover_chat();
         }
         cx.notify();
@@ -311,7 +318,7 @@ impl Shell {
 
     /// Adds words after anything already typed; the person still presses Send.
     fn add_to_composer(&mut self, words: &str, cx: &mut Context<Self>) {
-        let typed = self.composer_input.read(cx).value().trim_end().to_owned();
+        let typed = self.draft_in_the_box(cx).trim_end().to_owned();
         self.pending_composer_text = Some(if typed.is_empty() {
             words.to_owned()
         } else {
@@ -670,7 +677,7 @@ impl Shell {
         let request = format!(
             "{}{}",
             sovra_core::screens::FIX_REQUEST,
-            sovra_core::skills::without_shortcuts(&open.problems.join("; "))
+            without_shortcuts(&open.problems.join("; "))
         );
         Some(
             h_flex()

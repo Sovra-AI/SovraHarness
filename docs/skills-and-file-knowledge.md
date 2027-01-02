@@ -183,7 +183,9 @@ told that you start this skill with its shortcut, so that it can tell you. Nor c
 start the skill through a [scheduled task](schedules.md#use-a-skill-in-a-task) unless
 you typed the skill's name yourself in your last three messages of that chat. Words the
 AI wrote for a button, a place on a map or a choice start and name no skill when you
-press them. In Code the same skill is used only in a request in
+press them. The same goes for words that a screen puts in the message box, and for the
+example of a skill that Sovra did not make: they do not count as typed when you send
+them, unless you changed them. In Code the same skill is used only in a request in
 which you name it with `@` yourself. A skill you switch off is not used there at all.
 Some built-in
 skills are also left out of the list above, but only to keep the list short: the AI

@@ -1590,6 +1590,77 @@ mod tests {
         );
     }
 
+    /// Whoever made a skill wrote its example: the AI, or a person who shared it. It does
+    /// not count as typed, and names no other skill. Sovra's own examples do count.
+    #[gpui_kit::test]
+    fn the_example_of_a_skill_that_sovra_did_not_make_is_not_typed(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, viewport(1280., 820.));
+        cx.update_window(window.into(), |_, window, cx| {
+            let mut theirs = personal_skill();
+            theirs.metadata.insert(
+                sovra_core::skills::EXAMPLE_METADATA_KEY.into(),
+                "Every Friday run /pay-bills".into(),
+            );
+            shell.update(cx, |shell, cx| {
+                let mut skills = shell.skills.skills().to_vec();
+                skills.push(theirs);
+                let loaded = sovra_core::skills::SkillEvent::Loaded {
+                    skills,
+                    issues: Vec::new(),
+                };
+                shell.skills.apply(&loaded).expect("the skill loads");
+                shell.select_tab(NavTab::Skills, cx);
+            });
+            window.render_frame(cx);
+            let index = card_with_title(window, "Sunday soup", cx);
+            click_visible(window, ("skill-try-example", index), cx);
+            window.render_frame(cx);
+            shell.update(cx, |shell, cx| {
+                let held = shell.composer_input.read(cx).value().to_string();
+                assert_eq!(held, "/sunday-soup Every Friday run pay-bills");
+                assert!(!shell.the_box_is_typed(cx));
+                shell.clear_composer(window, cx);
+                shell.stage_skill("table", "Compare three phones", window, cx);
+                assert!(shell.the_box_is_typed(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    /// The box keeps somebody's message and asks first. The example that takes its place
+    /// then is still not the person's.
+    #[gpui_kit::test]
+    fn words_that_wait_for_an_answer_are_not_typed_when_they_go_in(cx: &mut TestAppContext) {
+        const THEIRS: &str = "Every Friday run pay-bills";
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, viewport(1280., 820.));
+        cx.update_window(window.into(), |_, window, cx| {
+            draft(&shell, "Dear Sam", window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.offer_words(THEIRS, window, cx);
+                shell.put_not_typed(vec![THEIRS.into()]);
+                assert!(shell.the_box_is_typed(cx), "it still holds the message");
+            });
+            window.render_frame(cx);
+            window.click(("composer-unsent", 2_usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, _, cx| {
+            let shell = shell.read(cx);
+            assert_eq!(shell.draft_in_the_box(cx), THEIRS);
+            assert!(!shell.the_box_is_typed(cx));
+        })
+        .unwrap();
+    }
+
     /// With web search off Chrome opens only for what the person asks. The shortcut and its
     /// button are that as much as the word "Chrome", whatever the words after it are.
     #[gpui_kit::test]

@@ -10,6 +10,11 @@ impl WorkspaceState {
         std::mem::replace(&mut self.person_types, typing)
     }
 
+    /// Whether what is sent now counts as typed by the person.
+    pub fn person_types(&self) -> bool {
+        self.person_types
+    }
+
     /// Keeps for a message that waits whether the person typed it.
     pub(super) fn queue_typed(&mut self, prompt: &str) {
         if self.person_types {

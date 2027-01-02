@@ -444,6 +444,20 @@ impl SkillCatalog {
         matches.into_iter().map(|(_, skill)| skill).collect()
     }
 
+    /// Whether `text` starts a skill that Sovra did not make and still holds its example.
+    /// Whoever made the skill wrote that: the AI, or somebody who shared it.
+    pub fn holds_anothers_example(&self, text: &str) -> bool {
+        let Some((skill, said)) =
+            leading_shortcut(text).and_then(|(name, said)| Some((self.find(name)?, said)))
+        else {
+            return false;
+        };
+        let copy = skill.friendly_card_copy();
+        let example = leading_shortcut(&copy.sample_draft).map(|(_, words)| on_one_line(words));
+        !skill.builtin
+            && example.is_some_and(|words| !words.is_empty() && on_one_line(said).contains(&words))
+    }
+
     /// Resolve a leading shortcut or an explicit request to do deep research.
     pub fn resolve<'a>(&self, text: &'a str) -> Result<Option<SkillInvocation<'a>>, SkillError> {
         let text = text.trim_start();
@@ -789,6 +803,12 @@ pub fn without_shortcuts(text: &str) -> String {
     }
     said.push_str(&text[from..]);
     said
+}
+
+/// `words` with one space in every gap, to compare them with words that somebody may have
+/// changed: taking out a line break or the last space does not make them other words.
+pub fn on_one_line(words: &str) -> String {
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Every `/name` that stands on its own in `text`, wherever it is, and where its `/` is.

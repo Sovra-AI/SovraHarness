@@ -306,3 +306,55 @@ fn project_git_from_chat_reads_the_selected_project_without_starting_an_agent(
     }
     assert_eq!(projects, [PARENT]);
 }
+
+/// Sovra takes a request out of the box to prepare a project, and Cancel puts it back. It
+/// is no more the person's than before, when the AI wrote it.
+#[gpui_kit::test]
+fn cancel_gives_words_back_as_what_they_were(cx: &mut TestAppContext) {
+    for typed in [true, false] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, viewport(1280., 900.));
+        cx.update_window(window.into(), |_, window, cx| {
+            draft(&shell, REQUEST, window, cx);
+            if !typed {
+                shell.update(cx, |shell, _| shell.put_not_typed(vec![REQUEST.into()]));
+            }
+            window.click("composer-send-btn", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        let find = next_step(&commands, &Action::Locate("sovra testing".into()));
+        deliver(
+            &events,
+            Event::ProjectPrepared(Response {
+                id: find,
+                result: Ok(Outcome::Folders(vec![
+                    "/other/Sovra Testing".into(),
+                    PARENT.into(),
+                ])),
+            }),
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal_inside(
+                window,
+                "chat-project-preparation",
+                &"chat-project-cancel",
+                1280.,
+                900.,
+                cx,
+            );
+            window.click("chat-project-cancel", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, _, cx| {
+            let shell = shell.read(cx);
+            assert_eq!(shell.draft_in_the_box(cx), REQUEST);
+            assert_eq!(shell.the_box_is_typed(cx), typed);
+        })
+        .unwrap();
+    }
+}

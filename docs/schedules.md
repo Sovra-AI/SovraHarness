@@ -63,8 +63,9 @@ A skill of yours with **Use it on its own when a request fits** off is only star
 you. Add the task on this page yourself, or name the skill when you ask in chat: "every
 Friday at 9 run /pay-bills". The AI can ask you something first: Sovra looks at what you
 typed yourself in your last three messages of that chat, on the computer or on your
-paired phone. Words that a button or a task sent for you do not count, nor do messages
-on WhatsApp or Telegram or ones from before this was added. If you did not name the
+paired phone. Words that a button or a task sent for you do not count, nor do words that a
+screen put in the message box unless you changed them, messages on WhatsApp or Telegram,
+or ones from before this was added. If you did not name the
 skill, the AI cannot put it in a task, and cannot start or resume a task that begins
 with it. It tells you to do that here. Tasks you already have keep running.
 
