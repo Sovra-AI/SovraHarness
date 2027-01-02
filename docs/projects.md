@@ -128,9 +128,11 @@ and choose a project. Use the arrow keys and Enter or click its name. With
 an empty message box you can also use **Chat options → Mention a project**.
 For example, try `@test add todo to follow up with Malik` or
 `@project Kitchen refit: Show board`. This opens a chat inside Kitchen refit and sends the question
-there. The original chat stays separate. Words that an AI wrote from what one group
-shared are not sent to a project of another group: they stay in the message box, and
-Sovra says why. If names overlap, open the project you want from **Projects**.
+there. The original chat stays separate. When you set that chat to **Just me**, the new
+one is **Just me** too, until you choose the project's group there. If the question holds words
+that an AI wrote from what one group shared, it is not sent to a project of another group: it
+stays in the message box, and Sovra says why. Words that you have changed are your own. If names
+overlap, open the project you want from **Projects**.
 
 - **What files are in this project?** lists switched-on sources and up to
   200 indexed names. Check the reading status if files are missing.

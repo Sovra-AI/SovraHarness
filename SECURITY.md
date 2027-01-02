@@ -182,10 +182,16 @@ of a button, a choice, a place or a form that an AI wrote in an answer for a gro
 that a press sends keeps the mark of that answer, also when it is pressed on a phone, and is not
 remembered as the person's words. Words that Sovra puts together from cards in a chat count as
 part of every marked answer there. Words in the message box that the person did not type keep
-their mark when they go to another chat, and are not sent to a project that is for another
-group: they stay in the box and Sovra says why. **Run in chat** opens a new chat for that group,
-or a **Just me** chat when this computer has left it. A coding session is given the notes of one
-group at most, also after a restart. When a chat goes on in Code, its answers and buttons that
+their mark when they go to another chat. Text typed before or after them changes nothing, but
+once the person changes one letter of them they are the person's own words. Words with a mark
+are not sent when Sovra would open a new chat for another group with them: for a question or a
+note that names a project, and for a workflow asked for in a chat with files. They stay in the
+box and Sovra says why. When the person chose **Just me** in the chat they wrote in, such a new
+chat is **Just me** too. A chat that the person moves into another group's project later is not
+refused: its answers keep their mark there, and are left out of turns for that group. **Run in
+chat** opens a new chat for that group, or a **Just me** chat when this computer has left it. A
+coding session is given the notes of one group at most, also after a restart. When a chat goes
+on in Code, its answers and buttons that
 can hold a group's words are left out, whichever folder is chosen, and Code says so. Words that
 the person did not type start no command, shortcut or skill there. The group's computers are
 asked only while **Ask this group from my chats** is on for it, and only with words that

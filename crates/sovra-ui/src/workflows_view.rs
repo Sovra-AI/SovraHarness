@@ -301,10 +301,11 @@ impl Shell {
         // What the box does not hold is Sovra's own example, or was typed on the page.
         let from = (holds_them.then(|| self.state.mark_of_sent(words))).flatten();
         let project = self.state.chat_project().map(|project| project.id.clone());
+        let choice = self.state.chat_for();
         let left = self.state.session_id.clone();
         if with_files
-            && !(project.is_none_or(|id| self.may_go_to_project(&id, from, window, cx))
-                && self.start_chat_here(window, cx))
+            && !(self.may_go_to_new_chat(project.as_deref(), choice, from, window, cx)
+                && self.start_chat_here(choice, window, cx))
         {
             // It said why, and the words are still in the message box.
             return;

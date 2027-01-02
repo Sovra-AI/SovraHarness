@@ -85,10 +85,9 @@ impl WorkspaceState {
         if here || self.active_thread().is_some_and(opened) {
             return;
         }
-        let chat = self.open_another_chat().id;
         let chat_for = from.map(|from| self.chat_of_task_from(from));
+        let chat = self.open_another_chat(chat_for.unwrap_or_default()).id;
         if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == chat) {
-            thread.chat_for = chat_for.unwrap_or_default();
             thread.be_of_task(schedule_id, title);
         }
     }
@@ -107,7 +106,8 @@ impl WorkspaceState {
         changed
     }
 
-    fn chat_for(&self) -> ChatFor {
+    /// What the person chose for the open chat.
+    pub fn chat_for(&self) -> ChatFor {
         self.active_thread()
             .map_or_else(ChatFor::default, |thread| thread.chat_for)
     }

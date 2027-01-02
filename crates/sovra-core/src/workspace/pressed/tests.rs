@@ -343,12 +343,22 @@ fn words_for_another_chat_go_to_no_project_of_another_group() {
         }
     }
     let takes = |state: &WorkspaceState, from| {
-        ["mine", "family", "work"].map(|id| state.project_takes_words_of(id, from))
+        ["mine", "family", "work"]
+            .map(|id| state.new_chat_takes_words_of(Some(id), ChatFor::Unchosen, from))
     };
     state.put_in_the_box("Call silver", Some(few_of(FAMILY)));
     let from = state.mark_of_sent("@work Call silver");
     assert_eq!(from, Some(few_of(FAMILY)));
     assert_eq!(takes(&state, from), [true, true, false]);
+    for (choice, may) in [
+        (ChatFor::JustMe, true),
+        (ChatFor::Group(FAMILY), true),
+        (ChatFor::Group(WORK), false),
+    ] {
+        for id in [None, Some("mine"), Some("family")] {
+            assert_eq!(state.new_chat_takes_words_of(id, choice, from), may);
+        }
+    }
     // They can be of two groups now.
     state.put_in_the_box("Call silver", Some(all_of(WORK)));
     let from = state.mark_of_sent("Call silver");
