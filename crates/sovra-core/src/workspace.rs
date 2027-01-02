@@ -17,7 +17,7 @@ pub(crate) use unfinished::before_note;
 use workflow_lines::WorkflowLines;
 
 use crate::agui::{AgUiWidget, ChatMessage};
-use crate::chat_group::FromGroup;
+use crate::chat_group::{ChatFor, FromGroup};
 use crate::chat_history::{ChatHistoryFilter, ChatThread, NEW_CHAT_TITLE};
 use crate::memory::Timestamp;
 use crate::models::ModelKey;
@@ -1034,7 +1034,7 @@ impl WorkspaceState {
                 && !self.project_previews.contains_key(&thread.id)
         });
         if !adopt {
-            self.open_another_chat();
+            self.open_another_chat(ChatFor::Unchosen);
         }
         self.set_room(room);
         self.active_thread()
@@ -1042,17 +1042,30 @@ impl WorkspaceState {
             .expect("opening a chat leaves one selected")
     }
 
-    /// A new chat that is never an existing draft. A one-helper chat must stay put.
-    fn open_another_chat(&mut self) -> ChatThread {
+    /// A new chat that is never an existing draft. A one-helper chat must stay put, and
+    /// what is typed in an empty chat is not for a group that was chosen elsewhere.
+    fn open_another_chat(&mut self, chat_for: ChatFor) -> ChatThread {
         self.sync_active_thread();
         self.park_conversation();
         self.history_filter = ChatHistoryFilter::Chats;
         self.active_tab = NavTab::Chat;
         self.renaming_thread_id = None;
-        let thread = ChatThread::new(self.fresh_thread_id(), self.observed_at);
+        let thread = ChatThread {
+            chat_for,
+            ..ChatThread::new(self.fresh_thread_id(), self.observed_at)
+        };
         self.threads.push(thread.clone());
         self.focus_conversation(&thread);
         thread
+    }
+
+    /// [`Self::start_new_chat`] for something from a chat with this choice.
+    pub fn start_new_chat_for(&mut self, choice: ChatFor) -> ChatThread {
+        if choice.is_unchosen() {
+            self.start_new_chat()
+        } else {
+            self.open_another_chat(choice)
+        }
     }
 
     /// Starts a fresh chat conversation thread (or focuses an existing empty draft).
@@ -1107,28 +1120,39 @@ impl WorkspaceState {
         if let Some(recent) = recent {
             return self.select_thread(&recent);
         }
-        let draft = self.open_another_chat();
+        let draft = self.open_another_chat(ChatFor::Unchosen);
         self.project_previews.insert(draft.id, id.to_owned());
         true
     }
 
     /// Opens an empty chat in a project, committing its reserved draft first.
     pub fn start_project_chat(&mut self, project_id: &str) -> Option<ChatThread> {
+        self.start_project_chat_for(project_id, ChatFor::Unchosen)
+    }
+
+    /// [`Self::start_project_chat`] for something from a chat with this choice.
+    pub fn start_project_chat_for(
+        &mut self,
+        project_id: &str,
+        choice: ChatFor,
+    ) -> Option<ChatThread> {
         let project = self
             .projects
             .book
             .get(project_id)
             .filter(|p| p.is_active())?;
-        let waiting = self
-            .threads
-            .iter()
-            .find(|thread| {
-                thread.is_active()
-                    && thread.is_untouched_draft()
-                    && self
-                        .project_previews
-                        .get(&thread.id)
-                        .is_some_and(|p| p == project_id)
+        let reserved = |thread: &&ChatThread| {
+            (self.project_previews.get(&thread.id)).is_some_and(|p| p == project_id)
+        };
+        // What was chosen for the open one, such as **Just me**, is for the message that is
+        // sent in it now.
+        let waiting = (self.active_thread())
+            .filter(|thread| thread.messages.is_empty())
+            .filter(reserved)
+            .or_else(|| {
+                (self.threads.iter())
+                    .filter(|thread| thread.is_active() && thread.is_untouched_draft())
+                    .find(reserved)
             })
             .or_else(|| {
                 self.threads.iter().find(|thread| {
@@ -1137,6 +1161,7 @@ impl WorkspaceState {
                         && project.chats.contains(&thread.id)
                 })
             })
+            .filter(|_| choice.is_unchosen())
             .map(|t| t.id.clone());
         if waiting.is_none() && project.chats.len() >= crate::projects::MAX_PROJECT_CHATS {
             self.projects.notice = Some(format!(
@@ -1149,7 +1174,7 @@ impl WorkspaceState {
             self.select_thread(&waiting);
             self.active_thread()?.clone()
         } else {
-            self.open_another_chat()
+            self.open_another_chat(choice)
         };
         if let Err(error) = self
             .projects

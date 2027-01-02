@@ -1,6 +1,7 @@
 //! Sharing from the pages of a person in two groups: no press sends anything to a group
 //! only because it was looked at last.
 
+use sovra_core::chat_group::{ChatGroupEvent, FromGroup, SeenBy};
 use sovra_core::group::Space;
 use sovra_core::skills::{Skill, SkillEvent, SkillKind};
 use sovra_core::teams::{TeamEvent, TeamMember};
@@ -132,6 +133,67 @@ impl Desk {
         let mut there = false;
         self.act(cx, |_, window, _| there = window.try_find(id).is_some());
         there
+    }
+
+    fn label(&self, cx: &mut TestAppContext, id: &'static str) -> String {
+        let mut label = String::new();
+        self.act(cx, |_, window, _| {
+            label.push_str(window.find(id).label().unwrap_or_default());
+        });
+        label
+    }
+
+    fn chosen(&self, cx: &mut TestAppContext, id: impl Into<gpui_kit::ElementId>) -> bool {
+        let id = id.into();
+        let mut chosen = false;
+        self.act(cx, |_, window, _| {
+            chosen = window.find(id).checked() == Some(true);
+        });
+        chosen
+    }
+
+    /// An answer in the open chat that can hold what `from` says.
+    fn answer(&self, cx: &mut TestAppContext, from: FromGroup) {
+        self.act(cx, |shell, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.send_prompt_text("When does the ferry leave?", window, cx);
+            });
+        });
+        let (session_id, message) = self.shell.read_with(cx, |shell, _| {
+            let state = shell.workspace();
+            (state.session_id.clone(), state.messages[0].id.clone())
+        });
+        let using = ChatGroupEvent::Using {
+            session_id: session_id.clone(),
+            message: Some(message),
+            from,
+        };
+        (self.events.send_blocking(Event::ChatGroup(using))).expect("the shell listens");
+        reply(&self.events, &session_id, "At nine, from the east pier.");
+        settle(cx);
+        self.go(cx, NavTab::Chat);
+    }
+
+    /// The letter, as an AI wrote it with what `from` says.
+    fn letter(&self, cx: &mut TestAppContext, from: FromGroup) {
+        let mut letter = mums_letter();
+        letter.source.mark_from(Some(from));
+        let loaded = Event::Artifacts(ArtifactEvent::Loaded(vec![letter]));
+        self.events
+            .send_blocking(loaded)
+            .expect("the shell listens");
+        settle(cx);
+        self.go(cx, NavTab::Artifacts);
+    }
+
+    /// The one command that was sent, and the group it is for.
+    fn went(&self) -> (GroupId, GroupCommand) {
+        let mut sent = self.sent();
+        let (Some(GroupCommand::In { group, command }), true) = (sent.pop(), sent.is_empty())
+        else {
+            panic!("one thing goes to one group");
+        };
+        (group, *command)
     }
 
     fn sent(&self) -> Vec<GroupCommand> {
@@ -418,5 +480,172 @@ fn a_new_version_for_one_person_is_not_sent_to_the_whole_group(cx: &mut TestAppC
         };
         assert_eq!(*new_version_of, goes_on, "{chosen}");
         desk.taken(cx, &sent);
+    }
+}
+
+fn written_with(group: GroupId, seen_by: SeenBy) -> FromGroup {
+    FromGroup { group, seen_by }
+}
+
+fn mum_and_dad() -> Space {
+    Space::pair(PersonId([10; 32]), PersonId([20; 32]))
+}
+
+/// Regression: an answer written with Family's notes went to Work with one press, and
+/// nothing said that it can hold Family's words.
+#[gpui_kit::test]
+fn the_sheet_says_when_the_group_has_not_seen_what_it_was_written_with(cx: &mut TestAppContext) {
+    let familys = written_with(family().group, SeenBy::Everyone);
+    for (page, sheet) in [
+        (NavTab::Chat, ("share-message-sheet", 1usize).into()),
+        (NavTab::Artifacts, "artifact-share-sheet".into()),
+        (NavTab::Schedules, ("schedule-share", 0usize).into()),
+    ] {
+        let sheet: gpui_kit::ElementId = sheet;
+        let desk = Desk::open(cx, &[membership("Work", 7, 3, false)]);
+        match page {
+            NavTab::Chat => desk.answer(cx, familys),
+            NavTab::Artifacts => desk.letter(cx, familys),
+            _ => {
+                let mut schedule = my_schedule();
+                schedule.from_group = Some(familys);
+                let snapshot = Event::Schedule(ScheduleEvent::Snapshot {
+                    schedules: vec![schedule],
+                    runs: Vec::new(),
+                    zone: LocalZone::utc(),
+                });
+                (desk.events.send_blocking(snapshot)).expect("the shell listens");
+                settle(cx);
+                desk.go(cx, page);
+            }
+        }
+        desk.click(cx, sheet);
+        desk.click(cx, ("share-sheet-group", 0usize));
+        assert!(!desk.there(cx, "share-sheet-not-seen"), "{page:?}");
+        assert_eq!(desk.label(cx, "share-sheet-submit"), "Share", "{page:?}");
+
+        desk.click(cx, ("share-sheet-group", 1usize));
+        assert_eq!(
+            desk.label(cx, "share-sheet-not-seen"),
+            "This was written with what Family shares. Work has not seen that.",
+            "{page:?}"
+        );
+        assert_eq!(
+            desk.label(cx, "share-sheet-submit"),
+            "Share with Work anyway",
+            "{page:?}"
+        );
+        assert_eq!(desk.sent(), [], "{page:?}");
+        // It stays the person's decision, and takes no more presses than before.
+        desk.click(cx, "share-sheet-submit");
+        assert_eq!(desk.went().0, WORK, "{page:?}");
+    }
+}
+
+/// What only Mum and Dad have seen of Family is for Dad, and not for everyone there.
+#[gpui_kit::test]
+fn the_sheet_says_when_only_some_people_of_the_group_have_seen_it(cx: &mut TestAppContext) {
+    let desk = Desk::open(cx, &[]);
+    desk.answer(
+        cx,
+        written_with(family().group, SeenBy::Only(mum_and_dad())),
+    );
+    desk.click(cx, ("share-message-sheet", 1usize));
+    assert_eq!(
+        desk.label(cx, "share-sheet-not-seen"),
+        "This was written with what only some people in Family have seen. Everyone there would \
+         see this."
+    );
+    assert_eq!(
+        desk.label(cx, "share-sheet-submit"),
+        "Share with Family anyway"
+    );
+    desk.click(cx, ("share-sheet-person", 0usize));
+    assert!(!desk.there(cx, "share-sheet-not-seen"));
+    desk.click(cx, "share-sheet-submit");
+    let (group, command) = desk.went();
+    assert_eq!(group, family().group);
+    assert!(matches!(command, GroupCommand::Share { with: Some(_), .. }));
+}
+
+/// Regression: **Share with Work** on an answer or on something saved sent it at once.
+#[gpui_kit::test]
+fn one_press_says_so_first_when_the_group_has_not_seen_it(cx: &mut TestAppContext) {
+    let old_club = written_with(GroupId([9; 32]), SeenBy::Everyone);
+    for from_the_chat in [true, false] {
+        // This computer is in no group of that name any more.
+        let desk = Desk::open(cx, &[]);
+        if from_the_chat {
+            desk.answer(cx, old_club);
+            desk.click(cx, ("share-message", 1usize));
+        } else {
+            desk.letter(cx, old_club);
+            desk.click(cx, "artifact-share-group");
+        }
+        assert_eq!(desk.sent(), [], "chat: {from_the_chat}");
+        assert!(desk.chosen(cx, ("share-sheet-group", 0usize)));
+        assert_eq!(
+            desk.label(cx, "share-sheet-not-seen"),
+            "This was written with what another group shares. Family has not seen that."
+        );
+        desk.click(cx, "share-sheet-submit");
+        assert_eq!(desk.went().0, family().group);
+    }
+
+    // The group that was pressed is the one on the sheet, and not the one it came from.
+    let desk = Desk::open(cx, &[membership("Work", 7, 3, false)]);
+    desk.answer(cx, written_with(family().group, SeenBy::Everyone));
+    desk.click(cx, ("share-message", 1usize));
+    desk.click(cx, ("share-message-to", 101usize));
+    assert_eq!(desk.sent(), []);
+    assert!(desk.chosen(cx, ("share-sheet-group", 1usize)));
+    assert!(desk.there(cx, "share-sheet-not-seen"));
+    desk.click(cx, "share-sheet-close");
+
+    // What Family has seen goes to Family with one press, as before.
+    desk.click(cx, ("share-message", 1usize));
+    desk.click(cx, ("share-message-to", 100usize));
+    assert!(!desk.there(cx, "group-share-sheet"));
+    assert_eq!(desk.went().0, family().group);
+}
+
+/// **Share your changes** goes to the people who have the version before, on the sheet too.
+#[gpui_kit::test]
+fn changes_with_words_they_have_not_seen_keep_their_people(cx: &mut TestAppContext) {
+    for (space, seen_by, one_press) in [
+        (mum_and_dad(), SeenBy::Only(mum_and_dad()), true),
+        (mum_and_dad(), SeenBy::Me, false),
+        (Space::Group, SeenBy::Only(mum_and_dad()), false),
+    ] {
+        let desk = Desk::open(cx, &[membership("Work", 7, 3, false)]);
+        let mut shared = dads_list();
+        shared.author = MUM;
+        shared.person = Some(PersonId([10; 32]));
+        shared.origin = "art-letter".into();
+        shared.title = mums_letter().title;
+        shared.content = "An older letter".into();
+        shared.space = space;
+        group_event(&desk.events, GroupEvent::Artifacts(vec![shared.clone()]));
+        settle(cx);
+        desk.letter(cx, written_with(family().group, seen_by));
+        desk.click(cx, "artifact-share-group");
+        if !one_press {
+            assert_eq!(desk.sent(), [], "{space:?} {seen_by:?}");
+            assert!(desk.there(cx, "share-sheet-not-seen"));
+            desk.click(cx, "share-sheet-submit");
+        }
+        let (group, command) = desk.went();
+        assert_eq!(group, family().group);
+        assert!(
+            matches!(
+                command,
+                GroupCommand::ShareArtifact {
+                    new_version_of: Some(id),
+                    space: Some(to),
+                    ..
+                } if id == shared.id && to == space
+            ),
+            "{space:?} {seen_by:?}: {command:?}"
+        );
     }
 }

@@ -53,6 +53,9 @@ the questions shown. **Update plan** rewrites the questions for another review.
 Choose **Remember as my defaults** to reuse your settings. You can also set the
 timer to **Always pause** or **Start immediately** in Settings.
 
+If you turn **Web search** off while a plan waits, nothing is searched: the plan stays
+and says so. Turn it on again and press **Start research**.
+
 A paired phone with research controls can review the same plan. Scheduled
 tasks and unattended messages skip the review pause.
 

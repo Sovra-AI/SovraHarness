@@ -328,6 +328,52 @@ fn what_a_screen_puts_in_the_message_box_has_the_mark_of_the_screen() {
 }
 
 #[test]
+fn words_for_another_chat_go_to_no_project_of_another_group() {
+    let mut state = window();
+    let (book, now) = (&mut state.projects.book, crate::Timestamp(1));
+    for (id, group) in [
+        ("mine", None),
+        ("family", Some(FAMILY)),
+        ("work", Some(WORK)),
+    ] {
+        book.create(id, id, now).unwrap();
+        if let Some(group) = group {
+            let place = crate::projects::SharedPlace::new(group, Space::Group, id);
+            book.add_shared_place(id, place, now).unwrap();
+        }
+    }
+    let takes = |state: &WorkspaceState, from| {
+        ["mine", "family", "work"]
+            .map(|id| state.new_chat_takes_words_of(Some(id), ChatFor::Unchosen, from))
+    };
+    state.put_in_the_box("Call silver", Some(few_of(FAMILY)));
+    let from = state.mark_of_sent("@work Call silver");
+    assert_eq!(from, Some(few_of(FAMILY)));
+    assert_eq!(takes(&state, from), [true, true, false]);
+    for (choice, may) in [
+        (ChatFor::JustMe, true),
+        (ChatFor::Group(FAMILY), true),
+        (ChatFor::Group(WORK), false),
+    ] {
+        for id in [None, Some("mine"), Some("family")] {
+            assert_eq!(state.new_chat_takes_words_of(id, choice, from), may);
+        }
+    }
+    // They can be of two groups now.
+    state.put_in_the_box("Call silver", Some(all_of(WORK)));
+    let from = state.mark_of_sent("Call silver");
+    assert!(from.is_some());
+    assert_eq!(takes(&state, from), [true, false, false]);
+    // What Sovra wrote itself and what the person types are of no group.
+    let before = state.pressing(Pressed::Of(None));
+    assert_eq!(state.mark_of_sent("Call silver"), None);
+    state.pressing(before);
+    state.typing(true);
+    assert_eq!(state.mark_of_sent("Call silver"), None);
+    assert_eq!(takes(&state, None), [true; 3]);
+}
+
+#[test]
 fn a_press_that_waits_for_an_ai_has_its_mark_when_it_is_sent() {
     let mut state = window();
     type_in(&mut state, "Who do I call?");

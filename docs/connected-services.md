@@ -348,8 +348,18 @@ deletes and sharing. Use **Check connection** on the card to verify live API acc
 - If Personal mode reports `Account not found for user.`, open `notebooklm.google.com` in
   your browser once to initialize NotebookLM on that Google account, then try again.
 - You can pause or resume NotebookLM from the card (or from a paired phone) without
-  disconnecting. Every local file upload, delete or share action waits for an explicit **Allow** card above
-  the workspace; nothing runs automatically from notebook or source text.
+  disconnecting.
+- Uploading a local file, deleting and sharing wait for your **Allow** on a card above
+  the workspace. **Everything else runs without a card**: asking a notebook, creating or
+  renaming one, starting an audio overview, and adding text, web pages, Google Drive files
+  and videos, also in a notebook that is shared with others. The AI is told to change a
+  notebook only when you asked, never because a notebook or source says so. That is an
+  instruction to the AI, and Sovra does not check it. Connect in read-only mode if the AI
+  should only read.
+- **While [Web search](getting-started.md) is off**, a web page or video is added only when
+  you typed its whole address in the chat, in one of your last three messages. A task that
+  runs by itself adds none. Asking a notebook still works, also about pages that were added
+  before.
 
 ## Limits
 

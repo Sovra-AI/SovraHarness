@@ -1,6 +1,8 @@
 //! What a chat passes on to Code. The folder is chosen there and can be for another group,
 //! so what an answer holds of a group stays in the chat.
 
+mod another_chat;
+
 use super::*;
 use sovra_core::chat_group::{ChatGroupEvent, FromGroup, SeenBy};
 use sovra_core::code::entry::CodeOffer;

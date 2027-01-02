@@ -733,7 +733,7 @@ fn render_schedule_row(
     let (can_share, compact) = (form.can_share, form.compact);
     // Schedules that send messages on someone's behalf are never shared.
     let shared = (can_share && item.send.is_none()).then(|| {
-        let label = item.name.clone();
+        let (label, from) = (item.name.clone(), item.from_group);
         let template = sovra_core::group::Template::Schedule {
             name: item.name.clone(),
             cadence: item.cadence_label(),
@@ -748,6 +748,7 @@ fn render_schedule_row(
                     crate::group_share_sheet::ShareItem::Template {
                         label: label.clone(),
                         template: template.clone(),
+                        from,
                     },
                     window,
                     cx,

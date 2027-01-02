@@ -1853,7 +1853,12 @@ async fn serve(
                     .with_microsoft(microsoft_tools.as_ref())
                     .unwrap_or(base);
                 let notebooklm_tools = if connections.private_access(&session_id) {
-                    notebooklm.tools().await
+                    let pages = sovra_core::chrome_helper::PagesToFetch::now(
+                        web_search_enabled,
+                        schedules.is_unattended(&session_id),
+                        Some(&context),
+                    );
+                    notebooklm.tools(pages).await
                 } else {
                     None
                 };
@@ -2096,7 +2101,12 @@ async fn serve(
                         google: google.tools().await,
                         github: github.tools().await,
                         notebooklm: if connections.private_access(&session_id) {
-                            notebooklm.tools().await
+                            let pages = sovra_core::chrome_helper::PagesToFetch::now(
+                                web_search_enabled,
+                                schedules.is_unattended(&session_id),
+                                context.as_ref(),
+                            );
+                            notebooklm.tools(pages).await
                         } else {
                             None
                         },
@@ -2420,7 +2430,12 @@ async fn serve(
                     None
                 };
                 let notebooklm_tools = if private_access {
-                    notebooklm.tools().await
+                    let pages = sovra_core::chrome_helper::PagesToFetch::now(
+                        web_search_enabled,
+                        schedules.is_unattended(&session_id),
+                        context.as_ref(),
+                    );
+                    notebooklm.tools(pages).await
                 } else {
                     None
                 };
@@ -2571,6 +2586,9 @@ async fn serve(
                         research_save_hook: models
                             .as_ref()
                             .map(models::ModelsRuntime::save_research_hook),
+                        research_web_search: models
+                            .as_ref()
+                            .map(models::ModelsRuntime::web_search_allowed),
                         research_team: team.clone(),
                         research_gates: Arc::clone(&research_gates),
                     },
@@ -2835,6 +2853,8 @@ struct PromptJob {
     unattended: bool,
     research_preferences: sovra_core::ResearchPreferences,
     research_save_hook: Option<sovra_adk::SaveResearchPreferencesHook>,
+    /// Asked again when a plan that waited for the person is about to start.
+    research_web_search: Option<sovra_adk::WebSearchAllowed>,
     research_team: teams::TeamRuntime,
     research_gates: ResearchGates,
 }
@@ -2868,6 +2888,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         unattended,
         research_preferences,
         research_save_hook,
+        research_web_search,
         research_team,
         research_gates,
     } = job;
@@ -3165,6 +3186,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 available_helpers,
                 review_actions: (!unattended).then_some(actions_rx),
                 on_save_preferences: research_save_hook,
+                web_search_allowed: research_web_search,
             };
             // A quiet helper must never discard another helper's completed work.
             let sleep: sovra_adk::RetrySleep = Arc::new(|delay| Box::pin(tokio::time::sleep(delay)));
@@ -3249,7 +3271,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             _ if needs_web == sovra_core::TaskNeedsWeb::Perhaps => {
                 let (relay, relayed) = quiet_deadline::relay();
                 let run = run(&adk, &relay);
-                let first = sovra_core::NOTHING_WAS_LOOKED_UP;
+                let first = sovra_core::ANSWERED_WITHOUT_WEB_SEARCH;
                 Box::pin(held_words::after(first, run, &relayed, &events)).await
             }
             _ => run(&adk, &events).await,

@@ -17,6 +17,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, img,
 };
 use sovra_core::bug_reports::BugReportBanner;
+use sovra_core::chat_group::ChatFor;
 use sovra_core::models::ChromeKey;
 use sovra_core::{
     ChatHistoryFilter, Command, NavTab, Pressed, RuntimeStatus, ScheduleCommand, ScheduleStatus,
@@ -2787,7 +2788,7 @@ impl Shell {
         }
         self.open_regular_chat(window, cx);
         if let Some(room) = &ask.room {
-            self.state.open_distinct_room(room.clone());
+            self.take_the_box_to(room.clone(), cx);
         } else if let Some(id) = &ask.member {
             // What is typed already is for them, too, unless it is for somebody else.
             let typed = self.draft_in_the_box(cx);
@@ -2797,8 +2798,7 @@ impl Shell {
             self.offer_words(&format!("@{id} {typed}"), window, cx);
         } else {
             // A new helper chat. The conversation already open keeps its transcript.
-            self.state
-                .open_distinct_room(sovra_core::teams::TeamRoom::all_helpers());
+            self.take_the_box_to(sovra_core::teams::TeamRoom::all_helpers(), cx);
         }
         self.return_to_message_box(window, cx);
         self.refresh(cx);
@@ -3477,6 +3477,8 @@ impl Shell {
             return;
         }
         let mut text = self.composer_input.read(cx).value().to_string();
+        // Of the whole message: what is left of it below may stand nowhere by itself.
+        let from = self.state.mark_of_sent(&text);
         if let Some(reference) = self.project_reference(&text) {
             let (id, question) = match reference {
                 Ok(found) => found,
@@ -3508,11 +3510,19 @@ impl Shell {
             }
             let free = self.free_for_a_phone(cx);
             if self.state.chat_project().is_none_or(|p| p.id != id) {
+                // A question is sent there at once, so **Just me** has to hold. Another
+                // group does not: a project that is named has its own.
+                let asks = !question.is_empty();
+                let choice = self.state.chat_for().unseen();
+                let choice = if asks { choice } else { ChatFor::Unchosen };
+                if asks && !self.may_go_to_new_chat(Some(&id), choice, from, window, cx) {
+                    return;
+                }
                 self.clear_composer(window, cx);
-                self.start_project_chat(&id, window, cx);
+                self.start_project_chat_for(&id, choice, window, cx);
                 if self.state.chat_project().is_none_or(|p| p.id != id) {
                     self.put_words(&text, free, window, cx);
-                    self.note_put_back(&text);
+                    self.note_put_back(&text, from);
                     self.skill_menu.notice = Some(
                         "I couldn’t open that project. Your message hasn’t been sent. Open Projects and choose it there.".into(),
                     );
@@ -3523,7 +3533,7 @@ impl Shell {
                 if !draft.is_empty() && !question.is_empty() {
                     let free = free && self.nobody_typed_the_draft(cx);
                     self.put_words(&format!("{draft}\n{question}"), free, window, cx);
-                    self.note_put_back(question);
+                    self.note_put_back(question, from);
                     self.project_draft_notice(
                         "This project already had a draft. Review both parts before sending.",
                         window,
@@ -3536,7 +3546,7 @@ impl Shell {
                 }
             }
             self.put_words(question, free, window, cx);
-            self.note_put_back(question);
+            self.note_put_back(question, from);
             text = question.into();
         }
         if self.project_navigation(&text, window, cx) {
@@ -3629,7 +3639,7 @@ impl Shell {
                     return;
                 }
                 if let sovra_core::skills::SkillKind::Action(action) = invocation.skill.kind {
-                    self.note_put_back(invocation.arguments);
+                    self.note_put_back(invocation.arguments, from);
                     self.run_skill_action(action, invocation.arguments, window, cx);
                     return;
                 }
@@ -4331,7 +4341,18 @@ impl Shell {
     /// An empty chat for a button that is about something else than New chat. What was
     /// typed in it before and not sent is still there.
     pub(crate) fn open_empty_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let words = self.begin_chat(|state| drop(state.start_new_chat()), window, cx);
+        self.open_empty_chat_for(ChatFor::Unchosen, window, cx);
+    }
+
+    /// The same for something from a chat with this choice.
+    pub(crate) fn open_empty_chat_for(
+        &mut self,
+        choice: ChatFor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = |state: &mut WorkspaceState| drop(state.start_new_chat_for(choice));
+        let words = self.begin_chat(open, window, cx);
         self.put_back(words);
     }
 
@@ -4408,11 +4429,22 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.start_project_chat_for(project_id, ChatFor::Unchosen, window, cx)
+    }
+
+    /// The same for something from a chat with this choice.
+    pub(crate) fn start_project_chat_for(
+        &mut self,
+        project_id: &str,
+        choice: ChatFor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.state.observe_time(wall_time());
         self.history_overlay_open = false;
         self.remember_regular_chat();
         let previous = self.state.session_id.clone();
-        let Some(thread) = self.state.start_project_chat(project_id) else {
+        let Some(thread) = self.state.start_project_chat_for(project_id, choice) else {
             return false;
         };
         // The runtime must know the chat is in the project before its first

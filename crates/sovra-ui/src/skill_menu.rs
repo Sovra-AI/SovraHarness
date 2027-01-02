@@ -12,6 +12,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div,
 };
 use sovra_core::NavTab;
+use sovra_core::chat_group::ChatFor;
 use sovra_core::skills::{Offered, Skill, SkillAction, SkillKind, slash_query};
 
 use crate::design::{self, SovraStyled as _, TextRole};
@@ -592,7 +593,7 @@ impl Shell {
                 }
                 // In a project it is another chat of that project.
                 if self.state.showing_chat() && self.state.chat_project().is_some() {
-                    if !self.start_chat_here(window, cx) {
+                    if !self.start_chat_here(ChatFor::Unchosen, window, cx) {
                         return;
                     }
                 } else {

@@ -4,7 +4,7 @@
 
 use super::*;
 use sovra_core::code::engine::engine_name;
-use sovra_core::code::terminal_state::TerminalState;
+use sovra_core::code::terminal_state::{ANSWER_IT_FIRST, TerminalState};
 
 impl CodeView {
     /// Where the session's program stands and its line, as the runtime last told.
@@ -17,6 +17,18 @@ impl CodeView {
             .terminal_states
             .get(session_id)
             .cloned()
+    }
+
+    /// Why nothing can be typed into the session's program now: it asked for the person.
+    /// The runtime refuses it too, but by then the box would have emptied itself.
+    pub(in crate::code_view) fn program_refusal(
+        &self,
+        session_id: &str,
+        cx: &App,
+    ) -> Option<String> {
+        let asked = Some(TerminalState::Waiting { rang: true });
+        (self.program_state(session_id, cx).map(|(state, _)| state) == asked)
+            .then(|| ANSWER_IT_FIRST.to_owned())
     }
 
     /// Starts the session's program again, on the conversation it had.

@@ -1309,6 +1309,24 @@ impl CodeView {
         } else {
             format!("{name} answers in Sovra's conversation, like Sovra's own helper.")
         };
+        let web_off = self
+            .shell
+            .upgrade()
+            .is_some_and(|shell| shell.read(cx).web_lookups(cx) == sovra_core::WebLookups::Off);
+        let web_hint = web_off
+            .then(|| sovra_core::code::engine::web_off_note(chosen, own_screen))
+            .flatten();
+        let note = |id: &'static str, words: String, cx: &App| {
+            div()
+                .id(id)
+                .test_support()
+                .role(Role::Note)
+                .aria_label(words.clone())
+                .whitespace_normal()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child(words)
+        };
         Some(
             v_flex()
                 .w_full()
@@ -1328,17 +1346,8 @@ impl CodeView {
                                     cx.notify();
                                 })),
                         )
-                        .child(
-                            div()
-                                .id("code-new-agent-screen-hint")
-                                .test_support()
-                                .role(Role::Note)
-                                .aria_label(hint.clone())
-                                .whitespace_normal()
-                                .sovra_text(TextRole::Caption, cx)
-                                .text_color(t.text_secondary)
-                                .child(hint),
-                        ),
+                        .child(note("code-new-agent-screen-hint", hint, cx))
+                        .children(web_hint.map(|words| note("code-new-agent-web-hint", words, cx))),
                 )
                 .children((own_screen && takes_model).then(|| {
                     // `labelled` grows along its row: a row of its own keeps that

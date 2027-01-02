@@ -2105,7 +2105,10 @@ impl CodeView {
             return;
         }
         // Not sent, so not cleared: the words and what is attached stay in the box.
-        if let Some(refusal) = self.attachment_refusal(session_id, cx) {
+        if let Some(refusal) = self
+            .attachment_refusal(session_id, cx)
+            .or_else(|| self.program_refusal(session_id, cx))
+        {
             self.notice = Some(refusal);
             cx.notify();
             return;
@@ -2615,6 +2618,16 @@ impl CodeView {
         (secs >= LONG_WAIT_SECS).then(|| format!("waiting {}", clock(secs)))
     }
 
+    /// Whether this session is a program's own screen. It has `/` commands of its own, and
+    /// does not know Sovra's `@skill`: a `/` written to it is typed in as it stands.
+    fn in_its_own_screen(&self, session_id: &str, cx: &App) -> bool {
+        self.shell.upgrade().is_some_and(|shell| {
+            (shell.read(cx).state.code.sessions.iter()).any(|session| {
+                session.id == session_id && session.surface == sovra_core::code::Surface::Terminal
+            })
+        })
+    }
+
     /// What a request starting with `/` names: a command file of the project, or a
     /// skill from the Skills page. Anything else is an ordinary request.
     fn slash_target(&self, session_id: &str, prompt: &str, cx: &App) -> Option<SlashTarget> {
@@ -2622,7 +2635,7 @@ impl CodeView {
         let (name, arguments) = rest
             .split_once(char::is_whitespace)
             .map_or((rest, ""), |(name, arguments)| (name, arguments.trim()));
-        if name.is_empty() {
+        if name.is_empty() || self.in_its_own_screen(session_id, cx) {
             return None;
         }
         let shell = self.shell.upgrade()?;

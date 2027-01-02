@@ -128,8 +128,11 @@ and choose a project. Use the arrow keys and Enter or click its name. With
 an empty message box you can also use **Chat options → Mention a project**.
 For example, try `@test add todo to follow up with Malik` or
 `@project Kitchen refit: Show board`. This opens a chat inside Kitchen refit and sends the question
-there. The original chat stays separate. If names overlap, open the project
-you want from **Projects**.
+there. The original chat stays separate. When you set that chat to **Just me**, the new
+one is **Just me** too, until you choose the project's group there. If the question holds words
+that an AI wrote from what one group shared, it is not sent to a project of another group: it
+stays in the message box, and Sovra says why. Words that you have changed are your own. If names
+overlap, open the project you want from **Projects**.
 
 - **What files are in this project?** lists switched-on sources and up to
   200 indexed names. Check the reading status if files are missing.
@@ -411,7 +414,11 @@ can still send any group a one-time copy, since you read exactly what goes each 
 2. Check who will get the copy. Choose **Everyone** or just one person.
    Everyone includes people who get permission to read the group later.
 3. Tick any **Saved work**, **Tasks as text** or chats you want to include.
-   All three start off, even when you update a copy.
+   All three start off, even when you update a copy. Chats and saved work that can
+   hold what these people may not have seen, such as another group's words, stand apart
+   below the reason: "These were written with what Family shares. Work has not seen
+   that." **Saved work** does not take those along. Tick each one you want to send anyway.
+   Choosing other people unticks them again.
 4. Press **See what they get**. Check the audience and read the actual text,
    using **Next** and **Previous** for long copies. Check for private details
    inside notes and chats too. Use **Change what's in it**, **Change group**

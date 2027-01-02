@@ -14,11 +14,17 @@ use gpui_kit::{
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
+use sovra_core::chat_group::{ChatFor, FromGroup};
 use sovra_core::skills::on_one_line;
+use sovra_core::teams::TeamRoom;
 
 /// What a phone is told when a button would need an answer that only the box shows.
 pub(crate) const FINISH_YOURS_FIRST: &str =
     "Send or clear the draft in Chat on your computer first.";
+
+/// Said when words that can be one group's were to go to a chat of another. They stay.
+const NOT_FOR_THAT_CHAT: &str = "These words can hold what a group shared, and the new chat \
+    would be for another group, so they were not sent. Write what you want in your own words.";
 
 /// The words of a button that wait for an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,11 +141,51 @@ impl Shell {
             .extend(words);
     }
 
+    /// [`Self::put_not_typed`] for words that can hold what the mark `from` stands for.
+    pub(crate) fn put_marked(&mut self, words: &str, from: Option<FromGroup>) {
+        self.state.put_in_the_box(words, from);
+        self.put_not_typed(vec![words.to_owned()]);
+    }
+
     /// Notes that `words` of the message that is being sent were just put back into the
-    /// box, or into the box of the chat they are for. They are typed when the message is.
-    pub(crate) fn note_put_back(&mut self, words: &str) {
+    /// box, or into the box of the chat they are for. They are typed when the message is,
+    /// and otherwise have its mark `from`.
+    pub(crate) fn note_put_back(&mut self, words: &str, from: Option<FromGroup>) {
         if !self.state.person_types() {
-            self.put_not_typed(vec![words.to_owned()]);
+            self.put_marked(words, from);
+        }
+    }
+
+    /// Whether words with the mark `from` may go to a new chat with this `choice`, in the
+    /// project `id` if there is one. Says beside the box why they may not.
+    pub(crate) fn may_go_to_new_chat(
+        &mut self,
+        id: Option<&str>,
+        choice: ChatFor,
+        from: Option<FromGroup>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let may = self.state.new_chat_takes_words_of(id, choice, from);
+        if !may {
+            self.project_draft_notice(NOT_FOR_THAT_CHAT, window, cx);
+            cx.notify();
+        }
+        may
+    }
+
+    /// Opens a new chat with `room`, which takes along what the message box holds. What
+    /// nobody typed of it is not the person's there either.
+    pub(crate) fn take_the_box_to(&mut self, room: TeamRoom, cx: &App) {
+        let held = on_one_line(&self.draft_in_the_box(cx));
+        let not_typed = self.not_typed.remove(&self.state.session_id);
+        let marked: Vec<_> = (not_typed.into_iter().flatten())
+            .filter(|words| held.contains(words.as_str()))
+            .map(|words| (self.state.mark_of_sent(&words), words))
+            .collect();
+        self.state.open_distinct_room(room);
+        for (from, words) in marked {
+            self.put_marked(&words, from);
         }
     }
 
@@ -207,7 +253,7 @@ impl Shell {
             return;
         }
         if ordinary_room {
-            self.state.set_room(sovra_core::teams::TeamRoom::ordinary());
+            self.state.set_room(TeamRoom::ordinary());
         }
         self.rewrite_words(words, window, cx);
         if !self.box_is_left_alone() {
@@ -242,7 +288,7 @@ impl Shell {
         };
         if replace && offered.conversation == self.state.session_id {
             if offered.ordinary_room {
-                self.state.set_room(sovra_core::teams::TeamRoom::ordinary());
+                self.state.set_room(TeamRoom::ordinary());
             }
             let by_phone = crate::remote_control_view::is_remote_input(cx);
             self.put_words(&offered.words, by_phone, window, cx);

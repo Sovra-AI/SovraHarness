@@ -94,18 +94,24 @@ impl Shell {
     }
 
     /// Starts an empty chat where the person is: in the project whose chat is open, or
-    /// an ordinary one. Says why when the project has no room for another.
-    pub(crate) fn start_chat_here(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// an ordinary one. Says why when the project has no room for another. What Sovra
+    /// sends there by itself keeps the `choice` of the chat it comes from.
+    pub(crate) fn start_chat_here(
+        &mut self,
+        choice: ChatFor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let project = self
             .state
             .chat_project()
             .filter(|_| self.state.showing_chat())
             .map(|project| project.id.clone());
         let Some(id) = project else {
-            self.open_empty_chat(window, cx);
+            self.open_empty_chat_for(choice, window, cx);
             return true;
         };
-        let started = self.start_project_chat(&id, window, cx);
+        let started = self.start_project_chat_for(&id, choice, window, cx);
         if !started && let Some(why) = self.state.projects.notice.clone() {
             self.project_draft_notice(why, window, cx);
         }

@@ -65,7 +65,8 @@ pub use code_session::{
     CODE_MAX_STEPS, CodeDelta, CodeHelper, CodeHistory, CodeHistoryMark, CodeTurn,
 };
 pub use deep_research::{
-    DeepResearchTurn, ResearchReviewAction, SaveResearchPreferencesHook, new_research_run_id,
+    DeepResearchTurn, ResearchReviewAction, SaveResearchPreferencesHook, WebSearchAllowed,
+    new_research_run_id,
 };
 pub use github::GitHubTools;
 pub use google::GoogleTools;

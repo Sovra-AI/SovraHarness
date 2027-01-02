@@ -10,7 +10,10 @@
 //!    what [`sovra_core::projects::live::changes`] sends, and nothing else. A group the
 //!    project may not be shared with is refused as soon as it is chosen, and the button
 //!    then opens the one-time copy for it.
-//! 4. `ShareRequestId`-tracked submit so concurrent shares never cross-talk.
+//! 4. Say so when the chosen people may not have seen what something was written with
+//!    ([`ShareTo::have_not_seen`]). It stays the person's decision: the button then says
+//!    that it shares anyway.
+//! 5. `ShareRequestId`-tracked submit so concurrent shares never cross-talk.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -29,6 +32,7 @@ use gpui_kit::{
 };
 use sovra_core::Command;
 use sovra_core::artifacts::ArtifactKind;
+use sovra_core::chat_group::{FromGroup, ShareTo, Who};
 use sovra_core::group::{
     GroupCommand, GroupEvent, GroupId, GroupSummary, GroupsView, OpHash, PersonId, ShareRequestId,
     Space, Template,
@@ -57,6 +61,8 @@ pub(crate) enum ShareItem {
         message_id: String,
         text: String,
         as_document: bool,
+        /// The group whose words it can hold, as for every item that has this.
+        from: Option<FromGroup>,
     },
     Artifact {
         title: String,
@@ -65,16 +71,20 @@ pub(crate) enum ShareItem {
         content: String,
         local_id: String,
         new_version_of: Option<OpHash>,
+        from: Option<FromGroup>,
     },
     Template {
         label: String,
         template: Template,
+        from: Option<FromGroup>,
     },
     Project {
         project_id: String,
         name: String,
         about: String,
         live: bool,
+        /// Of the instructions, which a one-time copy takes along.
+        from: Option<FromGroup>,
     },
     File {
         path: String,
@@ -82,6 +92,21 @@ pub(crate) enum ShareItem {
         mime_type: String,
         caption: String,
     },
+}
+
+impl ShareItem {
+    /// What it can hold of a group. What a live project sends is decided text by text.
+    fn mark(&self) -> Option<FromGroup> {
+        match self {
+            Self::ChatMessage { from, .. }
+            | Self::Artifact { from, .. }
+            | Self::Template { from, .. }
+            | Self::Project {
+                from, live: false, ..
+            } => *from,
+            Self::Note { .. } | Self::Project { live: true, .. } | Self::File { .. } => None,
+        }
+    }
 }
 
 pub(crate) struct GroupShareSheet {
@@ -194,6 +219,22 @@ impl GroupShareSheet {
         cx.notify();
     }
 
+    /// As [`Self::open_with`], for the people the person chose already.
+    pub(crate) fn open_for(
+        &mut self,
+        item: ShareItem,
+        to: Option<ShareTo>,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) {
+        self.open_with(item, to.map(|to| to.group), window, cx);
+        match to.map(|to| to.who) {
+            Some(Who::Circle(circle)) => self.selected_circle = Some(circle),
+            Some(Who::Person(person)) => self.selected_person = Some(person),
+            Some(Who::Everyone) | None => {}
+        }
+    }
+
     /// Everyone in `group`. Nobody who was chosen in another group stays chosen, and a
     /// tick was for the people chosen before.
     fn choose_group(&mut self, group: Option<GroupId>) {
@@ -261,6 +302,38 @@ impl GroupShareSheet {
                 shown.then(|| groups.my_person()).flatten()
             })?;
         Some(Space::pair(me, person))
+    }
+
+    /// What to say when the chosen people in `group` may not have seen what `item` was
+    /// written with, and the name to put on the button then.
+    fn not_seen(
+        &self,
+        item: &ShareItem,
+        group: &GroupSummary,
+        groups: &[GroupSummary],
+    ) -> Option<(String, String)> {
+        let (who, name) = if let Some(circle) = self.selected_circle {
+            let known = group.circles.iter().find(|(id, _)| *id == circle);
+            (
+                Who::Circle(circle),
+                known.map_or("That circle", |(_, name)| name),
+            )
+        } else if let Some(person) = self.selected_person {
+            let known = group.others.iter().find(|(id, _)| *id == person);
+            (
+                Who::Person(person),
+                known.map_or("That person", |(_, name)| name),
+            )
+        } else {
+            (Who::Everyone, group.name.as_str())
+        };
+        let to = ShareTo {
+            group: group.group,
+            who,
+        };
+        let named = groups.iter().map(|group| (group.group, &*group.name));
+        let why = to.have_not_seen(item.mark(), name, named)?;
+        Some((format!("This was {why}"), name.to_owned()))
     }
 
     /// What sharing the live project on this sheet would send now, or why the chosen
@@ -403,6 +476,7 @@ impl GroupShareSheet {
                 content,
                 local_id,
                 new_version_of,
+                from: _,
             } => GroupCommand::ShareArtifact {
                 title: if draft_text.is_empty() {
                     title
@@ -434,6 +508,7 @@ impl GroupShareSheet {
                 name,
                 about,
                 live,
+                from: _,
             } => {
                 if live {
                     let shown = (shell.share_sheet)
@@ -552,6 +627,7 @@ impl GroupShareSheet {
         let busy = self.pending.is_some();
         // Said as soon as the group is chosen. Nothing below it would lead anywhere.
         let refused = (live_share.and_then(|live| live.as_ref().err())).zip(chosen);
+        let not_seen = chosen.and_then(|group| self.not_seen(item, group, groups));
 
         let mut body = v_flex().w_full().min_w_0().gap(t.space.medium);
 
@@ -612,17 +688,7 @@ impl GroupShareSheet {
                  before it is sent.",
                 group.name
             );
-            body = body.child(design::announced(
-                div()
-                    .id("share-sheet-not-for-group")
-                    .test_support()
-                    .role(Role::Alert)
-                    .aria_label(words.clone())
-                    .w_full()
-                    .min_w_0()
-                    .sovra_text(TextRole::Detail, cx)
-                    .child(design::paragraph(words)),
-            ));
+            body = body.child(Self::alert("share-sheet-not-for-group", words, cx));
         }
 
         // 2. Pick Audience (zero .take(4) truncation)
@@ -854,6 +920,11 @@ impl GroupShareSheet {
         let nothing_to_share = is_live
             && !live_share.is_some_and(|live| live.as_ref().is_ok_and(|live| !live.nothing_new()));
 
+        // The last thing above the button, which says that it shares anyway.
+        if let Some((words, _)) = &not_seen {
+            body = body.child(Self::alert("share-sheet-not-seen", words.clone(), cx));
+        }
+
         if let Some(error) = &self.error {
             body = body.child(caption(error.clone(), cx).text_color(cx.theme().danger));
         }
@@ -922,7 +993,13 @@ impl GroupShareSheet {
                                     })),
                                     None => design::primary_button(
                                         "share-sheet-submit",
-                                        if busy { "Sharing…" } else { "Share" },
+                                        match not_seen {
+                                            _ if busy => "Sharing…".to_owned(),
+                                            Some((_, name)) => {
+                                                format!("Share with {name} anyway")
+                                            }
+                                            None => "Share".to_owned(),
+                                        },
                                         cx,
                                     )
                                     .disabled(
@@ -1038,12 +1115,11 @@ impl GroupShareSheet {
                     cx.notify();
                 })),
             )
-            .child(
-                caption(live.not_sent, cx)
-                    .id("share-sheet-live-not-sent")
-                    .test_support()
-                    .whitespace_normal(),
-            )
+            .child(Self::note(
+                "share-sheet-live-not-sent",
+                live.not_sent.to_owned(),
+                cx,
+            ))
             .when(!nothing, |part| {
                 part.child(
                     h_flex().child(
@@ -1067,6 +1143,22 @@ impl GroupShareSheet {
                 part.child(Self::everything_sent(&live.preview, cx))
             })
             .into_any_element()
+    }
+
+    /// Words that appear with a choice, and are read out when they do.
+    fn alert(id: &'static str, words: String, cx: &mut Context<Shell>) -> AnyElement {
+        design::announced(
+            div()
+                .id(id)
+                .test_support()
+                .role(Role::Alert)
+                .aria_label(words.clone())
+                .w_full()
+                .min_w_0()
+                .sovra_text(TextRole::Detail, cx)
+                .child(design::paragraph(words)),
+        )
+        .into_any_element()
     }
 
     fn note(id: &'static str, words: String, cx: &mut Context<Shell>) -> AnyElement {

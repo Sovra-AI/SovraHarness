@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::visible::without_hidden;
+
 /// Columns and rows a terminal starts with and is kept within.
 pub const MIN_COLS: u16 = 20;
 pub const MAX_COLS: u16 = 400;
@@ -506,16 +508,37 @@ pub fn shifted_key_bytes(key: &str) -> Option<&'static str> {
 const PASTE_START: &str = "\u{1b}[200~";
 const PASTE_END: &str = "\u{1b}[201~";
 
-/// Pasted text as the shell should get it: line breaks as Enter, within the input
-/// limit, and marked as a paste for a program that asked. The end mark is taken out
-/// of the text itself, so what is pasted cannot end the paste early and be run.
-pub fn paste_bytes(text: &str, modes: KeyModes) -> String {
-    let text = text.replace("\r\n", "\r").replace('\n', "\r");
-    let text = if modes.bracketed_paste {
-        text.replace(PASTE_END, "")
+/// `text` with its line breaks as Enter and no other control character but tab. Every
+/// other key begins with one, and so does the end mark, so nothing that is left can press
+/// a key or end the paste, however it was split up.
+fn without_keys(text: &str) -> String {
+    text.replace("\r\n", "\r")
+        .replace('\n', "\r")
+        // Whole marks go whole. Of any other key the plain characters stay as text.
+        .replace(PASTE_END, "")
+        .chars()
+        .filter(|&c| matches!(c, '\r' | '\t') || !c.is_control())
+        .collect()
+}
+
+/// Whether a coding program could run `text`, or a line of it, as a command: several run
+/// what follows a `!` without asking. Until the program asked for marked pastes, each
+/// line arrives with its own Enter ([`paste_bytes`]), so each could be one.
+pub fn could_run_a_command(text: &str, modes: KeyModes) -> bool {
+    let starts = |part: &str| without_hidden(part).trim_start().starts_with('!');
+    let text = without_keys(text);
+    if modes.bracketed_paste {
+        starts(&text)
     } else {
-        text
-    };
+        text.split('\r').any(starts)
+    }
+}
+
+/// Pasted text, or a message, as the program in the terminal should get it: line breaks
+/// as Enter and no other keys, within the input limit, and marked as a paste for a
+/// program that asked. So it cannot end the paste early and have the rest run.
+pub fn paste_bytes(text: &str, modes: KeyModes) -> String {
+    let text = without_keys(text);
     let room = if modes.bracketed_paste {
         MAX_INPUT_BYTES - PASTE_START.len() - PASTE_END.len()
     } else {
@@ -980,6 +1003,73 @@ mod tests {
         let long = paste_bytes(&"é".repeat(MAX_INPUT_BYTES), marked);
         assert!(long.len() <= MAX_INPUT_BYTES);
         assert!(long.starts_with("\u{1b}[200~") && long.ends_with("\u{1b}[201~"));
+    }
+
+    #[test]
+    fn nothing_in_a_paste_can_be_put_together_into_a_key() {
+        let marked = KeyModes {
+            bracketed_paste: true,
+            ..KeyModes::default()
+        };
+        for hidden in [
+            // A mark inside a mark: taking the inner one out used to leave the outer one.
+            "\u{1b}[20\u{1b}[201~1~",
+            "\u{1b}[2\u{1b}[20\u{1b}[201~1~01~",
+            "\u{1b}[20\u{7}1~",
+            // The same mark with its first two characters written as one.
+            "\u{9b}201~",
+            // Ctrl+C, Ctrl+D and Delete.
+            "\u{3}",
+            "\u{4}",
+            "\u{7f}",
+        ] {
+            let text = format!("safe{hidden}\n!rm -rf x\n");
+            let pasted = paste_bytes(&text, marked);
+            let inside = pasted
+                .strip_prefix(PASTE_START)
+                .and_then(|rest| rest.strip_suffix(PASTE_END))
+                .expect("the marks Sovra puts around it");
+            for typed in [inside, &paste_bytes(&text, KeyModes::default())] {
+                assert!(
+                    typed.chars().all(|c| c == '\r' || !c.is_control()),
+                    "{hidden:?} left {typed:?}"
+                );
+                assert!(typed.ends_with("\r!rm -rf x\r"), "{typed:?}");
+            }
+        }
+        // What people do paste stays: several lines, tabs, accents and emoji.
+        assert_eq!(
+            paste_bytes("if x:\n\tprint('é 👩‍💻')\r\n", KeyModes::default()),
+            "if x:\r\tprint('é 👩‍💻')\r"
+        );
+    }
+
+    #[test]
+    fn a_line_that_could_run_as_a_command_is_found() {
+        let marked = KeyModes {
+            bracketed_paste: true,
+            ..KeyModes::default()
+        };
+        let plain = KeyModes::default();
+        for start in [
+            "!ls",
+            " \n\t!ls",
+            "\u{7}!ls",
+            "\u{1b}[201~!ls",
+            "\u{feff}!ls",
+        ] {
+            assert!(could_run_a_command(start, marked), "{start:?}");
+            assert!(could_run_a_command(start, plain), "{start:?}");
+        }
+        // Marked, a message is one message. Otherwise each line is one.
+        for later in ["Look\n!ls", "Look\r\n  !ls\nThanks", "Look\r\u{1b}!ls"] {
+            assert!(!could_run_a_command(later, marked), "{later:?}");
+            assert!(could_run_a_command(later, plain), "{later:?}");
+        }
+        for harmless in ["", "Stop!", "a != b\nDone!", "See ![a picture](a.png)"] {
+            assert!(!could_run_a_command(harmless, marked), "{harmless:?}");
+            assert!(!could_run_a_command(harmless, plain), "{harmless:?}");
+        }
     }
 
     #[test]

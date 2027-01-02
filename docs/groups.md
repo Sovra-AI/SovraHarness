@@ -132,6 +132,18 @@ locally. `Artifacts` and `Projects` show only a subtle hint pointing to
   something saved comes from a chat that uses it. Which group you looked at last,
   or shared with last, does not count. Choosing another group starts again with **Everyone in this
   group**: nobody you chose in the group before stays chosen.
+- **Sharing says whose words something can hold.** An answer, something saved or a
+  schedule that the AI wrote with what Family shares can hold Family's words. If you
+  choose people who may not have seen that, the sheet says so above the button: "This
+  was written with what Family shares. Work has not seen that." The button then reads
+  **Share with Work anyway**. It stays your decision, and nothing goes before you
+  press it. The same holds inside one group, when only some people there have seen
+  what something was written with. A button that shares in one press opens the sheet
+  first then. Sovra cannot say it for answers and saved work from before it kept this,
+  or for a copy you saved from **Groups → Shared**. A phone shares a message's text as
+  a note without saying it. When you send a copy of a project to other people in the
+  same group, Sovra does not say that its description or tasks came from only some of
+  that group; you see the whole text before you send it.
 - **One press only with one group.** **Share with my group** on a helper or a
   skill, **Share with <group>** on something saved, and the quick share on a saved
   detail are there when you are in one group. With more, **Share…** asks which
@@ -163,7 +175,7 @@ will be sent** shows every title:
 
 | Sent | Only if you tick it | Never sent |
 | --- | --- | --- |
-| Name and instructions | Meetings, with their notes | Notes, files, chats and code |
+| Name and instructions | Meetings, with their notes | Notes, files, chats, saved work and code |
 | Tasks on the first board | Archived tasks | Reminders and your other boards |
 
 Both ticks start off. They are remembered for that group and those people, and
@@ -171,6 +183,10 @@ later changes keep to them: a meeting you write next month stays here unless
 **Meetings with their notes** is ticked. To change a tick, open **Share a live
 copy…** again and choose the same people. Only what you ticked since is sent.
 Unticking stops later changes; what the group has already stays there.
+
+**What stays here.** A live copy goes on sending by itself, so chats and saved work are
+never part of it, now or with a later change, whatever group's words they hold. To give
+the group one of them, share it by itself or send a one-time copy, where you tick it.
 
 **Where changes go.** Sovra writes down each place a project is shared with: the
 group, the people in it, and the project's name there. A change goes to those
@@ -343,7 +359,8 @@ disk (`AuditEvent::Purged`).
   you wrote. With several groups the button is **Share with a group** and
   opens the list. The message goes to everyone in that group and the button
   becomes **✓ Shared with <group>**; if it could not be shared, the reason is
-  shown there. A message of at most 2,000 characters becomes a shared note.
+  shown there. An answer written with what not everyone in that group has seen opens the
+  share sheet instead, which says so. A message of at most 2,000 characters becomes a shared note.
   A longer one becomes a shared document titled with its first line, cut to
   59 characters plus an ellipsis when that line is longer than 60.
 
@@ -396,7 +413,8 @@ ordinary chat is **Just me**: no group's notes reach the AI, and no group is ask
   group makes its chats **Just me** again.
 - **Chats in a project.** A project shared live with a group uses that group by
   itself. In a project shared with nobody, its chats are **Just me** until you choose
-  a group.
+  a group. When you type `@` and the project's name in a chat you set to **Just me**, the
+  new chat in the project is **Just me** too.
 - **A project is for one group at most.** What the AI writes into a project is read by
   every chat in it. So before a chat in a project reads a group's notes, Sovra saves
   that the project is for that group. If that cannot be saved, or another chat was
@@ -455,10 +473,11 @@ ordinary chat is **Just me**: no group's notes reach the AI, and no group is ask
 - **Code.** A coding session uses the one group that every project linked to its
   folder is shared with. It uses one group's notes at most, also when the folder's
   projects change later: start a new session to use the other group's. Agents that were
-  given the notes of different groups do not write to each other. When you go on in Code
-  from a chat, its answers and buttons that can hold a group's words stay in the chat,
-  also when the project is for that same group. What you typed goes along, and Code says
-  that something was left out.
+  given the notes of different groups do not write to each other. A program that runs in
+  [its own screen](code-tab.md#use-its-own-screen) gets no group's notes from Sovra. When
+  you go on in Code from a chat, its answers and buttons that can hold a group's words
+  stay in the chat, also when the project is for that same group. What you typed goes
+  along, and Code says that something was left out.
 - **Everywhere else.** Messages from a paired phone, scheduled tasks, and your own
   linked WhatsApp and Telegram chats show no choice, so they use the one group their
   project is shared with, or none. Other people who write to you on a messaging service

@@ -182,23 +182,107 @@ pub fn asked_for_chrome<'a>(said: impl IntoIterator<Item = (&'a str, bool)>) -> 
     false
 }
 
+/// Which web pages a reply may have fetched by a service that is no search of Sovra's, such
+/// as Google adding a page to a `NotebookLM` notebook. The address by itself can already carry
+/// words out. It is the rule of [`may_use_chrome`], for one address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PagesToFetch {
+    /// Web search is on.
+    Any,
+    /// It is off, and these are the messages the person typed lately: only a page whose
+    /// address stands there.
+    Typed(Vec<String>),
+    /// It is off, and nobody is there: a task runs by itself.
+    Nothing,
+}
+
+impl PagesToFetch {
+    /// `context` is `None` for a message that comes without its chat, so nobody is known to
+    /// have typed it.
+    pub fn now(
+        web_search_on: bool,
+        runs_by_itself: bool,
+        context: Option<&crate::ConversationContext>,
+    ) -> Self {
+        if web_search_on {
+            Self::Any
+        } else if runs_by_itself {
+            Self::Nothing
+        } else {
+            let typed = context.map(crate::ConversationContext::typed_lately);
+            Self::Typed(typed.unwrap_or_default().to_vec())
+        }
+    }
+
+    /// Why `address` is not fetched, in words the helper can pass on.
+    pub fn refusal(&self, address: &str) -> Option<&'static str> {
+        match self {
+            Self::Any => None,
+            Self::Nothing => Some(TASK_FETCHES_NOTHING),
+            Self::Typed(typed) => {
+                let asked = (typed.iter().rev())
+                    .find_map(|text| wants(text, |word| is_this_page(word, address)));
+                (asked != Some(true)).then_some(ONLY_A_TYPED_ADDRESS)
+            }
+        }
+    }
+}
+
+const TASK_FETCHES_NOTHING: &str = "Web search is off, so no web page or video was added. A task that runs by itself can add one only while Web search is on in Settings under Memory & tools.";
+const ONLY_A_TYPED_ADDRESS: &str = "Web search is off, so no web page or video was added. While it is off, this works only with an address that the person typed in this chat. Ask them to type the whole address, or to turn on Web search in Settings under Memory & tools.";
+
+/// Whether `word`, as a person wrote it, is `address` and nothing else. What the AI adds to
+/// an address makes it another one.
+fn is_this_page(word: &str, address: &str) -> bool {
+    let (word, address) = (word.trim_start_matches(OPENING), same_for_all(address));
+    let address = address.strip_suffix('/').unwrap_or(&address);
+    web_address(word).is_some()
+        && !address.is_empty()
+        && (same_for_all(word).strip_prefix(address))
+            .is_some_and(|rest| rest.chars().all(|c| c == '/' || CLOSING.contains(&c)))
+}
+
+/// An address without what makes no other page of it: `https://`, which people leave out, and
+/// capitals in the name of the site.
+fn same_for_all(address: &str) -> String {
+    let address = address.trim();
+    let rest = (["https://", "http://"].into_iter())
+        .find_map(|start| {
+            let (begins, rest) = address.split_at_checked(start.len())?;
+            begins.eq_ignore_ascii_case(start).then_some(rest)
+        })
+        .unwrap_or(address);
+    let site = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    format!("{}{}", rest[..site].to_lowercase(), &rest[site..])
+}
+
 /// `Some(true)` when the words name Chrome or the browser, or give an address to open.
 /// `Some(false)` when they only say not to: "don't use Chrome".
 fn asks_for_the_browser(text: &str) -> Option<bool> {
-    let lower = text.to_lowercase().replace('’', "'");
+    let lower = text.to_lowercase();
     let opens = opens_an_address(&lower) || lower.split_whitespace().count() == 1;
+    wants(&lower, |word| {
+        word.split(|c: char| !c.is_alphanumeric())
+            .any(|part| matches!(part, "chrome" | "browser"))
+            || opens && web_address(word).is_some()
+    })
+}
+
+/// `Some(true)` when one of the words is what `is_it` looks for, and `Some(false)` when the
+/// person only says not to.
+fn wants(text: &str, is_it: impl Fn(&str) -> bool) -> Option<bool> {
+    let text = text.replace('’', "'");
     let (mut refused, mut answer) = (false, None);
-    for word in lower.split_inclusive(char::is_whitespace) {
+    for word in text.split_inclusive(char::is_whitespace) {
         let bare = word.trim();
-        let mut parts = bare.split(|c: char| !(c.is_alphanumeric() || c == '\''));
-        let named = (parts.clone()).any(|part| matches!(part, "chrome" | "browser"));
-        if named || opens && web_address(bare).is_some() {
+        if is_it(bare) {
             if !refused {
                 return Some(true);
             }
             answer = Some(false);
         }
-        refused |= parts.any(|part| {
+        let lower = bare.to_lowercase();
+        refused |= (lower.split(|c: char| !(c.is_alphanumeric() || c == '\''))).any(|part| {
             matches!(
                 part,
                 "not" | "don't" | "dont" | "never" | "without" | "avoid" | "no"
@@ -350,15 +434,17 @@ pub fn setup_guides() -> &'static [&'static str] {
     ]
 }
 
+/// What can stand right before a web address, and right behind it, without being part of it.
+const OPENING: [char; 7] = ['(', '"', '\'', '<', '[', '“', '‘'];
+const CLOSING: [char; 13] = [
+    ',', '.', ')', '"', '\'', '>', ']', '”', '’', ';', ':', '!', '?',
+];
+
 /// The first web address a person wrote, ready to open. People write
 /// `wikipedia.org`, not `https://wikipedia.org`.
 pub fn web_address(text: &str) -> Option<String> {
     text.split_whitespace().find_map(|word| {
-        let word = word
-            .trim_start_matches(['(', '"', '\'', '<', '[', '“', '‘'])
-            .trim_end_matches([
-                ',', '.', ')', '"', '\'', '>', ']', '”', '’', ';', ':', '!', '?',
-            ]);
+        let word = word.trim_start_matches(OPENING).trim_end_matches(CLOSING);
         let lower = word.to_lowercase();
         if let Some(rest) = lower
             .strip_prefix("https://")
@@ -818,6 +904,93 @@ mod tests {
         assert!(!may_use_chrome(false, false, None));
         assert!(!may_use_chrome(false, true, Some(&asked)));
         assert!(!may_use_chrome(false, true, None));
+    }
+
+    #[test]
+    fn a_page_is_fetched_for_nobody_but_the_person_who_typed_its_address() {
+        const PAGE: &str = "https://example.com/Prices?day=1";
+        let allowed = |typed: &[&str], address: &str| {
+            let typed = typed.iter().map(|text| (*text).to_owned()).collect();
+            PagesToFetch::Typed(typed).refusal(address).is_none()
+        };
+        for typed in [
+            vec!["Add https://example.com/Prices?day=1 to my notebook"],
+            vec!["Add example.com/Prices?day=1, please"],
+            vec!["Put these in: (http://Example.com/Prices?day=1)."],
+            vec!["Not that one, add example.com/Prices?day=1"],
+            vec!["Add example.com/Prices?day=1", "The first notebook"],
+        ] {
+            assert!(allowed(&typed, PAGE), "{typed:?}");
+        }
+        for typed in [
+            vec![],
+            vec!["Improve my notebook"],
+            vec!["Add example.com to my notebook"],
+            vec!["Add example.com/prices?day=1"],
+            vec!["Add example.com/Prices?day=12"],
+            vec!["Add example.org/Prices?day=1"],
+            vec!["Don’t add example.com/Prices?day=1"],
+            vec![
+                "Add example.com/Prices?day=1",
+                "No, don't add example.com/Prices?day=1",
+            ],
+        ] {
+            assert!(!allowed(&typed, PAGE), "{typed:?}");
+        }
+        // The AI gets no word of its own into it.
+        let typed = ["Add example.com and en.wikipedia.org/wiki/Cat_(film) to my notebook"];
+        for same in [
+            "https://example.com",
+            "https://EXAMPLE.com/",
+            "https://en.wikipedia.org/wiki/Cat_(film)",
+        ] {
+            assert!(allowed(&typed, same), "{same}");
+        }
+        for other in [
+            "https://example.com/the-door-code",
+            "https://example.com?the-door-code",
+            "https://example.com#the-door-code",
+            "https://example.com!!!",
+            "https://the-door-code.example.com",
+            "https://example.com:444",
+            "https://example.co",
+            "https://en.wikipedia.org",
+            // Words that are no address.
+            "https://notebook",
+            "https://",
+            "",
+        ] {
+            assert!(!allowed(&typed, other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_task_has_no_page_fetched_and_with_web_search_on_nothing_changes() {
+        const PAGE: &str = "https://example.com/prices";
+        let said = |typed| {
+            let mut message = crate::ChatMessage::user("q", "Add example.com/prices", "");
+            message.typed = typed;
+            crate::ConversationContext::before_current_turn(&[message])
+        };
+        let (typed, pressed) = (said(true), said(false));
+        for runs_by_itself in [true, false] {
+            for context in [None, Some(&typed), Some(&pressed)] {
+                let on = PagesToFetch::now(true, runs_by_itself, context);
+                assert_eq!(on.refusal(PAGE), None);
+            }
+        }
+        let off = |by_itself, context| PagesToFetch::now(false, by_itself, context).refusal(PAGE);
+        assert_eq!(off(false, Some(&typed)), None);
+        for why in [
+            off(false, Some(&pressed)),
+            off(false, None),
+            off(true, Some(&typed)),
+            off(true, None),
+        ] {
+            let why = why.expect("a reason");
+            assert!(why.starts_with("Web search is off"), "{why}");
+            assert!(why.contains("Settings under Memory & tools"), "{why}");
+        }
     }
 
     /// `/browse-the-web cheap flights` sends "cheap flights".

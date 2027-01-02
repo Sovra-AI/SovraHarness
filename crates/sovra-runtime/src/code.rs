@@ -2310,8 +2310,16 @@ impl Actor {
                 self.save(next).await?;
                 self.emit(CodeEvent::DraftSaved { session_id, draft }).await;
             }
-            CodeCommand::Send { session_id, prompt } if self.is_terminal(&session_id) => {
-                self.tell_terminal(&session_id, &prompt)?;
+            // A program keeps its own list of what to do next, so both are typed in.
+            CodeCommand::Send { session_id, prompt }
+            | CodeCommand::Queue { session_id, prompt }
+                if self.is_terminal(&session_id) =>
+            {
+                if let Err(refusal) = self.tell_terminal(&session_id, &prompt) {
+                    self.unsent.refused(&session_id, &prompt);
+                    return Err(refusal);
+                }
+                self.unsent.forget(&session_id);
             }
             CodeCommand::Send { session_id, prompt } => {
                 self.can_carry_attachments(&session_id, &prompt)?;
@@ -2508,6 +2516,10 @@ impl Actor {
             }
             CodeCommand::RemoveWorktree { session_id } => {
                 self.remove_worktree(session_id).await?;
+            }
+            // Before the command file runs anything of its own.
+            CodeCommand::RunSlash { session_id, .. } if self.is_terminal(&session_id) => {
+                return Err(terminal_agent::ASK_IN_ITS_SCREEN.into());
             }
             CodeCommand::RunSlash {
                 session_id,
@@ -4307,6 +4319,11 @@ impl Actor {
         let session = self.book.sessions[index].clone();
         if session.archived {
             return Err("Resume this session before sending.".into());
+        }
+        // Whatever asked for it: a helper in a conversation would work in the same
+        // folder as the program, with no page that shows it or stops it.
+        if session.surface == sovra_core::code::Surface::Terminal {
+            return Err(terminal_agent::ASK_IN_ITS_SCREEN.into());
         }
         let choice = if automatic {
             RequestChoice::default()

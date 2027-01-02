@@ -400,6 +400,21 @@ fn a_project_chat_follows_its_group_and_offers_no_other() {
 }
 
 #[test]
+fn a_choice_made_before_the_first_message_in_a_project_holds_for_it() {
+    for choice in [None, Some(FAMILY)] {
+        let (mut state, _) = asked("Hello");
+        state.projects.book = book(&[FAMILY]);
+        assert!(state.visit_project_chat("p"));
+        assert!(state.choose_chat_group(choice));
+        let chat = state.session_id.clone();
+        // The first message makes the chat one of the project's.
+        let started = state.start_project_chat("p").expect("there is room");
+        assert_eq!(started.id, chat);
+        assert_eq!(state.chat_group().map(|group| group.group), choice);
+    }
+}
+
+#[test]
 fn a_chat_moved_into_another_groups_project_is_for_neither() {
     let (mut state, _) = asked("Hello");
     assert!(state.choose_chat_group(Some(WORK)));

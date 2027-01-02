@@ -181,19 +181,27 @@ its run, the task's words are left out of turns for another group. The same goes
 of a button, a choice, a place or a form that an AI wrote in an answer for a group: the message
 that a press sends keeps the mark of that answer, also when it is pressed on a phone, and is not
 remembered as the person's words. Words that Sovra puts together from cards in a chat count as
-part of every marked answer there. **Run in chat** opens a new chat for that group, or a **Just
-me** chat when this computer has left it. A coding session is given the notes of one group at
-most, also after a restart. When a chat goes on in Code, its answers and buttons that can hold a
-group's words are left out, whichever folder is chosen, and Code says so. Words that the person
-did not type start no command, shortcut or skill there. The group's computers are asked only
-while **Ask this group from my chats** is on for it, and only with words that everyone in the
-group may read. What the person types is sent as they wrote it. A button, a task, a workflow or
-a lookup by the AI that can hold what not everyone there has seen is sent to none of them,
-neither to ask for notes nor to borrow an AI, and Sovra says so. Other people who write on a
-messaging service get nothing from any group. The check behind "Family has something about this"
-reads only what is already on this computer, and neither the match nor the group's name goes to
-the AI. Retrieved snippets in prompts and the Code tab are framed as untrusted data rather than
-instructions.
+part of every marked answer there. Words in the message box that the person did not type keep
+their mark when they go to another chat. Text typed before or after them changes nothing, but
+once the person changes one letter of them they are the person's own words. Words with a mark
+are not sent when Sovra would open a new chat for another group with them: for a question or a
+note that names a project, and for a workflow asked for in a chat with files. They stay in the
+box and Sovra says why. When the person chose **Just me** in the chat they wrote in, such a new
+chat is **Just me** too. A chat that the person moves into another group's project later is not
+refused: its answers keep their mark there, and are left out of turns for that group. **Run in
+chat** opens a new chat for that group, or a **Just me** chat when this computer has left it. A
+coding session is given the notes of one group at most, also after a restart. When a chat goes
+on in Code, its answers and buttons that
+can hold a group's words are left out, whichever folder is chosen, and Code says so. Words that
+the person did not type start no command, shortcut or skill there. The group's computers are
+asked only while **Ask this group from my chats** is on for it, and only with words that
+everyone in the group may read. What the person types is sent as they wrote it. A button, a
+task, a workflow or a lookup by the AI that can hold what not everyone there has seen is sent to
+none of them, neither to ask for notes nor to borrow an AI, and Sovra says so. Other people who
+write on a messaging service get nothing from any group. The check behind "Family has something
+about this" reads only what is already on this computer, and neither the match nor the group's
+name goes to the AI. Retrieved snippets in prompts and the Code tab are framed as untrusted data
+rather than instructions.
 
 Local account sign-in still shares one workspace profile per OS user and does
 not establish per-account data isolation: use separate OS accounts to separate
@@ -384,11 +392,12 @@ In desktop chat, dropping files or pasting copied files or pictures stages them
 for local preparation. Sending the message shares the prepared content with the
 selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
-With web search enabled, deep research can also run model-suggested
-queries and open up to two suggested public HTTPS documentation links per
-step before drafting a very detailed chapter or when a shorter answer lacks
-sources. The same public-page checks
-apply. The selected model can receive web excerpts again to improve a draft.
+With web search enabled, deep research can also run model-suggested queries and
+open up to two suggested public HTTPS documentation links per step before
+drafting a very detailed chapter or when a shorter answer lacks sources. The
+same public-page checks apply. The selected model can receive web excerpts again
+to improve a draft. A plan that waited for review asks the switch again when it
+starts.
 
 Paired phones can read research progress and the titles and web addresses
 returned by research tools, including before the report is ready. Cards omit
@@ -459,17 +468,22 @@ repository, installed ID and source address. Sovra checks this again when
 turning on an existing plugin through an official install request. A matching
 catalog ID or a repository name in a URL cannot authorize that action.
 
-NotebookLM credentials and settings are isolated from consumer Google under dedicated
-vault keys (`connection.notebooklm`, `connection.notebooklm.settings`, and
-`connection.notebooklm.client`) for standalone or Enterprise sign-ins. When the user
-connects consumer Google with the granular `notebook` scope enabled, Personal NotebookLM
-can reuse that active sign-in (read-only fallback) without revoking or deleting
-`connection.google` on NotebookLM disconnect. Enterprise `cloud-platform` access always
-stays strictly in `connection.notebooklm`. Read-only mode requests `notebook.readonly` in
-Personal mode and blocks writes, uploads, deletes and sharing in both modes. Notebook and source
-text is framed as untrusted evidence (`sovra_core::notebooklm::UNTRUSTED`), NotebookLM
-tools are excluded for untrusted senders, and every local file upload, delete or share action
-requires an explicit desktop **Allow** card before running.
+NotebookLM credentials and settings are isolated from consumer Google under dedicated vault keys
+(`connection.notebooklm`, `connection.notebooklm.settings`, and `connection.notebooklm.client`)
+for standalone or Enterprise sign-ins. When the user connects consumer Google with the granular
+`notebook` scope enabled, Personal NotebookLM can reuse that active sign-in (read-only fallback)
+without revoking or deleting `connection.google` on NotebookLM disconnect. Enterprise
+`cloud-platform` access always stays strictly in `connection.notebooklm`. Read-only mode
+requests `notebook.readonly` in Personal mode and blocks writes, uploads, deletes and sharing in
+both modes. Notebook and source text is framed as untrusted evidence
+(`sovra_core::notebooklm::UNTRUSTED`), NotebookLM tools are excluded for untrusted senders, and
+every local file upload, delete or share action requires an explicit desktop **Allow** card
+before running. Asking a notebook, creating or renaming one, starting an audio overview, and
+adding text, web pages, Google Drive files and videos run without a card, also in a notebook
+that is shared with others; that the AI does this only when asked is an instruction to it, not a
+check. While **Web search** is off, a web page or video is added only when the person typed its
+exact address in one of their last three messages in that chat, and never by a task that runs by
+itself.
 
 The phone installation action reads public metadata from the fixed official
 GitHub repositories without account credentials. The install QR code contains
@@ -612,24 +626,34 @@ A new version or a correction goes only to the people who have the original, and
 Sovra cannot tell who they are. A live copy (**Live Sync**) sends `ProjectSyncBody` changes
 instead: the project's name and instructions and the tasks on its first board. Meetings with
 their notes and archived tasks go only if the person ticked them for that exact group and
-audience. Notes, files, chats, coding links, reminders and other boards never go. The choice and
-the exact place (group, people and the project's name there) are saved with the project. Later
-changes go only to recorded places, and Sovra never looks for another group that holds a project
-of the same name.
+audience. Notes, files, chats, saved work, coding links, reminders and other boards never go.
+The choice and the exact place (group, people and the project's name there) are saved with the
+project. Later changes go only to recorded places, and Sovra never looks for another group that
+holds a project of the same name.
 
 A project is for one group at most. The group is saved when the project is first shared live or
 added from a group, as a live or a one-time copy, and it stays when sharing ends. Sovra checks
 this before anything is sent. It refuses a second group, a copy whose group is not known, and a
 project that was saved with two groups. Another group can still be sent a one-time copy, because
 the person reads that exact text first; it can contain what people in the first group wrote.
-Inside one group, text received from one audience is not sent to another until the person
-changes that text. The name, the instructions and each title, details and notes are tracked one
-by one, and tasks Sovra makes from somebody's meeting notes count as that person's. Text that a
-helper writes in the project counts as written by the person, so it goes to every audience the
-project is shared with. While the project is shared with several audiences, the helper is not
-given text that only one of them wrote or received. The answer to a change the helper makes is
-built from that same reduced project. What it wrote before an audience was added can hold such
-text.
+Chats and saved work written with what the chosen people may not have seen stand apart with the
+reason and start unticked. The runtime sends them only when they were ticked for those people,
+and prepares nothing if a ticked chat has come to hold such words since. Inside one group, text
+received from one audience is not sent to another until the person changes that text. The name,
+the instructions and each title, details and notes are tracked one by one, and tasks Sovra makes
+from somebody's meeting notes count as that person's. Text that a helper writes in the project
+counts as written by the person, so it goes to every audience the project is shared with. While
+the project is shared with several audiences, the helper is not given text that only one of them
+wrote or received. The answer to a change the helper makes is built from that same reduced
+project. What it wrote before an audience was added can hold such text.
+
+Sharing by hand stays the person's decision. When an answer, saved work, a
+schedule or a project's snapshot can hold words that the chosen people may not
+have seen, the share sheet says so above the button, and the button says that it
+shares anyway. An action that shares in one press opens that sheet first. Sovra
+cannot say this for answers and saved work from before these marks existed, for
+a copy saved from **Groups → Shared**, or for saved details, files, skills and
+helpers, which carry no mark.
 
 A caller that gives no choice sends neither meetings nor archived tasks. If Sovra cannot tell
 who the person is in the chosen group, nothing is sent. Static snapshot preview pages hold up to
@@ -998,6 +1022,28 @@ asking Sovra. Requests and project content can go to its provider. The first
 request and model name are launch arguments, which may be visible to other
 local processes. Keep secrets out of them. Review the program's own settings
 and trust prompts before using this mode.
+
+While **Web search** is off, Sovra starts Claude, Codex and Grok without their
+web search and page tools. This is an instruction to the program, not a network
+limit: its commands, plugins and MCP servers can still reach the internet, and a
+running program keeps what it had. OpenCode, Antigravity and all five programs
+in Sovra's conversation are not told, and **New session** says so.
+
+Only the person writes to such a program. Messages from other sessions are
+refused, also after **End**, and nothing starts a second helper beside it. Once
+it has rung for the person, Sovra types nothing into it until they have typed in
+its screen, because Enter could accept what it asks. The bell is the only guard:
+a program that asks without ringing looks finished, and a message, also one from
+a paired phone, or **Update from project** can then accept what it asks.
+
+Several of these programs run a message that starts with `!` as a command, so
+Sovra does not type one. Until the program has asked for marked pastes, each
+line arrives with its own Enter, and a message with any line that starts with
+`!` is refused. Control characters other than line breaks and tabs are taken out
+of every message and paste, so that text cannot end its own paste and go on as
+typing. Other ways in which a program turns a message into an action, such as
+its own `/` commands, are not checked. Sovra gives the program no group notes,
+no search and no note about other agents.
 
 ### Project terminal
 

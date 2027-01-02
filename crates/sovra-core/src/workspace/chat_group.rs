@@ -2,9 +2,11 @@
 //! chat, and the groups and the offers live only as long as the window.
 
 use super::WorkspaceState;
-use crate::chat_group::{ChatFor, ChatGroupEvent, FromGroup, GroupOffer, NamedGroup, meant};
+use crate::chat_group::{
+    ChatFor, ChatGroupEvent, FromGroup, GroupOffer, NamedGroup, marks_in, meant,
+};
 use crate::group::GroupId;
-use crate::{ChatThread, ConversationContext, MessageRole};
+use crate::{ChatMessage, ChatThread, ConversationContext, MessageRole};
 
 /// Where **Run in chat** asks what a task says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,10 +85,9 @@ impl WorkspaceState {
         if here || self.active_thread().is_some_and(opened) {
             return;
         }
-        let chat = self.open_another_chat().id;
         let chat_for = from.map(|from| self.chat_of_task_from(from));
+        let chat = self.open_another_chat(chat_for.unwrap_or_default()).id;
         if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == chat) {
-            thread.chat_for = chat_for.unwrap_or_default();
             thread.be_of_task(schedule_id, title);
         }
     }
@@ -105,7 +106,8 @@ impl WorkspaceState {
         changed
     }
 
-    fn chat_for(&self) -> ChatFor {
+    /// What the person chose for the open chat.
+    pub fn chat_for(&self) -> ChatFor {
         self.active_thread()
             .map_or_else(ChatFor::default, |thread| thread.chat_for)
     }
@@ -186,16 +188,21 @@ impl WorkspaceState {
     /// The same for something an AI wrote in a chat beside its answers, such as a
     /// message to send: whatever its latest answer for a group can hold.
     pub fn from_group_in(&self, chat: &str) -> Option<FromGroup> {
-        let messages = if chat == self.session_id {
-            &self.messages
-        } else {
-            &self
-                .threads
-                .iter()
-                .find(|thread| thread.id == chat)?
-                .messages
-        };
-        (messages.iter().rev()).find_map(|message| message.from_group())
+        (self.messages_in(chat).iter().rev()).find_map(|message| message.from_group())
+    }
+
+    /// Every mark in a chat, for whoever gets the whole of it.
+    pub fn from_groups_in(&self, chat: &str) -> Vec<FromGroup> {
+        marks_in(self.messages_in(chat))
+    }
+
+    /// Of a chat that is not here there are none.
+    fn messages_in(&self, chat: &str) -> &[ChatMessage] {
+        if chat == self.session_id {
+            return &self.messages;
+        }
+        let thread = self.threads.iter().find(|thread| thread.id == chat);
+        thread.map_or(&[], |thread| &thread.messages)
     }
 
     /// What a group has about the latest question in the open chat, while it waits.

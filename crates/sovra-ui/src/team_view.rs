@@ -1048,6 +1048,7 @@ fn opened_helper(
                             let item = crate::group_share_sheet::ShareItem::Template {
                                 label: sheet_label.clone(),
                                 template: sheet_template.clone(),
+                                from: None,
                             };
                             shell.update(cx, |shell, cx| {
                                 shell.open_share_sheet(item, window, cx);
@@ -1290,7 +1291,7 @@ pub(crate) fn composer_team_button(
             shell.project_agents(cx);
             return;
         } else {
-            shell.state.open_distinct_room(TeamRoom::all_helpers());
+            shell.take_the_box_to(TeamRoom::all_helpers(), cx);
             shell.select_tab(sovra_core::NavTab::Chat, cx);
         }
         shell.return_to_message_box(window, cx);
