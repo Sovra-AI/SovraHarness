@@ -621,6 +621,7 @@ impl ProjectBook {
             if project.unplaced_uid().is_none() {
                 return refuse("This project already has its group.");
             }
+            project.for_group = Some(place.group);
             let items = std::mem::take(&mut project.unplaced);
             place.waiting.extend(
                 items
