@@ -1958,6 +1958,8 @@ fn a_phone_cannot_save_a_starting_point_or_tick_a_file_into_it(cx: &mut TestAppC
         mode: PermissionMode::Manual,
         own_copy: true,
         starting_point,
+        surface: sovra_core::code::Surface::Transcript,
+        engine_model: None,
     };
     let mut desk = ready_copy(cx);
     desk.code(
