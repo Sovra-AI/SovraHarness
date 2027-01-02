@@ -410,7 +410,8 @@ ordinary chat is **Just me**: no group's notes reach the AI, and no group is ask
   with one circle or one person only, the notes of that circle or person too. A note
   for Legal does not reach a board that is shared with all of Work. The same goes for
   what others wrote in the project itself: shared with Anna and, separately, with Bob,
-  the AI there is not given what Anna wrote, and says that something is left out. You see
+  the AI there is not given what Anna wrote, and says that something is left out. That
+  goes for the answer it gets after it changes a task, too. You see
   all of it in the project, and when you type `Show project status`.
 - **"Family has something about this."** When a **Just me** chat asks something and
   a group's notes or documents already on this computer are clearly about it, Sovra

@@ -508,44 +508,56 @@ impl Session {
         ) {
             return Err("Only adding and moving tasks are available here. Open the board for other changes.".into());
         }
+        let mut changed = None;
+        let project = self
+            .save(|book, p| {
+                if let BoardAction::Move { id, .. } = &action
+                    && self.readable(p).0.find_card(*id).is_none()
+                {
+                    return Err(ProjectError("That task is not listed here.".into()));
+                }
+                let target = match board_id {
+                    None => &p.board,
+                    Some(bid) => p
+                        .board_by_id(bid)
+                        .ok_or_else(|| ProjectError("That board is no longer here.".into()))?,
+                };
+                // What is added is in nobody's way. A move is meant for what was seen.
+                let (id, revision) = match action {
+                    BoardAction::Move { id, .. } => (id, revision),
+                    _ => (p.next_card_id()?, target.revision),
+                };
+                changed = Some(id);
+                book.change_board_in(&self.project_id, board_id, revision, action, crate::now())
+            })
+            .await?;
+        let (_, card) = (changed.and_then(|id| project.find_card(id)))
+            .ok_or_else(|| "That task is not listed here.".to_owned())?;
+        let revision = board_id
+            .and_then(|bid| project.board_by_id(bid))
+            .map_or(project.board.revision, |board| board.revision);
+        Ok((card.clone(), revision))
+    }
+
+    /// Saves a change to this chat's project and gives back the project as this chat may
+    /// read it. Everything that is said about a change is made from that: the saved project
+    /// can hold what somebody wrote for fewer people than will see the answer.
+    async fn save(
+        &self,
+        change: impl FnOnce(&mut ProjectBook, &Project) -> Result<Project, ProjectError> + Send,
+    ) -> Result<Project, String> {
         let _in_order = self.shared.telling.lock().await;
-        let mut saved = None;
+        let mut readable = None;
         let changed = self.shared.apply(|book| {
-            let p = self.project(book).map_err(ProjectError)?;
-            if let BoardAction::Move { id, .. } = &action
-                && self.readable(p).0.find_card(*id).is_none()
-            {
-                return Err(ProjectError("That task is not listed here.".into()));
-            }
-            let next_id = p.next_card_id()?;
-            let target = match board_id {
-                None => &p.board,
-                Some(bid) => p
-                    .board_by_id(bid)
-                    .ok_or_else(|| ProjectError("That board is no longer here.".into()))?,
-            };
-            // What is added is in nobody's way. A move is meant for what was seen.
-            let revision = match action {
-                BoardAction::Move { .. } => revision,
-                _ => target.revision,
-            };
-            let card = target.preview_with_next_id(&action, next_id)?;
-            let project =
-                book.change_board_in(&self.project_id, board_id, revision, action, crate::now())?;
-            let out_rev = board_id
-                .and_then(|bid| project.board_by_id(bid))
-                .map_or(project.board.revision, |b| b.revision);
-            saved = Some((card, out_rev));
-            Ok(vec![project])
+            let before = self.project(book).map_err(ProjectError)?.clone();
+            let saved = change(book, &before)?;
+            readable = Some(self.readable(&saved).0);
+            Ok(vec![saved])
         })?;
-        for project in changed {
-            self.shared
-                .say(sovra_core::projects::ProjectEvent::Changed(Box::new(
-                    project,
-                )))
-                .await;
-        }
-        saved.ok_or_else(|| CHANGED.to_owned())
+        self.shared
+            .report_change(Some(&self.project_id), Ok(changed))
+            .await;
+        readable.ok_or_else(|| CHANGED.to_owned())
     }
 }
 
