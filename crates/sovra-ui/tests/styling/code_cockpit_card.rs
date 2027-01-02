@@ -150,7 +150,8 @@ fn ready_offers_bring_into_project_for_a_copy(cx: &mut TestAppContext) {
         });
         assert!(
             desk.drain().contains(&Command::Code(CodeCommand::BringIn {
-                session_id: "four".into()
+                session_id: "four".into(),
+                include: Vec::new(),
             })),
             "at {at:?}"
         );
