@@ -31,7 +31,7 @@ use sovra_core::workflow_builder::{
 };
 use sovra_core::workflow_desk::WorkflowRow;
 use sovra_core::workflows::Hue;
-use sovra_core::{AgUiWidget, Command, WorkspaceState};
+use sovra_core::{AgUiWidget, Command, Pressed, WorkspaceState};
 
 use crate::RuntimeClient;
 use crate::design::{self, FitsPane as _, SovraStyled as _, TextRole};
@@ -352,7 +352,9 @@ impl Shell {
         }
         let asked = without_it(app);
         let message = self.plan_edits(card, cx).message_for_a_change(&asked);
-        self.send_prompt_text(&message, window, cx);
+        // The AI wrote part of it, whatever the person changed on the card.
+        let of = Pressed::Of(self.state.from_group_at(place.message));
+        self.send_words_of(of, &message, window, cx);
         self.return_to_message_box(window, cx);
     }
 

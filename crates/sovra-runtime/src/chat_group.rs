@@ -5,6 +5,7 @@
 //! in now. Whatever is not certain is no group.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_channel::Sender;
@@ -12,7 +13,7 @@ use sovra_core::chat_group::{
     ChatFor, ChatGroupEvent, FromGroup, Lender, SeenBy, fits_project, may_read, why_left_out,
 };
 use sovra_core::group::{GroupId, Space};
-use sovra_core::projects::{Project, ProjectBook};
+use sovra_core::projects::Project;
 use sovra_core::{ConversationContext, Event};
 
 use crate::groups::GroupKnowledge;
@@ -122,21 +123,73 @@ impl TurnMark {
     }
 
     fn tell(&self) {
-        if let Some(told) = &self.0.told
-            && let Some(from) = self.holds()
-        {
-            let using = ChatGroupEvent::Using {
-                session_id: told.session_id.clone(),
-                message: told.message.clone(),
+        if let Some(from) = self.holds() {
+            self.say(|session_id, message| ChatGroupEvent::Using {
+                session_id,
+                message,
                 from,
-            };
-            let _ = told.events.try_send(Event::ChatGroup(using));
+            });
+        }
+    }
+
+    fn say(&self, event: impl FnOnce(String, Option<String>) -> ChatGroupEvent) {
+        if let Some(told) = &self.0.told {
+            let event = event(told.session_id.clone(), told.message.clone());
+            let _ = told.events.try_send(Event::ChatGroup(event));
+        }
+    }
+}
+
+/// The notes of one group that somebody reads, and which questions may leave this
+/// computer for it. A question goes to every computer of the group, so it goes only when
+/// everyone there may have its words.
+#[derive(Clone)]
+pub(crate) struct Notes {
+    pub(crate) reads: FromGroup,
+    /// The message that is answered, and the mark of its own words. The person typed it
+    /// when it has none.
+    message: Arc<str>,
+    words_from: Option<FromGroup>,
+    /// What an AI asks can hold all that was read by then.
+    mark: TurnMark,
+    told: Arc<AtomicBool>,
+}
+
+impl Notes {
+    /// For an AI that asks by itself and has read no more than `holds` says.
+    pub(crate) fn asked_by_an_ai(reads: FromGroup, holds: FromGroup) -> Self {
+        Self {
+            reads,
+            message: Arc::from(""),
+            words_from: None,
+            mark: Some(holds).into(),
+            told: Arc::default(),
+        }
+    }
+
+    pub(crate) fn may_ask(&self, question: &str) -> bool {
+        let from = if self.message.contains(question) {
+            self.words_from
+        } else {
+            self.mark.holds()
+        };
+        from.is_none_or(|from| from.is_for_all_of(self.reads.group))
+    }
+
+    /// The window is told once, when it is the message itself that was not sent.
+    pub(crate) fn was_not_asked(&self, question: &str) {
+        if self.message.contains(question) && !self.told.swap(true, Ordering::Relaxed) {
+            let group = self.reads.group;
+            (self.mark).say(|session_id, message| ChatGroupEvent::NotAsked {
+                session_id,
+                message,
+                group,
+            });
         }
     }
 }
 
 /// A turn that reads and writes with one mark.
-#[cfg(test)]
 impl From<Option<FromGroup>> for TurnMark {
     fn from(mark: Option<FromGroup>) -> Self {
         Self(Arc::new(Marked {
@@ -152,7 +205,9 @@ impl From<Option<FromGroup>> for TurnMark {
 #[derive(Default)]
 pub(crate) struct TurnGroup {
     /// The notes it may read: one group's, and which of them.
-    pub(crate) notes: Option<FromGroup>,
+    notes: Option<FromGroup>,
+    /// The same with what may be asked of the group, once the mark is decided.
+    asks: Option<Notes>,
     /// What it may read of earlier work, and what its answer and all it saves can hold:
     /// those notes, what is in its project, and what the message itself says.
     pub(crate) mark: TurnMark,
@@ -164,6 +219,10 @@ pub(crate) struct TurnGroup {
 }
 
 impl TurnGroup {
+    pub(crate) fn notes(&self) -> Option<Notes> {
+        self.asks.clone()
+    }
+
     /// The project as the AI of this turn may use it, if it may.
     pub(crate) fn project(
         &self,
@@ -212,28 +271,46 @@ impl ChatGroups {
             None => project.and_then(FromGroup::of_project),
         };
         let mut holds = match reads {
-            Some(reads) => Some(self.mark_of(reads, book.as_deref()).await),
+            Some(reads) => Some(self.knowledge.mark_of(reads, book.as_deref()).await),
             None => None,
         };
         // It reads the notes there were for the mark, and none that come in meanwhile.
         turn.notes = turn.notes.and(holds);
         let current = (asked.context).and_then(ConversationContext::current);
-        // Nobody typed a task's words. They can be a group's that this chat is not for.
-        if let Some(from) = asked
-            .task_from
-            .or_else(|| current.and_then(|one| one.from.as_deref().copied()))
-        {
+        // Nobody typed the words of a task or a button. They can be a group's that this
+        // chat is not for.
+        let words_from =
+            (asked.task_from).or_else(|| current.and_then(|one| one.from.as_deref().copied()));
+        let mut kept_from = None;
+        if let Some(from) = words_from {
             let both = holds.and_then(|held| held.and(from));
+            let lender = turn.lender.for_words_of(from);
             if both.is_none() {
+                kept_from = turn.notes;
                 turn = TurnGroup {
                     kept_from_project: true,
                     ..TurnGroup::default()
                 };
                 reads = Some(from.read_by_the_person());
             }
+            turn.lender = lender;
             holds = both.or(Some(from));
         }
         turn.mark = (self.mark(asked.session_id, asked.context, reads, holds)).await;
+        let notes = |reads| Notes {
+            reads,
+            message: asked.prompt.into(),
+            words_from,
+            mark: turn.mark.clone(),
+            told: Arc::default(),
+        };
+        let asks = turn.notes.map(notes);
+        if let Some(group) = kept_from
+            && self.knowledge.asks_its_computers(group.group).await
+        {
+            notes(group).was_not_asked(asked.prompt);
+        }
+        turn.asks = asks;
         turn
     }
 
@@ -257,22 +334,6 @@ impl ChatGroups {
         }));
         mark.tell();
         mark
-    }
-
-    /// The mark of an answer that may be made from `reads`. Where others see what is
-    /// written it is what they all see. Anywhere else it names those who have seen all
-    /// that came from the group to this computer: its notes, and what others wrote in
-    /// its projects. An AI can have put any of it into the work it reads here.
-    async fn mark_of(&self, reads: FromGroup, book: Option<&ProjectBook>) -> FromGroup {
-        if reads.seen_by != SeenBy::Me {
-            return reads;
-        }
-        let projects = book.map_or(SeenBy::Me, |book| book.others_seen_by(reads.group));
-        let notes = self.knowledge.notes_seen_by(reads.group).await;
-        FromGroup {
-            seen_by: notes.and(projects),
-            ..reads
-        }
     }
 
     async fn choose(&self, asked: &Asked<'_>) -> TurnGroup {
@@ -364,7 +425,7 @@ impl ChatGroups {
         let project = (book.as_deref()).and_then(|book| book.of_chat(session_id));
         let of = project.and_then(FromGroup::of_project);
         let holds = match of {
-            Some(of) => Some(self.mark_of(of, book.as_deref()).await),
+            Some(of) => Some(self.knowledge.mark_of(of, book.as_deref()).await),
             None => None,
         };
         let reads = of.map(FromGroup::read_by_the_person);
@@ -422,7 +483,7 @@ impl ChatMemory<'_> {
         &self,
         session_id: &str,
         private_access: bool,
-        notes: Option<FromGroup>,
+        notes: Option<Notes>,
     ) -> Option<Arc<dyn sovra_core::MemoryReader>> {
         if !private_access {
             return None;
@@ -533,6 +594,58 @@ mod tests {
         let plain = TurnMark::default();
         assert!(plain.may_read(None) && !plain.may_read(Some(of(FAMILY, SeenBy::Everyone))));
         assert!(!plain.may_read_words_for(Space::Group));
+    }
+
+    /// The person's own words go to the group as they wrote them. What a button says, or
+    /// an AI looks up, goes only where everyone there may have it.
+    #[test]
+    fn a_question_is_asked_only_of_a_group_where_everyone_may_have_it() {
+        let everyone = of(FAMILY, SeenBy::Everyone);
+        let few = of(FAMILY, part(7));
+        let notes = |words_from, holds: FromGroup| {
+            let (mark, told) = turn(SeenBy::Me, holds.seen_by);
+            let notes = Notes {
+                reads: of(FAMILY, SeenBy::Me),
+                message: "Call Silver".into(),
+                words_from,
+                mark,
+                told: Arc::default(),
+            };
+            (notes, told)
+        };
+        let (own, lookup) = ("Call Silver", "silver walnut");
+        for (words_from, holds, asks) in [
+            (None, everyone, [true, true]),
+            (None, few, [true, false]),
+            (Some(everyone), everyone, [true, true]),
+            (Some(few), few, [false, false]),
+            (Some(of(WORK, SeenBy::Everyone)), everyone, [false, true]),
+        ] {
+            let (notes, _told) = notes(words_from, holds);
+            let may = [own, lookup].map(|words| notes.may_ask(words));
+            assert_eq!(may, asks, "{words_from:?} {holds:?}");
+        }
+        // What it reads later counts from then on.
+        let (reads, told) = notes(None, everyone);
+        assert!(reads.mark.may_read(Some(few)));
+        assert!(!reads.may_ask(lookup));
+        let _ = told.try_recv();
+        // The person hears of their own message, and once.
+        for words in [lookup, own, own] {
+            reads.was_not_asked(words);
+        }
+        assert!(matches!(
+            told.try_recv(),
+            Ok(Event::ChatGroup(ChatGroupEvent::NotAsked {
+                group: FAMILY,
+                ..
+            }))
+        ));
+        assert!(told.try_recv().is_err());
+
+        let session = |holds| Notes::asked_by_an_ai(of(FAMILY, SeenBy::Me), holds);
+        assert!(session(everyone).may_ask(own));
+        assert!(!session(few).may_ask(own));
     }
 
     #[test]

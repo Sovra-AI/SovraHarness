@@ -412,6 +412,13 @@ impl ChatThread {
         }
     }
 
+    /// Makes a chat that nothing was asked in the one where a task is run.
+    pub(crate) fn be_of_task(&mut self, schedule_id: &str, name: String) {
+        self.kind = ConversationKind::Scheduled;
+        self.schedule_id = Some(schedule_id.to_owned());
+        self.title = name;
+    }
+
     /// True if this thread has not been soft-deleted.
     pub fn is_active(&self) -> bool {
         self.deleted_at.is_none()

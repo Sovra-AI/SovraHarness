@@ -1769,7 +1769,7 @@ async fn serve(
                     semantics: memory_semantic.service.clone(),
                     knowledge: &groups.knowledge,
                 }
-                .reader(&session_id, private_access, turn_group.notes);
+                .reader(&session_id, private_access, turn_group.notes());
                 let recovery = quiet_deadline::recovery(&events, &session_id);
                 let base = match base
                     .with_turn_retries(&recovery)
@@ -1971,7 +1971,7 @@ async fn serve(
                     semantics: memory_semantic.service.clone(),
                     knowledge: &groups.knowledge,
                 }
-                .reader(&session_id, private_access, turn_group.notes);
+                .reader(&session_id, private_access, turn_group.notes());
                 let project = if private_access {
                     projects
                         .chat(&session_id, &artifact_library, file_index.reader.as_ref())
@@ -2185,7 +2185,7 @@ async fn serve(
                         remembers: memory_control.enabled(),
                     })
                     .await;
-                let (notes, lender) = (turn_group.notes, turn_group.lender);
+                let (notes, lender) = (turn_group.notes(), turn_group.lender);
                 let mark = turn_group.mark.clone();
                 let project = turn_group.project(project);
                 let context =

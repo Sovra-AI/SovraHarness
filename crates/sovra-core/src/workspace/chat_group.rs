@@ -4,7 +4,7 @@
 use super::WorkspaceState;
 use crate::chat_group::{ChatFor, ChatGroupEvent, FromGroup, GroupOffer, NamedGroup, meant};
 use crate::group::GroupId;
-use crate::{ConversationContext, MessageRole};
+use crate::{ChatThread, ConversationContext, MessageRole};
 
 /// Where **Run in chat** asks what a task says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,12 +68,26 @@ impl WorkspaceState {
             .map_or(ChatFor::JustMe, |group| ChatFor::Group(group.group))
     }
 
-    /// The latest message of the open chat is what a task with this mark asks.
-    pub(super) fn latest_is_from_task(&mut self, from: FromGroup) {
-        let latest = (self.messages.iter_mut()).rfind(|one| one.role == MessageRole::User);
-        if let Some(message) = latest {
-            message.ask_for_task(from);
-            self.sync_active_thread();
+    /// Opens the chat of a task when the open one is not the place for its words
+    /// ([`Self::task_runs_in`]). It is a new one: what somebody typed in an empty chat
+    /// and did not send would else be for the group of the task.
+    pub fn open_chat_of_task(&mut self, schedule_id: &str) {
+        let Some(item) = self.schedules.iter().find(|item| item.id == schedule_id) else {
+            return;
+        };
+        let (title, from) = (item.name.clone(), item.from_group);
+        let here = self.task_runs_in(item) == TaskChat::Open;
+        let opened = |chat: &ChatThread| {
+            chat.messages.is_empty() && chat.schedule_id.as_deref() == Some(schedule_id)
+        };
+        if here || self.active_thread().is_some_and(opened) {
+            return;
+        }
+        let chat = self.open_another_chat().id;
+        let chat_for = from.map(|from| self.chat_of_task_from(from));
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == chat) {
+            thread.chat_for = chat_for.unwrap_or_default();
+            thread.be_of_task(schedule_id, title);
         }
     }
 
@@ -189,6 +203,17 @@ impl WorkspaceState {
         self.chat_groups.offer(&self.session_id)
     }
 
+    /// What the person is told when the computers of this chat's group were not asked the
+    /// latest question.
+    pub fn group_not_asked(&self) -> Option<String> {
+        self.chat_groups.why_not_asked(&self.session_id)
+    }
+
+    /// The person has read it.
+    pub fn close_group_not_asked(&mut self) {
+        self.chat_groups.withdraw(&self.session_id);
+    }
+
     /// "Not now" on an offer holds for this chat. Once a group was taken there is
     /// nothing left to refuse, only the reminder to ask again to put away.
     pub fn dismiss_group_offer(&mut self) {
@@ -226,9 +251,11 @@ impl WorkspaceState {
     }
 
     pub(super) fn fold_chat_group(&mut self, event: &ChatGroupEvent) {
+        let last =
+            |state: &Self| (state.messages.iter()).rposition(|one| one.role == MessageRole::User);
         let asked = |state: &Self, message: &Option<String>| match message {
             Some(id) => state.messages.iter().position(|one| &one.id == id),
-            None => (state.messages.iter()).rposition(|one| one.role == MessageRole::User),
+            None => last(state),
         };
         match event {
             ChatGroupEvent::Using { message, from, .. } => {
@@ -242,7 +269,7 @@ impl WorkspaceState {
             ChatGroupEvent::Found {
                 message, groups, ..
             } => {
-                let latest = (self.messages.iter()).rposition(|one| one.role == MessageRole::User);
+                let latest = last(self);
                 let Some(at) = asked(self, message).filter(|at| Some(*at) == latest) else {
                     return;
                 };
@@ -257,6 +284,12 @@ impl WorkspaceState {
                     .collect();
                 let (session, question) = (self.session_id.clone(), self.messages[at].id.clone());
                 self.chat_groups.found(&session, question, &groups);
+            }
+            ChatGroupEvent::NotAsked { message, group, .. } => {
+                let latest = last(self);
+                if latest.is_some() && asked(self, message) == latest {
+                    self.chat_groups.note_not_asked(&self.session_id, *group);
+                }
             }
         }
     }

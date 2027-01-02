@@ -11,7 +11,7 @@ use sovra_core::{EpisodeKind, ScheduleEvent, WorkspaceState};
 /// Words that only one other person has seen.
 const ONE_PERSON_SAYS: &str = "silver walnut";
 
-fn window_of(two: &TwoGroups, chat_for: GroupId) -> WorkspaceState {
+pub(super) fn window_of(two: &TwoGroups, chat_for: GroupId) -> WorkspaceState {
     let mut window = WorkspaceState::new(1);
     window.set_my_groups(
         [(two.family, "Family"), (two.work, "Work")]
@@ -27,7 +27,7 @@ fn window_of(two: &TwoGroups, chat_for: GroupId) -> WorkspaceState {
 
 /// Sends `words` from the window as a button does, and puts the whole answer in the
 /// window. Gives back what the AI was sent and what was asked of which computer.
-async fn say(
+pub(super) async fn say(
     two: &TwoGroups,
     window: &mut WorkspaceState,
     words: &str,

@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use gpui_kit::{App, Context, PathPromptOptions, Window};
+use sovra_core::Pressed;
 use sovra_core::workflow_desk::DeskCommand;
 use sovra_core::workflows::StepId;
 
@@ -115,12 +116,14 @@ impl WorkflowPane {
             }
             StepEditorEvent::AskSovra(words) => {
                 let words = self.asks_for_a_step(words, cx);
+                // Its name and its steps are in them.
+                let of = Pressed::Of(self.open_view(cx).and_then(|view| view.from_group));
                 self.editor.update(cx, StepEditor::request_close);
                 let shell = self.shell.clone();
                 // The chat is the shell's, which changes this pane in turn.
                 window.defer(cx, move |window, cx| {
                     shell
-                        .update(cx, |shell, cx| shell.send_prompt_text(&words, window, cx))
+                        .update(cx, |shell, cx| shell.send_words_of(of, &words, window, cx))
                         .ok();
                 });
             }

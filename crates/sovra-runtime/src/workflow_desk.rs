@@ -1699,7 +1699,7 @@ impl Worker {
             .as_mut()
             .and_then(|entries| entries.get_mut(&working.id))
             .ok_or(Stop::Gone)?;
-        let seen = view(
+        let mut seen = view(
             &ViewParts {
                 definition: working,
                 record: &entry.record,
@@ -1714,6 +1714,7 @@ impl Worker {
             &self.catalogue,
             &zone,
         );
+        seen.from_group = entry.from_group;
         // Its name runs it as it is now.
         self.names_in_doubt |= entry.record.in_use.is_some() && entry.row.hash != Some(seen.hash);
         let renamed = entry.row.title != seen.definition.title;

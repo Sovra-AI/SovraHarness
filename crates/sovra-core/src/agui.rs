@@ -277,10 +277,10 @@ pub struct MessageParts {
     /// chat is for cannot be seen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_phone: bool,
-    /// On a message of the person: nobody typed it. A task asked it that an AI wrote for
-    /// a group, so these words can be that group's as well.
+    /// On a message of the person: nobody typed it, and `group` is also whose words it can
+    /// hold itself. An AI wrote them for that group: a task, or a button under an answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub asked_by_task: bool,
+    pub words_of_group: bool,
     /// On a message of the person: they sent these words from a message box. A button,
     /// a task and a message from before this was written down have no such mark: their
     /// words can be the AI's or somebody else's.
@@ -355,9 +355,9 @@ impl MessageParts {
         })
     }
 
-    /// The words are those of a task, and can hold what `from` says.
-    pub fn ask_for_task(&mut self, from: crate::chat_group::FromGroup) {
-        self.asked_by_task = true;
+    /// The person did not type the words, and they can hold what `from` says.
+    pub fn words_are_from(&mut self, from: crate::chat_group::FromGroup) {
+        self.words_of_group = true;
         self.typed = false;
         self.mark_from(from);
     }
@@ -365,7 +365,7 @@ impl MessageParts {
     /// What the message itself can hold of a group, when Sovra knows that by this message
     /// alone. What the person typed is theirs, and an answer goes by its question.
     pub fn words_from(&self) -> Option<crate::chat_group::FromGroup> {
-        let own = self.role != MessageRole::User || self.asked_by_task;
+        let own = self.role != MessageRole::User || self.words_of_group;
         self.from_group().filter(|_| own)
     }
 }
@@ -399,7 +399,7 @@ impl ChatMessage {
             group: None,
             group_seen_by: crate::chat_group::SeenBy::default(),
             from_phone: false,
-            asked_by_task: false,
+            words_of_group: false,
             typed: false,
         })
     }
@@ -428,7 +428,7 @@ impl ChatMessage {
             group: None,
             group_seen_by: crate::chat_group::SeenBy::default(),
             from_phone: false,
-            asked_by_task: false,
+            words_of_group: false,
             typed: false,
         })
     }
@@ -647,6 +647,11 @@ pub struct MapPlace {
 }
 
 impl MapPlace {
+    /// What **Ask about this place** sends.
+    pub fn question(&self) -> String {
+        format!("Tell me about {}", self.name)
+    }
+
     /// Valid `(latitude, longitude)` in degrees, or `None` when either coordinate
     /// is missing or outside real Earth bounds.
     #[must_use]

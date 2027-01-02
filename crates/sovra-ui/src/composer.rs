@@ -84,7 +84,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
     let about_one = !has_files && !for_a_skill && shell.workflow_beside(cx).is_some();
     // One question at a time in a short window: what was typed and not sent goes first.
     let offer = (!short || asking.is_none())
-        .then(|| crate::chat_group::offer(shell, cx))
+        .then(|| crate::chat_group::notice(shell, cx))
         .flatten();
     let mut bar = h_flex()
         .id("sovra-composer-bar")

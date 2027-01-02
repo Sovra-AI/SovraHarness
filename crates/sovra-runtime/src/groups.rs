@@ -37,13 +37,17 @@ use sovra_core::group::{
     GroupNetworkSettings, SHORT_CODE_LIFETIME_MS, ShortCodeWindow, check_relay, code_hint,
     code_transcript, format_code, normalise_code, short_auth_string, short_code_secret,
 };
-use sovra_core::projects::{ProjectAudience, ProjectGroup, ProjectPublication, SHARED_PROJECT};
+use sovra_core::projects::{
+    ProjectAudience, ProjectBook, ProjectGroup, ProjectPublication, SHARED_PROJECT,
+};
 use sovra_core::swarm::audit;
 use sovra_core::swarm::ledger::{
     AuditEvent, AuditLedger, Cosignature, SignedCheckpoint, UnsignedEntry,
 };
 use sovra_core::{Event, Timestamp};
 use tokio::sync::{Mutex, RwLock};
+
+use crate::chat_group::Notes;
 
 mod answering;
 mod audit_fleet;
@@ -333,7 +337,7 @@ impl GroupKnowledge {
     pub(crate) fn wrap(
         &self,
         inner: Option<Arc<dyn sovra_core::MemoryReader>>,
-        notes: Option<FromGroup>,
+        notes: Option<Notes>,
     ) -> Option<Arc<dyn sovra_core::MemoryReader>> {
         let Some(notes) = notes else {
             return inner;
@@ -386,6 +390,29 @@ impl GroupKnowledge {
             })
     }
 
+    /// The mark of an answer that may be made from `reads`. Where others see what is
+    /// written it is what they all see. Anywhere else it names those who have seen all
+    /// that came from the group to this computer: its notes, and what others wrote in
+    /// its projects. An AI can have put any of it into the work it reads here.
+    pub(crate) async fn mark_of(&self, reads: FromGroup, book: Option<&ProjectBook>) -> FromGroup {
+        if reads.seen_by != SeenBy::Me {
+            return reads;
+        }
+        let projects = book.map_or(SeenBy::Me, |book| book.others_seen_by(reads.group));
+        FromGroup {
+            seen_by: self.notes_seen_by(reads.group).await.and(projects),
+            ..reads
+        }
+    }
+
+    /// Whether **Ask this group from my chats** is on.
+    pub(crate) async fn asks_its_computers(&self, group: GroupId) -> bool {
+        match self.group(&group) {
+            Some(groups) => groups.inner.lock().await.record.federated.ask,
+            None => false,
+        }
+    }
+
     /// The groups, of those `allowed`, whose notes on this computer are clearly about
     /// `question`, best first. It looks only at what is already here: no other
     /// computer is asked, and nothing but the groups' ids comes back.
@@ -413,20 +440,16 @@ impl GroupKnowledge {
     }
 
     /// Searches one group here, and asks its computers when its own switch says so.
-    /// What they answer with was ticked for the whole group.
-    async fn add_to(
-        &self,
-        context: &mut sovra_core::MemoryContext,
-        question: &str,
-        notes: FromGroup,
-    ) {
-        let id = notes.group.to_hex();
+    /// What they answer with was ticked for the whole group, and only a question that the
+    /// whole group may have is sent to them.
+    async fn add_to(&self, context: &mut sovra_core::MemoryContext, question: &str, notes: &Notes) {
+        let id = notes.reads.group.to_hex();
         let (details, artifacts) = {
             let views = self.0.read().await;
             let mut hits: Vec<(String, SharedHit)> = Vec::new();
             let mut artifact_hits: Vec<(String, sovra_core::group::SharedArtifactHit)> = Vec::new();
             for g in views.values().filter(|g| g.id == id) {
-                for view in g.views.iter().filter(|view| notes.reads(view.space)) {
+                for view in g.views.iter().filter(|view| notes.reads.reads(view.space)) {
                     let label = space_group_label(&g.name, view.space, &g.departments);
                     hits.extend(
                         view.search(question, sovra_core::MAX_GROUP_EVIDENCE_ITEMS)
@@ -453,8 +476,19 @@ impl GroupKnowledge {
                     .collect::<Vec<_>>(),
             )
         };
-        let asked = match self.group(&notes.group) {
-            Some(groups) => groups.ask_group(question).await,
+        let asked = match self.group(&notes.reads.group) {
+            Some(groups) if notes.may_ask(question) => groups.ask_group(question).await,
+            Some(_) => {
+                if self.asks_its_computers(notes.reads.group).await {
+                    notes.was_not_asked(question);
+                    let before = context
+                        .notice
+                        .take()
+                        .map_or_else(String::new, |it| it + " ");
+                    context.notice = Some(before + NOT_ASKED);
+                }
+                Vec::new()
+            }
             None => Vec::new(),
         };
         // Shared details lead; each other kind keeps a place before the rest fills in.
@@ -471,6 +505,11 @@ impl GroupKnowledge {
         }
     }
 }
+
+/// What the AI is told when the group's computers were not asked.
+const NOT_ASKED: &str = "The other computers of the group were not asked: this search can \
+hold what only some people there have seen. What they shared with this computer was \
+searched. Say so when the answer may be incomplete because of it.";
 
 /// Shared details that come before anything else in group recall.
 const DETAILS_FIRST: usize = 3;
@@ -548,7 +587,7 @@ fn evidence(
 struct GroupReader {
     inner: Arc<dyn sovra_core::MemoryReader>,
     knowledge: GroupKnowledge,
-    notes: FromGroup,
+    notes: Notes,
 }
 
 #[async_trait::async_trait]
@@ -560,7 +599,7 @@ impl sovra_core::MemoryReader for GroupReader {
         let question = query.text.clone();
         let mut context = self.inner.search(query).await?;
         self.knowledge
-            .add_to(&mut context, &question, self.notes)
+            .add_to(&mut context, &question, &self.notes)
             .await;
         Ok(context)
     }
@@ -572,7 +611,7 @@ impl sovra_core::MemoryReader for GroupReader {
         let questions: Vec<String> = queries.iter().map(|query| query.text.clone()).collect();
         let mut contexts = self.inner.search_batch(queries).await?;
         for (context, question) in contexts.iter_mut().zip(&questions) {
-            self.knowledge.add_to(context, question, self.notes).await;
+            self.knowledge.add_to(context, question, &self.notes).await;
         }
         Ok(contexts)
     }
@@ -601,6 +640,8 @@ pub(crate) enum NoLender {
     NotThisGroup,
     /// It is on in several groups, and the chat is for none of them.
     Several,
+    /// The message can hold what not everyone in the group has seen.
+    Withheld,
 }
 
 /// Who asked for a turn that no other computer's AI answers.
@@ -633,6 +674,9 @@ impl NoLender {
             ),
             Self::Several => Some(
                 "More than one of your groups can lend you an AI. Choose the group this chat is for, above the message box, and ask again.",
+            ),
+            Self::Withheld => Some(
+                "No other computer was asked to answer this, because your message can hold what not everyone in your groups may see. Connect an AI in Models, and Sovra can answer it here.",
             ),
         }
     }
@@ -1548,6 +1592,7 @@ impl GroupRuntime {
         }
         match lender {
             Lender::Nobody => return Err(NoLender::NotCertain),
+            Lender::Withheld => return Err(NoLender::Withheld),
             Lender::Group(group) => lenders.retain(|(id, _)| *id == group),
             Lender::OnlyOne => {}
         }
@@ -7564,7 +7609,10 @@ mod tests {
     #[tokio::test]
     async fn a_helpers_recall_carries_shared_group_details_with_who_shared_them() {
         let family = GroupId([1; 32]);
-        let notes_of = |group: GroupId| Some(FromGroup::for_chat_in(None, group));
+        let notes_of = |group: GroupId| {
+            let reads = FromGroup::for_chat_in(None, group);
+            Some(Notes::asked_by_an_ai(reads, reads))
+        };
         let knowledge = GroupKnowledge::default();
         knowledge.0.write().await.insert(
             0,
@@ -7620,7 +7668,7 @@ mod tests {
         );
         for group in [None, notes_of(GroupId([2; 32]))] {
             let reader = knowledge
-                .wrap(Some(Arc::new(Empty)), group)
+                .wrap(Some(Arc::new(Empty)), group.clone())
                 .expect("the personal reader stays");
             let context = reader
                 .search(sovra_core::MemorySearch {
@@ -7629,6 +7677,7 @@ mod tests {
                 })
                 .await
                 .expect("searches");
+            let group = group.map(|notes| notes.reads);
             assert!(context.group.is_empty(), "{group:?} is not Family");
         }
     }
@@ -7726,8 +7775,9 @@ mod tests {
 
         let seen_by = async |group: GroupId, seen_by: SeenBy| {
             let mut context = sovra_core::MemoryContext::default();
-            let notes = FromGroup { group, seen_by };
-            knowledge.add_to(&mut context, "boiler", notes).await;
+            let reads = FromGroup { group, seen_by };
+            let notes = Notes::asked_by_an_ai(reads, reads);
+            knowledge.add_to(&mut context, "boiler", &notes).await;
             let mut labels: Vec<String> = (context.group.into_iter())
                 .filter_map(|item| item.group_name)
                 .collect();

@@ -19,7 +19,7 @@ use gpui_kit::{
 use sovra_core::bug_reports::BugReportBanner;
 use sovra_core::models::ChromeKey;
 use sovra_core::{
-    ChatHistoryFilter, Command, NavTab, RuntimeStatus, ScheduleCommand, ScheduleStatus,
+    ChatHistoryFilter, Command, NavTab, Pressed, RuntimeStatus, ScheduleCommand, ScheduleStatus,
     ScreenRoute, TaskChat, TimelineRange, WorkspaceState,
 };
 
@@ -206,6 +206,9 @@ pub struct Shell {
     /// What was typed but not sent in conversations other than the open one, so
     /// starting or opening another chat never throws words away.
     text_drafts: std::collections::HashMap<String, String>,
+    /// The empty chat that was open when a task got a chat of its own. No list shows an
+    /// empty chat, so New chat is the way back to what was typed there.
+    left_for_a_task: Option<String>,
     /// Text to put into the message box on the next frame (a restored draft).
     pub(crate) pending_composer_text: Option<String>,
     /// What a press on a phone put into each chat's message box. Nobody typed it.
@@ -2172,6 +2175,7 @@ impl Shell {
             composer_area: cx.focus_handle(),
             before_message_box: false,
             text_drafts: std::collections::HashMap::new(),
+            left_for_a_task: None,
             pending_composer_text: None,
             phone_words: crate::phone_words::PhoneWords::default(),
             not_typed: std::collections::HashMap::new(),
@@ -4218,6 +4222,20 @@ impl Shell {
         self.send_prompt_text(&words, window, cx);
     }
 
+    /// Sends words of something that is not an answer in this chat, such as a screen or a
+    /// workflow. `of` says whose they can be.
+    pub(crate) fn send_words_of(
+        &mut self,
+        of: Pressed,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.state.pressing(of);
+        self.send_prompt_text(words, window, cx);
+        self.state.pressing(before);
+    }
+
     pub fn send_prompt_text(&mut self, prompt: &str, _window: &mut Window, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
         if !prompt.trim().is_empty() {
@@ -4264,13 +4282,23 @@ impl Shell {
     }
 
     pub fn start_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.begin_chat(window, cx);
+        let words = self.begin_chat(|state| drop(state.start_new_chat()), window, cx);
+        if self.left_for_a_task.as_ref() == Some(&self.state.session_id) {
+            self.left_for_a_task = None;
+            self.put_back(words);
+        }
     }
 
     /// An empty chat for a button that is about something else than New chat. What was
     /// typed in it before and not sent is still there.
     pub(crate) fn open_empty_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((words, free)) = self.begin_chat(window, cx) {
+        let words = self.begin_chat(|state| drop(state.start_new_chat()), window, cx);
+        self.put_back(words);
+    }
+
+    /// What [`Self::begin_chat`] gives back goes into the message box again.
+    fn put_back(&mut self, words: Option<(String, bool)>) {
+        if let Some((words, free)) = words {
             self.phone_words.put(&self.state.session_id, &words, free);
             self.pending_composer_text = Some(words);
         }
@@ -4280,6 +4308,7 @@ impl Shell {
     /// gives back what was typed in it, and whether nobody at the computer typed it.
     fn begin_chat(
         &mut self,
+        open: impl FnOnce(&mut WorkspaceState),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(String, bool)> {
@@ -4287,7 +4316,7 @@ impl Shell {
         self.state.observe_time(wall_time());
         self.history_overlay_open = false;
         let previous = self.state.session_id.clone();
-        let _ = self.state.start_new_chat();
+        open(&mut self.state);
         self.greet_anew(cx);
         self.keep_text_draft(&previous, cx);
         let words = self.text_drafts.remove(&self.state.session_id);
@@ -5257,8 +5286,13 @@ impl Shell {
         self.schedule_error = None;
         let item = (self.state.schedules.iter()).find(|item| item.id == schedule_id);
         if item.is_some_and(|item| self.state.task_runs_in(item) != TaskChat::Open) {
-            // The open chat keeps what was typed in it, and the task gets one of its own.
-            self.open_empty_chat(window, cx);
+            // Every chat keeps what was typed in it, and the task gets one of its own.
+            let left = self.state.session_id.clone();
+            let open = |state: &mut WorkspaceState| state.open_chat_of_task(schedule_id);
+            self.begin_chat(open, window, cx);
+            if self.text_drafts.contains_key(&left) {
+                self.left_for_a_task = Some(left);
+            }
         }
         if let Some(dispatched) = self.state.trigger_schedule(schedule_id) {
             self.dispatch_runtime_prompt(&dispatched, cx);

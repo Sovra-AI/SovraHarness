@@ -257,6 +257,7 @@ async fn going_on_after_a_run_keeps_its_words_with_their_group() {
     }));
     assert!(window.select_thread("sched-9-now-9"));
     window.is_generating = false;
+    window.typing(true);
     window.submit_prompt(MORE).expect("it is sent");
     for (chat_for, reads_it) in [
         (Some(two.work), false),

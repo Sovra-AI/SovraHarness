@@ -124,6 +124,20 @@ impl ScreenQuestions {
         }
         lines.join("\n")
     }
+
+    /// Whether `words` are what a press of this form sends, whatever was chosen in it.
+    pub fn sends(&self, words: &str) -> bool {
+        let said = self.answer(|at, choice| {
+            let question = &self.questions[at];
+            let begins = without_shortcuts(&format!("- {} ", question.question));
+            // A label can have a comma of its own.
+            let label = without_shortcuts(&question.choices[choice].label);
+            (words.lines())
+                .filter_map(|line| line.strip_prefix(&begins))
+                .any(|picked| format!(", {picked}, ").contains(&format!(", {label}, ")))
+        });
+        said == words
+    }
 }
 
 /// The look someone pressed, read from the answers their press sent. It is applied
@@ -179,6 +193,12 @@ mod tests {
         let pressed = form.answer(|question, choice| question == last && choice == 3);
         assert_eq!(chosen_look(&pressed), Some(ScreenLook::Technical));
         assert_eq!(chosen_look("make it bold"), None);
+        for picked in [vec![], vec![(0, 0), (0, 2), (last, 1)], vec![(last, 3)]] {
+            let words = form.answer(|question, choice| picked.contains(&(question, choice)));
+            assert!(form.sends(&words), "{words}");
+            assert!(!form.sends(&format!("{words} and more")));
+        }
+        assert!(!form.sends("Deadlines"));
         assert!(ScreenQuestions { questions: vec![] }.checked().is_err());
     }
 

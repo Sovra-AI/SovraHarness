@@ -494,6 +494,35 @@ fn a_new_card_outlives_a_change_by_the_helper(cx: &mut TestAppContext) {
     });
 }
 
+/// The message names the workflow and its steps, which an AI can have written.
+#[gpui_kit::test]
+fn a_step_asked_of_sovra_goes_only_where_the_workflow_may_go(cx: &mut TestAppContext) {
+    use sovra_core::chat_group::{FromGroup, SeenBy};
+    let family = FromGroup {
+        group: sovra_core::group::GroupId([1; 32]),
+        seen_by: SeenBy::Everyone,
+    };
+    for mark in [Some(family), None] {
+        let desk = desk(cx, BESIDE, ThemeMode::Light);
+        let model = moves_a_file();
+        desk.open(cx, &model);
+        let mut view = model.view();
+        view.from_group = mark;
+        desk.tell(cx, DeskEvent::Opened { view });
+        desk.press(cx, "workflow-add-top-0");
+        desk.with(cx, |window, cx| {
+            type_into(window, cx, "workflow-step-action-search", "tell Gran");
+        });
+        desk.press(cx, "workflow-step-ask-sovra");
+        let shell = desk.shell.clone();
+        let sent = cx.update(|cx| shell.read(cx).workspace().messages.last().cloned());
+        let sent = sent.expect("it is sent");
+        assert!(sent.text.contains("Morning summary"), "{}", sent.text);
+        assert!(sent.text.contains("tell Gran"), "{}", sent.text);
+        assert_eq!((sent.words_from(), sent.typed), (mark, false));
+    }
+}
+
 #[gpui_kit::test]
 fn a_save_that_fails_says_so_and_the_same_field_can_be_saved_again(cx: &mut TestAppContext) {
     let desk = desk(cx, BESIDE, ThemeMode::Dark);

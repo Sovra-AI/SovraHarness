@@ -353,6 +353,36 @@ fn an_app_can_be_left_out_and_one_nobody_knows_is_said_plainly(cx: &mut TestAppC
     );
 }
 
+/// The AI wrote the plan that the message says again.
+#[gpui_kit::test]
+fn a_changed_plan_goes_only_where_the_plan_may_go(cx: &mut TestAppContext) {
+    use sovra_core::chat_group::{ChatGroupEvent, FromGroup, SeenBy};
+    let desk = desk(cx, (1280., 820., 100), ThemeMode::Light);
+    desk.connections(cx, Vec::new());
+    desk.writes(cx, "Every Monday, say what is due");
+    let family = FromGroup {
+        group: sovra_core::group::GroupId([1; 32]),
+        seen_by: SeenBy::Everyone,
+    };
+    let session_id = desk.session(cx);
+    desk.tell(
+        cx,
+        Event::ChatGroup(ChatGroupEvent::Using {
+            session_id,
+            message: None,
+            from: family,
+        }),
+    );
+    desk.shows_about(cx, &["Slack is where your team is"], &["Slack"]);
+    // The plan stands under the second message.
+    desk.click(cx, part_of("leave-out", "10-0"));
+    let shell = desk.shell.clone();
+    let sent = cx.update(|cx| shell.read(cx).workspace().messages.last().cloned());
+    let sent = sent.expect("it is sent");
+    assert_eq!(sent.text, "Change the plan: do it without Slack.");
+    assert_eq!((sent.words_from(), sent.typed), (Some(family), false));
+}
+
 #[gpui_kit::test]
 fn one_the_person_has_an_address_for_is_added_by_hand(cx: &mut TestAppContext) {
     let desk = desk(cx, (1280., 820., 100), ThemeMode::Light);
