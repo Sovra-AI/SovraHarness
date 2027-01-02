@@ -19,6 +19,17 @@
   runs in a new chat for Family, never in the chat for Work that happens to be open. Other
   tasks run in a new chat when the open one is for a group. The Schedules page says so
   before you press.
+- **A button belongs to the answer it stands in.** When you press a button, a choice or a
+  place that the AI wrote from a group's notes, or send a form it asked you to fill in,
+  the message stays with that group like the answer. It is not remembered as something
+  you said.
+- **A question goes to a group only when everyone there may read it.** A task or a button
+  with what one person told you alone is sent to no other computer of the group, neither to
+  ask for notes nor to borrow an AI. The same goes for what the AI looks up by itself when it
+  can have read such a note. When your message was not sent, Sovra says so above the message
+  box. What you type is sent as before.
+- **Run in chat leaves your unsent words alone.** A task that needs a chat of its own always
+  gets a new one. What you typed in an empty chat stays there, and **New chat** brings it back.
 - **A task that runs by itself is no longer remembered as something you said.** What you
   type in the chat of its run still is.
 - **A project shared with several people one by one** does not give the AI what only one

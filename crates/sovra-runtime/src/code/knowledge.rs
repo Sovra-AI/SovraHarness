@@ -25,6 +25,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 
 use super::{Report, agents::Talk, events::Events};
+use crate::chat_group::Notes;
+use crate::groups::GroupKnowledge;
 use crate::memory_semantic::SemanticMemory;
 use crate::remembering::MemoryControl;
 
@@ -45,7 +47,7 @@ pub(crate) struct Knowledge {
     store: Arc<dyn MemoryStore>,
     control: MemoryControl,
     semantics: Option<Arc<SemanticMemory>>,
-    groups: Option<crate::groups::GroupKnowledge>,
+    groups: Option<GroupKnowledge>,
 }
 
 impl std::fmt::Debug for Knowledge {
@@ -127,7 +129,7 @@ impl Knowledge {
         }
     }
 
-    pub(crate) fn with_groups(mut self, groups: crate::groups::GroupKnowledge) -> Self {
+    pub(crate) fn with_groups(mut self, groups: GroupKnowledge) -> Self {
         self.groups = Some(groups);
         self
     }
@@ -146,6 +148,14 @@ impl Knowledge {
         self.groups.as_ref()?;
         let book = self.control.projects().book().await.ok()?;
         group_of_folder(&book, folder)
+    }
+
+    /// What a session that reads `group` may be given, and what it may ask there: its
+    /// agent writes the question, and can have read all of it.
+    async fn notes_of(&self, groups: &GroupKnowledge, group: FromGroup) -> Notes {
+        let book = self.control.projects().book().await.ok();
+        let holds = groups.mark_of(group, book.as_deref()).await;
+        Notes::asked_by_an_ai(group, holds)
     }
 }
 
@@ -191,7 +201,11 @@ impl ProjectKnowledge {
                 {
                     (group, refused) = (None, true);
                 }
-                groups.wrap(reader, group)
+                let notes = match group {
+                    Some(group) => Some(all.notes_of(groups, group).await),
+                    None => None,
+                };
+                groups.wrap(reader, notes)
             }
             None => reader,
         };

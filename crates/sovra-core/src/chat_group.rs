@@ -151,6 +151,21 @@ pub enum Lender {
     Group(GroupId),
     /// The chat is for no group: the one group that lends an AI, if only one does.
     OnlyOne,
+    /// Nobody's: the message itself can hold what not everyone there has seen.
+    Withheld,
+}
+
+impl Lender {
+    /// Who may still answer a message whose own words have the mark `from`. It goes to
+    /// whichever computer of a group is free, so only what the whole group has seen does.
+    #[must_use]
+    pub fn for_words_of(self, from: FromGroup) -> Self {
+        match self {
+            Self::Group(group) if from.is_for_all_of(group) => self,
+            Self::Group(_) | Self::OnlyOne => Self::Withheld,
+            Self::Nobody | Self::Withheld => self,
+        }
+    }
 }
 
 /// Who sees the notes of a group that a turn may read.
@@ -271,6 +286,11 @@ impl FromGroup {
         }
     }
 
+    /// Whether everyone in `group` may have words with this mark, and so its computers.
+    pub fn is_for_all_of(self, group: GroupId) -> bool {
+        self.group == group && self.seen_by == SeenBy::Everyone
+    }
+
     /// The mark of a history that holds both. `None` when they are of two groups, which
     /// one history never holds.
     #[must_use]
@@ -367,12 +387,21 @@ pub enum ChatGroupEvent {
         message: Option<String>,
         groups: Vec<GroupId>,
     },
+    /// The other computers of this group were not asked, because `message` can hold what
+    /// only some people there have seen.
+    NotAsked {
+        session_id: String,
+        message: Option<String>,
+        group: GroupId,
+    },
 }
 
 impl ChatGroupEvent {
     pub fn session_id(&self) -> &str {
         match self {
-            Self::Using { session_id, .. } | Self::Found { session_id, .. } => session_id,
+            Self::Using { session_id, .. }
+            | Self::Found { session_id, .. }
+            | Self::NotAsked { session_id, .. } => session_id,
         }
     }
 }
@@ -415,6 +444,8 @@ impl GroupOffer {
 pub struct ChatGroups {
     mine: Vec<NamedGroup>,
     offers: BTreeMap<String, GroupOffer>,
+    /// The chats whose latest question was not sent to their group's computers.
+    not_asked: BTreeMap<String, GroupId>,
 }
 
 /// What somebody means who writes `words` after the shortcut: Just me, or the one
@@ -450,12 +481,27 @@ impl ChatGroups {
     }
 
     pub(crate) fn withdraw(&mut self, chat: &str) -> Option<GroupOffer> {
+        self.not_asked.remove(chat);
         self.offers.remove(chat)
+    }
+
+    pub(crate) fn note_not_asked(&mut self, chat: &str, group: GroupId) {
+        self.not_asked.insert(chat.to_owned(), group);
+    }
+
+    /// Why the computers of the group this chat uses were not asked its latest question.
+    pub(crate) fn why_not_asked(&self, chat: &str) -> Option<String> {
+        let name = &self.named(*self.not_asked.get(chat)?)?.name;
+        Some(format!(
+            "The other computers in {name} were not asked. Your message can hold what not \
+             everyone there has seen."
+        ))
     }
 
     /// The chats are off the screen and out of memory: what was found for them goes too.
     pub(crate) fn withdraw_all(&mut self) {
         self.offers.clear();
+        self.not_asked.clear();
     }
 
     /// Takes the groups this computer is in now, and says which it left.

@@ -182,6 +182,27 @@ fn a_chat_is_handed_only_to_the_computer_its_choice_names() {
 }
 
 #[test]
+fn words_for_fewer_than_the_group_are_handed_to_none_of_its_computers() {
+    let few = FromGroup {
+        group: FAMILY,
+        seen_by: SeenBy::Only(department(7)),
+    };
+    let (family, work) = (Lender::Group(FAMILY), Lender::Group(WORK));
+    assert_eq!(family.for_words_of(all_of(FAMILY)), family);
+    for (lender, from) in [
+        (family, few),
+        (family, few.read_by_the_person()),
+        (family, all_of(WORK)),
+        (work, all_of(FAMILY)),
+        (Lender::OnlyOne, all_of(FAMILY)),
+        (family, FromGroup::unknown("a chat of two groups")),
+    ] {
+        assert_eq!(lender.for_words_of(from), Lender::Withheld, "{from:?}");
+    }
+    assert_eq!(Lender::Nobody.for_words_of(all_of(FAMILY)), Lender::Nobody);
+}
+
+#[test]
 fn a_live_projects_chats_read_only_what_everyone_it_is_shared_with_sees() {
     let (legal, sales) = (department(7), department(8));
     let reads = |spaces: &[Space]| {
@@ -535,6 +556,42 @@ fn an_offer_that_is_late_or_not_for_this_chat_is_not_shown() {
 }
 
 #[test]
+fn what_was_not_asked_is_said_of_the_latest_question_only() {
+    let (mut state, first) = asked("And the boiler?");
+    let not_asked = |state: &WorkspaceState, message: Option<String>, group| {
+        Event::ChatGroup(ChatGroupEvent::NotAsked {
+            session_id: state.session_id.clone(),
+            message,
+            group,
+        })
+    };
+    let event = not_asked(&state, Some(first), FAMILY);
+    state.apply_event(&event);
+    let said = state.group_not_asked().expect("it is said");
+    assert!(
+        said.contains("computers in Family were not asked"),
+        "{said}"
+    );
+    state.close_group_not_asked();
+    assert_eq!(state.group_not_asked(), None);
+
+    state.apply_event(&event);
+    state.apply_event(&done(&state));
+    state.submit_prompt("And the car?").expect("it is sent");
+    assert_eq!(state.group_not_asked(), None, "over with the next question");
+    state.apply_event(&event);
+    assert_eq!(state.group_not_asked(), None, "it is about the one before");
+    // Not a word about a group that this computer has left.
+    let left = not_asked(&state, None, GroupId([9; 32]));
+    state.apply_event(&left);
+    assert_eq!(state.group_not_asked(), None);
+    let event = not_asked(&state, None, FAMILY);
+    state.apply_event(&event);
+    state.start_new_chat();
+    assert_eq!(state.group_not_asked(), None, "another chat");
+}
+
+#[test]
 fn the_shortcut_understands_just_me_and_a_group_that_only_one_has() {
     let named = |n: u8, name: &str| NamedGroup {
         group: GroupId([n; 32]),
@@ -576,12 +633,13 @@ fn what_a_run_asks_goes_on_only_for_the_group_it_was_written_for() {
     assert_eq!(state.chat_group().unwrap().name, "Family");
     assert_eq!(state.from_group_at(0), Some(all_of(FAMILY)));
     state.is_generating = false;
+    state.typing(true);
     state.submit_prompt("Move it to April").unwrap();
     let asked = "[Schedule: Boiler] Say: on 12 March";
     let context = sent(&state, "Move it to April");
     let typed = context.current().unwrap();
     assert_eq!(typed.from, None, "the person wrote this one");
-    assert!(state.messages[0].asked_by_task && !state.messages[0].typed);
+    assert!(state.messages[0].words_of_group && !state.messages[0].typed);
     assert_eq!(words(&read_for(&context, Some(all_of(FAMILY)))), [asked]);
     for other in [None, Some(all_of(WORK))] {
         let kept = read_for(&context, other);
@@ -590,7 +648,7 @@ fn what_a_run_asks_goes_on_only_for_the_group_it_was_written_for() {
     }
     // The same after a restart. Chats from before say nothing about it.
     let saved = serde_json::to_string(&state.messages).unwrap();
-    assert_eq!(saved.matches("asked_by_task").count(), 1);
+    assert_eq!(saved.matches("words_of_group").count(), 1);
     let back: Vec<ChatMessage> = serde_json::from_str(&saved).unwrap();
     assert_eq!(back, state.messages);
     let first = ConversationContext::before_current_turn(&back[..1]);
@@ -601,7 +659,7 @@ fn what_a_run_asks_goes_on_only_for_the_group_it_was_written_for() {
 #[test]
 fn a_plan_a_task_asked_for_stays_with_its_group() {
     let mut task = ChatMessage::user("u", "Make a workflow that books Anna, 12 March", "");
-    task.ask_for_task(all_of(FAMILY));
+    task.words_are_from(all_of(FAMILY));
     let chat = [
         task,
         ChatMessage::assistant("a", "Which folder holds the form?", "", vec![]),

@@ -4,15 +4,18 @@
 
 mod chat_group;
 mod conversations;
+mod pressed;
 mod typed;
 mod unfinished;
 mod workflow_lines;
 pub use chat_group::TaskChat;
 use conversations::ConversationRun;
+pub use pressed::Pressed;
 pub(crate) use unfinished::before_note;
 use workflow_lines::WorkflowLines;
 
 use crate::agui::{AgUiWidget, ChatMessage};
+use crate::chat_group::FromGroup;
 use crate::chat_history::{ChatHistoryFilter, ChatThread, NEW_CHAT_TITLE};
 use crate::memory::Timestamp;
 use crate::models::ModelKey;
@@ -510,6 +513,13 @@ pub struct WorkspaceState {
     queued_typed: std::collections::BTreeSet<(String, String)>,
     /// The person typed what is being sent now.
     person_types: bool,
+    /// As [`Self::queued_from_phone`], for words of something with a mark of its own.
+    queued_pressed: std::collections::BTreeMap<(String, String), Option<FromGroup>>,
+    /// Such words that were stopped before they were sent. They go back into the message
+    /// box, and can be sent from there.
+    stopped_pressed: std::collections::BTreeMap<(String, String), FromGroup>,
+    /// Where the words come from that are sent now, when nobody types them.
+    pressed: Pressed,
     pub file_drafts: std::collections::BTreeMap<String, crate::files::AttachmentDraft>,
     pub file_setup: Option<crate::files::FileSetup>,
     pub is_generating: bool,
@@ -689,6 +699,9 @@ impl WorkspaceState {
             phone_sends: false,
             queued_typed: std::collections::BTreeSet::new(),
             person_types: false,
+            queued_pressed: std::collections::BTreeMap::new(),
+            stopped_pressed: std::collections::BTreeMap::new(),
+            pressed: Pressed::InTheChat,
             file_drafts: std::collections::BTreeMap::new(),
             file_setup: None,
             is_generating: false,
@@ -820,6 +833,8 @@ impl WorkspaceState {
         self.chat_groups.withdraw_all();
         self.queued_from_phone.clear();
         self.queued_typed.clear();
+        self.queued_pressed.clear();
+        self.stopped_pressed.clear();
         self.file_drafts.clear();
         self.artifacts = crate::artifacts::ArtifactLibrary::default();
         self.projects = crate::projects::ProjectsState::default();
@@ -1457,7 +1472,7 @@ impl WorkspaceState {
                         let mut message = ChatMessage::user(id, asked, "Just now");
                         message.occurred_at = Some(self.observed_at);
                         if let Some(from) = from {
-                            message.ask_for_task(from);
+                            message.words_are_from(from);
                             thread.chat_for = self.chat_of_task_from(from);
                         }
                         thread.messages.push(message);
@@ -1545,6 +1560,7 @@ impl WorkspaceState {
             if self.prompt_awaiting_setup.is_some() {
                 self.queue_prompt(prompt);
                 self.queue_typed(prompt);
+                self.queue_pressed(prompt);
                 return None;
             }
             self.append_user_turn(prompt);
@@ -1561,6 +1577,7 @@ impl WorkspaceState {
         if self.is_generating {
             self.queue_prompt(prompt);
             self.queue_typed(prompt);
+            self.queue_pressed(prompt);
             return None;
         }
         if self.has_active_llm {
@@ -1642,6 +1659,7 @@ impl WorkspaceState {
         self.queued_prompts.clear();
         self.queued_typed
             .retain(|(session_id, _)| session_id != &self.session_id);
+        self.stop_pressed();
         self.queued_schedule_runs
             .retain(|queued| queued.session_id != self.session_id);
         self.stopped_replies.insert(self.session_id.clone());
@@ -1670,7 +1688,17 @@ impl WorkspaceState {
         let mut message = ChatMessage::user(user_id, prompt, "Just now");
         message.occurred_at = Some(self.observed_at);
         message.from_phone = self.turn_is_from_phone(prompt);
-        message.typed = self.turn_is_typed(prompt);
+        let typed = self.turn_is_typed(prompt);
+        let words_from = match self.turn_is_pressed(prompt) {
+            Pressed::Of(from) => from,
+            Pressed::InTheChat => {
+                message.typed = typed;
+                (!typed).then(|| self.words_pressed_here(prompt)).flatten()
+            }
+        };
+        if let Some(from) = words_from {
+            message.words_are_from(from);
+        }
         self.messages.push(message);
         // What a group had about the last question is over with the next one.
         self.chat_groups.withdraw(&self.session_id);
@@ -1750,29 +1778,19 @@ impl WorkspaceState {
         let schedule_name = item.name.clone();
         let prompt = crate::schedules::fire_prompt(&item.name, &item.prompt);
         let from = item.from_group;
-        if self.task_runs_in(item) != TaskChat::Open {
-            self.start_new_chat();
-            if let Some(from) = from {
-                let chat_for = self.chat_of_task_from(from);
-                if let Some(thread) = self.threads.iter_mut().find(|t| t.id == self.session_id) {
-                    thread.chat_for = chat_for;
-                }
-            }
-        }
+        self.open_chat_of_task(schedule_id);
         if let Some(thread) = self.threads.iter_mut().find(|t| t.id == self.session_id)
             && thread.messages.is_empty()
         {
-            thread.kind = crate::chat_history::ConversationKind::Scheduled;
-            thread.schedule_id = Some(schedule_id.to_owned());
-            thread.title = schedule_name;
+            thread.be_of_task(schedule_id, schedule_name);
         }
         self.history_filter = ChatHistoryFilter::Scheduled;
         self.active_tab = NavTab::Chat;
         let waiting = self.queued_prompts.len();
+        // Nobody typed a task's words, and it says itself whose they can be.
+        let before = self.pressing(Pressed::Of(from));
         let sent = self.submit_prompt(&prompt);
-        if let Some(from) = from {
-            self.latest_is_from_task(from);
-        }
+        self.pressing(before);
         let Some(sent) = sent else {
             // The chat is busy and the prompt joined its queue: remember which
             // task it belongs to, so the run is recorded when it is sent.

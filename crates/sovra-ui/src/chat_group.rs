@@ -10,8 +10,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent,
-    ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
+    AnyElement, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window, div,
 };
 use sovra_core::WorkspaceState;
@@ -286,11 +286,67 @@ pub(crate) fn chip(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
     )
 }
 
-/// "Family has something about this", above the message box, until it is answered.
-pub(crate) fn offer(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+/// A line that stands above the message box, with its buttons after it. It is said when it
+/// appears: nothing else on the page has changed.
+fn above_the_box(
+    id: &'static str,
+    words_id: &'static str,
+    said: String,
+    short: bool,
+    cx: &Context<Shell>,
+) -> impl ParentElement + IntoElement + use<> {
+    let t = design::tokens(cx);
+    let words = div()
+        .id(words_id)
+        .test_support()
+        .role(Role::Status)
+        .aria_label(said.clone());
+    h_flex()
+        .id(id)
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .gap(if short { t.space.hair } else { t.space.compact })
+        .child(
+            design::announced(words)
+                .min_w_0()
+                .sovra_text(TextRole::Caption, cx)
+                .map(|line| {
+                    if short {
+                        line.w_full().truncate()
+                    } else {
+                        line.whitespace_normal()
+                    }
+                })
+                .child(said),
+        )
+}
+
+/// Above the message box: why the group of this chat was not asked, or the offer of one.
+pub(crate) fn notice(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let Some(why) = shell.state.group_not_asked() else {
+        return offer(shell, cx);
+    };
+    let close = design::button("chat-group-not-asked-close", "Close", cx)
+        .small()
+        .ghost()
+        .accessibility_label("Close this note")
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.state.close_group_not_asked();
+            shell.return_to_message_box(window, cx);
+            shell.refresh(cx);
+        }));
+    let (id, words_id) = ("chat-group-not-asked", "chat-group-not-asked-words");
+    let line = above_the_box(id, words_id, why, shell.short_window, cx);
+    Some(line.child(close).into_any_element())
+}
+
+/// "Family has something about this", until it is answered.
+fn offer(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let state = &shell.state;
     let offer = state.group_offer()?;
-    let t = design::tokens(cx);
     let short = shell.short_window;
     let (headline, taken) = (offer.headline(), offer.taken);
     let groups = offer.groups.clone();
@@ -326,75 +382,52 @@ pub(crate) fn offer(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement
             .collect::<Vec<_>>()
     };
     Some(
-        h_flex()
-            .id("chat-group-offer")
-            .test_support()
-            .w_full()
-            .min_w_0()
-            .flex_wrap()
-            .items_center()
-            .gap(if short { t.space.hair } else { t.space.compact })
-            .child(
-                // Said when it appears: nothing else on the page has changed.
-                design::announced(
-                    div()
-                        .id("chat-group-offer-words")
-                        .test_support()
-                        .role(Role::Status)
-                        .aria_label(said.clone()),
-                )
-                .min_w_0()
-                .sovra_text(TextRole::Caption, cx)
-                .map(|line| {
-                    if short {
-                        line.w_full().truncate()
-                    } else {
-                        line.whitespace_normal()
-                    }
-                })
-                .child(said),
-            )
-            .children(uses)
-            .children((more && !taken).then(|| {
-                design::button("chat-group-more", "More groups", cx)
-                    .small()
-                    .ghost()
-                    .on_click(
-                        cx.listener(|shell, _, window, cx| shell.choose_chat_group(window, cx)),
-                    )
-            }))
-            .children(can_ask.then(|| {
-                design::button("chat-group-ask-again", "Ask again", cx)
-                    .small()
-                    .accessibility_label("Ask the same question again with this group")
-                    .on_click(
-                        cx.listener(|shell, _, window, cx| shell.ask_again_with_group(window, cx)),
-                    )
-            }))
-            .child(
-                design::button(
-                    "chat-group-dismiss",
-                    if taken { "Close" } else { "Not now" },
-                    cx,
-                )
+        above_the_box(
+            "chat-group-offer",
+            "chat-group-offer-words",
+            said,
+            short,
+            cx,
+        )
+        .children(uses)
+        .children((more && !taken).then(|| {
+            design::button("chat-group-more", "More groups", cx)
                 .small()
                 .ghost()
-                .accessibility_label(if taken {
-                    "Close this note"
-                } else {
-                    "Not now. This chat stays just me"
-                })
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    if decline_phone_action(ON_THE_COMPUTER, cx) {
-                        return;
-                    }
-                    shell.state.dismiss_group_offer();
-                    shell.persist_active_thread(cx);
-                    shell.return_to_message_box(window, cx);
-                    shell.refresh(cx);
-                })),
+                .on_click(cx.listener(|shell, _, window, cx| shell.choose_chat_group(window, cx)))
+        }))
+        .children(can_ask.then(|| {
+            design::button("chat-group-ask-again", "Ask again", cx)
+                .small()
+                .accessibility_label("Ask the same question again with this group")
+                .on_click(
+                    cx.listener(|shell, _, window, cx| shell.ask_again_with_group(window, cx)),
+                )
+        }))
+        .child(
+            design::button(
+                "chat-group-dismiss",
+                if taken { "Close" } else { "Not now" },
+                cx,
             )
-            .into_any_element(),
+            .small()
+            .ghost()
+            .accessibility_label(if taken {
+                "Close this note"
+            } else {
+                "Not now. This chat stays just me"
+            })
+            .on_click(cx.listener(|shell, _, window, cx| {
+                if decline_phone_action(ON_THE_COMPUTER, cx) {
+                    return;
+                }
+                shell.state.dismiss_group_offer();
+                shell.persist_active_thread(cx);
+                shell.return_to_message_box(window, cx);
+                shell.refresh(cx);
+            })),
+        )
+        .into_any_element(),
     )
 }
 
@@ -666,6 +699,24 @@ mod tests {
             );
         }
 
+        /// The latest question was not sent to the computers of `group`.
+        fn not_asked(&self, group: GroupId, cx: &mut TestAppContext) {
+            let (session_id, message) = self.act(cx, |_, cx| {
+                let state = &self.shell.read(cx).state;
+                let last =
+                    (state.messages.iter()).rfind(|one| one.role == sovra_core::MessageRole::User);
+                (state.session_id.clone(), last.map(|one| one.id.clone()))
+            });
+            self.tell(
+                Event::ChatGroup(ChatGroupEvent::NotAsked {
+                    session_id,
+                    message,
+                    group,
+                }),
+                cx,
+            );
+        }
+
         fn answered(&self, cx: &mut TestAppContext) {
             let session_id = self.act(cx, |_, cx| self.shell.read(cx).state.session_id.clone());
             self.tell(
@@ -884,6 +935,56 @@ mod tests {
         }
     }
 
+    /// An empty chat is in no list, so what was typed there must come back by itself.
+    #[gpui_kit::test]
+    fn a_task_leaves_an_empty_chat_with_half_a_question_alone(cx: &mut TestAppContext) {
+        let desk = Desk::in_two_groups(1280., 820., cx);
+        with_tasks(&desk, cx);
+        let open = |cx: &mut TestAppContext| {
+            desk.act(cx, |window, cx| {
+                window.render_frame(cx);
+                let shell = desk.shell.read(cx);
+                let typed = shell.composer_input.read(cx).value().to_string();
+                (shell.state.session_id.clone(), typed)
+            })
+        };
+        let (empty, _) = open(cx);
+        desk.act(cx, |window, cx| {
+            desk.shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("half a question", window, cx);
+            });
+        });
+        // Twice: the second task is run from the chat of the first.
+        let mut chats = vec![empty.clone()];
+        for task in ["Boiler", "Bills"] {
+            desk.sent();
+            let (index, new_chat, _) = row(&desk, task, cx);
+            assert!(
+                new_chat.is_some(),
+                "{task}: it says that it opens a new chat"
+            );
+            desk.click(("schedule-run", index), cx);
+            let (chat, typed) = open(cx);
+            assert!(!chats.contains(&chat), "{task} has a chat of its own");
+            assert_eq!(typed, "");
+            chats.push(chat);
+            desk.answered(cx);
+        }
+        desk.act(cx, |_, cx| {
+            let shell = desk.shell.read(cx);
+            let before = (shell.state.threads.iter()).find(|thread| thread.id == empty);
+            let before = before.expect("still there");
+            assert!(before.is_untouched_draft());
+            assert_eq!(before.chat_for, ChatFor::Unchosen, "not for Family");
+            assert_eq!(shell.draft_of(&empty), Some("half a question"));
+        });
+        desk.click("chat-new-btn", cx);
+        assert_eq!(open(cx), (empty.clone(), "half a question".to_owned()));
+        // From there New chat starts afresh, as it always did.
+        desk.click("chat-new-btn", cx);
+        assert_eq!(open(cx), (empty, String::new()));
+    }
+
     /// A project is for one group at most. The choice says so, offers only that group,
     /// and says what a chat that was set to another one reads.
     #[gpui_kit::test]
@@ -967,6 +1068,34 @@ mod tests {
                 .count()
         });
         assert_eq!(asked, 2);
+    }
+
+    #[gpui_kit::test]
+    fn the_person_is_told_when_the_group_was_not_asked(cx: &mut TestAppContext) {
+        let desk = Desk::in_two_groups(1280., 820., cx);
+        let said = |cx: &mut TestAppContext| desk.label("chat-group-not-asked-words", cx);
+        desk.send(QUESTION, cx);
+        desk.not_asked(FAMILY, cx);
+        assert_eq!(
+            said(cx).as_deref(),
+            Some(
+                "The other computers in Family were not asked. Your message can hold what not \
+                 everyone there has seen."
+            )
+        );
+        desk.answered(cx);
+        assert!(said(cx).is_some(), "it stays with the answer");
+        desk.click("chat-group-not-asked-close", cx);
+        assert_eq!(said(cx), None);
+        // It is about one question, and about one chat.
+        desk.not_asked(FAMILY, cx);
+        desk.click("chat-new-btn", cx);
+        assert_eq!(said(cx), None);
+        desk.send(QUESTION, cx);
+        desk.not_asked(FAMILY, cx);
+        desk.answered(cx);
+        desk.send("And the car?", cx);
+        assert_eq!(said(cx), None);
     }
 
     #[gpui_kit::test]
@@ -1164,6 +1293,14 @@ mod tests {
             }
             fits("chat-group-ask-again".into(), cx);
             fits("chat-group-dismiss".into(), cx);
+
+            // Why a group was not asked stands there until it is closed.
+            desk.not_asked(WORK, cx);
+            for part in always.into_iter().chain(["chat-group-not-asked-words"]) {
+                fits(part.into(), cx);
+            }
+            press("chat-group-not-asked-close".into(), cx);
+            assert_eq!(desk.label("chat-group-not-asked", cx), None, "{at}");
 
             // The list takes the chat's place, and Escape gives it back as it was.
             press("chat-group-chip".into(), cx);

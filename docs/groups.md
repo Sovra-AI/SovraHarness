@@ -434,6 +434,14 @@ ordinary chat is **Just me**: no group's notes reach the AI, and no group is ask
   you can do. Mostly that is a chat for that group. When this computer has left the
   group, no chat can use it, and you can copy what you need into a message. What is
   remembered here stays on this computer and is not sent to the group or to your phone.
+- **Buttons and choices in an answer.** The AI writes what stands on them, and it can
+  hold the group's words. A message you send by pressing one counts as part of the answer
+  it stands in: it is left out wherever that answer is left out, and Sovra does not
+  remember it as something you said. The same goes for a place you press, for a form the
+  AI asked you to fill in, also where you typed part of it, and for a message that Sovra
+  puts together from a plan, a screen or a workflow. When you press a button from an
+  answer for Family after you set the chat to Work, nothing of Work is read for it. A
+  button in a **Just me** chat without any group's answers is a message from you, as before.
 - **Code.** A coding session uses the one group that every project linked to its
   folder is shared with. It uses one group's notes at most, also when the folder's
   projects change later: start a new session to use the other group's. Agents that were
@@ -446,7 +454,14 @@ ordinary chat is **Just me**: no group's notes reach the AI, and no group is ask
   read no group's notes when they run by themselves, and what they ask is not remembered
   as something you said. The chat of such a run is for Family: when you go on there for
   another group, the AI is not sent the task's words. **Run in chat** opens a new chat for
-  Family, and never uses a chat for Work.
+  Family, and never uses a chat for Work. What you typed in another chat and did not
+  send stays there. When that chat was still empty, **New chat** opens it again with your
+  words.
+- **Copies from the group's page belong to you.** A schedule you take with **Add to
+  Schedules** under **Groups → Shared** is your own copy. Like a helper, a skill or a file
+  you keep from there, Sovra does not remember which group it came from. What it asks counts
+  as your own words: it can run in any chat of yours, and its question can go to the group
+  that chat uses. Read such a schedule before you run it in a chat for another group.
 
 Sovra started to keep this with answers, documents, screens, tasks, workflows and coding
 sessions when this was added. It cannot tell which older ones were written with a
@@ -465,7 +480,18 @@ computer answer with the saved details you tick for that group. **Ask this group
 my chats** lets a chat that [uses this group](#use-a-group-in-a-chat) send its question
 to the group's computers that answer questions. All other chats ask nobody here. Without
 the switch, such a chat uses what is already shared with this computer. Both switches
-start off. **Ask group** is your own press and works in any case. Questions asked to this
+start off.
+
+A question goes to every computer of the group, so Sovra sends only what everyone in the
+group may read. What you type yourself is sent as you wrote it. A button, a task or a
+workflow can hold what only some people there have seen, such as a note from Gran to you
+alone. So can words that the AI chooses to look something up with, once you have such a
+note. Those are sent to nobody in the group, neither to ask for notes nor to borrow an AI.
+What is already shared with your computer is still used. When it is your message that was
+not sent, Sovra says so above the message box: **The other computers in Family were not
+asked.** When it is a search by the AI, the AI is told.
+
+**Ask group** is your own press and works in any case. Questions asked to this
 computer are listed right below in **Recent questions asked to this computer** and
 persisted across restarts (up to the 30 most recent asks).
 
@@ -531,7 +557,8 @@ hands a text-only chat turn to a lending computer (tools disabled, personal
 memories, `about_you`, indexed files, and other groups' notes excluded) when
 this computer has neither a selected model nor a Gemini key. A chat that uses a
 group is only handed to that group's computers, also when you write to it from your
-phone. Borrowing is a choice of its own, so a **Just me** chat is handed to the one
+phone. A message that can hold what not everyone in the group may see is handed to
+nobody, and the chat says so. Borrowing is a choice of its own, so a **Just me** chat is handed to the one
 group where you turned this on, and the choice above the message box says so; when you
 turned it on for several, Sovra asks you to choose the group first. Chats in a project,
 other people's messages and tasks that run by themselves are handed to nobody, because

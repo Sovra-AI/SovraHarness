@@ -31,7 +31,7 @@ use sovra_core::workflow_builder::{
 };
 use sovra_core::workflow_desk::WorkflowRow;
 use sovra_core::workflows::Hue;
-use sovra_core::{AgUiWidget, Command, WorkspaceState};
+use sovra_core::{AgUiWidget, Command, Pressed, WorkspaceState};
 
 use crate::RuntimeClient;
 use crate::design::{self, FitsPane as _, SovraStyled as _, TextRole};
@@ -333,8 +333,18 @@ impl Shell {
             return;
         }
         let typed = self.composer_input.read(cx).value().to_string();
-        let message = self.plan_edits(card, cx).message_for_a_change(&typed);
+        let edits = self.plan_edits(card, cx);
+        let message = edits.message_for_a_change(&typed);
+        let rewritten = edits.answers.iter().filter_map(|answer| match answer {
+            AssumptionAnswer::Changed { to } => Some(to.clone()),
+            AssumptionAnswer::AsItWas | AssumptionAnswer::TakenOut => None,
+        });
+        let rewritten: Vec<String> = rewritten.collect();
         self.put_in_message_box(&typed, &message, window, cx);
+        // What the person rewrote can still hold the group's words that stood there.
+        if self.state.from_group_at(place.message).is_some() {
+            self.put_not_typed(rewritten);
+        }
     }
 
     /// **Leave it out**: asks for the plan again without `app`, with what the person
@@ -352,7 +362,9 @@ impl Shell {
         }
         let asked = without_it(app);
         let message = self.plan_edits(card, cx).message_for_a_change(&asked);
-        self.send_prompt_text(&message, window, cx);
+        // The AI wrote part of it, whatever the person changed on the card.
+        let of = Pressed::Of(self.state.from_group_at(place.message));
+        self.send_words_of(of, &message, window, cx);
         self.return_to_message_box(window, cx);
     }
 

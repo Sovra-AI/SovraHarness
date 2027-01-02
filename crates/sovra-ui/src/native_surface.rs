@@ -619,7 +619,7 @@ fn render_places(
         let callout = selected_pin
             .and_then(|idx| places.get(idx).map(|place| (idx, place)))
             .map(|(idx, place)| {
-                let question = format!("Tell me about {}", place.name);
+                let question = place.question();
                 let open_maps_url = place
                     .coordinates()
                     .map(|(lat, lon)| sovra_core::map::osm_place_url(lat, lon, 16));

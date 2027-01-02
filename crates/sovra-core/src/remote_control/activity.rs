@@ -104,7 +104,7 @@ fn round_6(degrees: f64) -> f64 {
 
 /// The name of a place as a phone has it. The AI chose the name, and the phone sends it
 /// back as the person's message when they ask about the place, so it holds no shortcut.
-fn place_name(place: &MapPlace) -> String {
+pub(crate) fn place_name(place: &MapPlace) -> String {
     let name = crate::skills::without_shortcuts(place.name.trim());
     bound_text(&name, MAX_FIELD_CHARS)
 }

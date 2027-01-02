@@ -414,7 +414,10 @@ impl Shell {
         self.pending_composer_text = None;
         self.clear_composer(window, cx);
         self.stage_skill(&command, prompt, window, cx);
+        // These are Sovra's own words, whatever this chat has read.
+        let before = self.state.pressing(sovra_core::Pressed::Of(None));
         self.submit_the_box(false, window, cx);
+        self.state.pressing(before);
         if !writing.trim().is_empty()
             && self.state.session_id == chat
             && self.composer_input.read(cx).value().is_empty()

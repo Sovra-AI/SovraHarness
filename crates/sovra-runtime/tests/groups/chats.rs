@@ -22,12 +22,16 @@ use sovra_core::{
 use sovra_providers::{CompatibleProvider, CredentialStore, ModelRepository, SavedModels};
 use sovra_runtime::ModelsConfig;
 
+#[path = "chats/held_back.rs"]
+mod held_back;
 #[path = "chats/marks.rs"]
 mod marks;
 #[path = "chats/named_before.rs"]
 mod named_before;
 #[path = "chats/no_own_ai.rs"]
 mod no_own_ai;
+#[path = "chats/round_three.rs"]
+mod round_three;
 #[path = "chats/task_words.rs"]
 mod task_words;
 #[path = "chats/two_places.rs"]

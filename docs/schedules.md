@@ -86,7 +86,8 @@ or **Resume**, and **Delete**. **Run in chat** asks the AI in the open chat and
 does not send a message. When the open chat is for a group, or in a group's project, it
 opens a new chat instead. A task the AI wrote in a chat for a group always runs in a new
 chat for that group, or in a new **Just me** chat when this computer has left the group.
-The task says so above its buttons. On a one-time prompt it also pauses the task, so the
+The task says so above its buttons. What you typed in a chat and did not send stays in
+that chat. On a one-time prompt it also pauses the task, so the
 saved time does not run as well unless you resume it. A timed message or a
 search note has no **Run in chat**. **Delete** asks you to click again. When
 you are in a group, a prompt task can use **Share with my group**; a task that
@@ -100,6 +101,10 @@ Nobody types what a task asks when it runs by itself, so Sovra does not remember
 words as something you said. What you type in the chat of a run is remembered as usual.
 When the AI wrote the task in a chat for a group, the chat of its run is for that group
 too ([why](groups.md#use-a-group-in-a-chat)).
+A schedule you added from a group's **Shared** page is your own copy. Sovra does not
+remember which group it came from, so **Run in chat** treats it like a task you wrote
+yourself and can ask it in the chat that is open. Read it first when it is about something
+that only that group should see.
 
 If saving a change fails, the previously saved task stays in effect. A new task
 does not become active, and a requested run does not start, until the scheduler
