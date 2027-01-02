@@ -144,6 +144,44 @@
   nothing is **Idle** on its pill as on its card, and the note about a message to a
   session at work is one sentence everywhere: "If you send it a message, it reads it
   when its current step ends."
+- **The Cockpit's title row and bar of sessions look like the chosen drawing.** What
+  waits is counted in filled pills with a dot, a triangle or a tick before the words.
+  **All sessions** and **New session** show their keys, E and N. The session in front
+  is a tab in the colour of the page with a violet line along its top, the sessions
+  share a wide bar evenly, and a bar with more sessions than fit ends with **All 9**,
+  which lists them all.
+- **The status bar under the Cockpit is about the session in front.** It shows what
+  that session has used, and nothing on the screen of all sessions. It showed the
+  numbers and the model of whichever project was last open.
+- **The Cockpit's rail and the screen with nothing in front look like the chosen
+  drawing.** The rail is a flush column beside the page with a hairline at its side.
+  The file a waiting request is about is filled in amber and says why. File names
+  stand out from their folders. **Changes** says where unsaved changes are, and is
+  left out for a session that changed nothing. The line "Sovra does not read test
+  results yet" is gone: the rail says nothing of checks until Sovra reads them. With
+  nothing in front, the heading is large beside its round mark, and each session is
+  one row: its program's letters, the name of its work, what it is for and what it
+  is doing, with a hairline between rows. **Back to what needs you** is a link in
+  the sentence.
+- **The Cockpit's conversation is one chat of every session.** Under the card the
+  session in front is read in full, with its program's letters and its name over what
+  it wrote and your own messages as bubbles at the far side, while every other session
+  of the project is one line among them that shows it when pressed. **Everyone** and
+  **Only #1** switch between that and the session in front alone. Rows are in time
+  order and show a time where one was recorded; older saved rows stand first under
+  "Earlier, time not recorded". A run of steps is a row on a rail that opens in
+  place, and under the rows one line names who is next and how long it has waited.
+- **The Cockpit's band and card of the session in front look like the chosen
+  drawing.** The name stands out and what it runs on is quieter after it. Previous,
+  next and More are round buttons, and the place is a small chip with the branch in
+  small letters. The goal ends in "…" inside the page instead of being cut at its
+  edge. The card is a flat lifted surface with the state's colour down its side. A
+  short request is shown once, as one chip beside **Wants to run**; a long one keeps
+  its room to be read in. Buttons show their keys (A, D, 1 to 9, S, B). **Tell it what
+  to do instead** is a filled button and **Deny** has red words. A question is a set of
+  lettered tiles in two columns. **Save changes**, **Bring into project** and **Leave
+  it for now** are one row. **Stop** is a solid red button at the end of the line, and
+  an idle session says "Write below to give Claude something to do in" its folder.
 - **The Cockpit's message box, its lines and its frame look like the chosen
   drawing.** The message box is one rounded glass box: a chip inside it says who
   the words are for ("To #1 checkout-validation"), the empty box says "Reply to #1

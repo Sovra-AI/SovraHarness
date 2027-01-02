@@ -929,6 +929,58 @@ pub fn status_line(
         .child(div().flex_1().min_w_0().whitespace_normal().child(words))
 }
 
+/// A button of the decision card, with the key that does the same at its end
+/// when it has one: "Allow once `A`". Give it its accessible name; the key is
+/// not part of it.
+pub fn card_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    key: Option<(&'static str, KeyOn)>,
+    cx: &App,
+) -> Button {
+    let button = super::styles::button(id, label, cx);
+    match key {
+        Some((key, on)) => button.child(key_cap(key, on, cx)),
+        None => button,
+    }
+}
+
+/// The card's **Deny**: the plain button ground with its words in the danger
+/// colour, so it stands apart without being the loudest thing in the row.
+pub fn danger_words_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    key: Option<&'static str>,
+    cx: &App,
+) -> Button {
+    let theme = cx.theme();
+    card_button(id, label, key.map(|key| (key, KeyOn::Button)), cx)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(theme.button)
+                .foreground(theme.danger)
+                .hover(theme.button_hover)
+                .active(theme.button_active),
+        )
+        // The toolkit thins a colour of our own at rest, so the ground is given again.
+        .bg(theme.button)
+}
+
+/// The card's **Stop** for a session that works: solid red with white words.
+pub fn stop_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+    let ground = tokens(cx).chat.stop_background;
+    let ink = cx.theme().primary_foreground;
+    card_button(id, label, None, cx)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(ground)
+                .foreground(ink)
+                .hover(ground.blend(ink.alpha(0.1)))
+                .active(ground.blend(ink.alpha(0.18))),
+        )
+        .bg(ground)
+}
+
 #[cfg(test)]
 #[path = "cockpit_tests.rs"]
 mod tests;

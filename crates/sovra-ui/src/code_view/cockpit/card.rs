@@ -7,14 +7,15 @@
 //! session that waits is already in front.
 
 use super::*;
-use crate::code_view::agents::caption;
-use crate::code_view::waiting::{MORE, more_below, note, scroll_by};
+use crate::code_view::waiting::{MORE, more_below, scroll_by};
 use gpui_kit::component::button::ButtonVariants;
+use gpui_kit::{HighlightStyle, StyledText};
 use sovra_core::code::CodeAnswer;
-use sovra_core::code::plain;
+use sovra_core::code::{engine, plain};
 
-/// Said on the card of a session that does nothing.
-const IDLE: &str = "Send it a message to give it something to do.";
+/// The longest request that stands as one chip beside the card's label. A
+/// longer one, or one of several lines, is read in a room of its own under it.
+const INLINE_REQUEST_CHARS: usize = 80;
 /// Added to what a group of answers is called while a press would not count.
 const NOT_YET: &str = "ready in a moment";
 /// Said once everything it asked was answered from here.
@@ -24,8 +25,17 @@ const SENT: &str = "Your answer was sent. It carries on from here.";
 pub(super) struct Parts {
     /// The state in a word or two, in the state's colour: "Wants to run".
     pub(super) label: &'static str,
-    /// Beside the label: what it is about, in a line.
+    /// Beside the label: what it is about, in a line. Always what is read aloud.
     pub(super) about: String,
+    /// The line stands out: what is asked, what went wrong, what was finished.
+    /// One that only reports (working, idle, sent) does not.
+    pub(super) strong: bool,
+    /// What is drawn for `about` when the drawn words are in two weights: the
+    /// part that stands out, then the quieter rest ("1 file changed", "· not
+    /// yet saved").
+    pub(super) drawn: Option<(String, String)>,
+    /// Drawn in place of `about`: the request itself as one chip.
+    pub(super) chip: Option<AnyElement>,
     /// A control on the same line (**Stop**).
     pub(super) beside: Option<AnyElement>,
     /// Under that line: the request, the reason, what it said.
@@ -37,16 +47,37 @@ pub(super) struct Parts {
 }
 
 impl Parts {
+    /// A card whose line stands out.
+    pub(super) fn strong(label: &'static str, about: impl Into<String>) -> Self {
+        Self {
+            strong: true,
+            ..Self::new(label, about)
+        }
+    }
+
     pub(super) fn new(label: &'static str, about: impl Into<String>) -> Self {
         Self {
             label,
             about: about.into(),
+            strong: false,
+            drawn: None,
+            chip: None,
             beside: None,
             body: Vec::new(),
             field: None,
             actions: Vec::new(),
         }
     }
+}
+
+/// How one answer of an approval is drawn.
+#[derive(Clone, Copy)]
+enum Look {
+    /// The one to press: filled.
+    Primary,
+    Plain,
+    /// No: the plain ground with its words in the danger colour.
+    Danger,
 }
 
 /// What a group of answers is called, with "ready in a moment" while a press
@@ -57,6 +88,28 @@ pub(super) fn not_yet(name: impl Into<String>, dim: Option<f32>) -> String {
         Some(_) => format!("{name}, {NOT_YET}"),
         None => name,
     }
+}
+
+/// A sentence of the card under its first line: why Sovra asks, what happens
+/// next, what could not be done. More can be added to it, such as a colour.
+pub(super) fn sentence(
+    id: impl Into<SharedString>,
+    words: impl Into<SharedString>,
+    role: Role,
+    cx: &App,
+) -> design::Piece {
+    let words = words.into();
+    div()
+        .id(id.into())
+        .test_support()
+        .role(role)
+        .aria_label(words.clone())
+        .w_full()
+        .min_w_0()
+        .whitespace_normal()
+        .sovra_text(TextRole::Note, cx)
+        .text_color(design::tokens(cx).text_secondary)
+        .child(words)
 }
 
 /// "1 more request from this session after this one".
@@ -111,7 +164,18 @@ impl CodeView {
             Card::Working { doing } => Self::cockpit_working(front, doing, dim, cx),
             Card::Idle { doing } => {
                 let mut parts = Parts::new("Idle", doing.clone());
-                parts.body.push(caption(IDLE, cx).into_any_element());
+                let helper = front.seat.engine.as_deref().map_or(BUILT_IN_NAME, |id| {
+                    engine::engine(id).map_or(id, |known| known.name)
+                });
+                parts.body.push(
+                    sentence(
+                        "code-cockpit-idle-note",
+                        rules::idle_note(helper, &front.focus.place.name),
+                        Role::Note,
+                        cx,
+                    )
+                    .into_any_element(),
+                );
                 parts
             }
             Card::Sending { label } => {
@@ -127,42 +191,68 @@ impl CodeView {
             }
             Card::Sent => Parts::new("Sent", SENT),
         };
-        let colour = tone(front.seat.need, front.seat.state, cx);
+        // The state's three colours: its strong one down the card's side, its
+        // ink for the label. Its word says the state; colour is not the only sign.
+        let tones = design::Standing::of(front.seat.need, front.seat.state).tone(cx);
         let says = format!("{} {}: {}", front.name, parts.label, parts.about);
+        let about = if let Some(chip) = parts.chip {
+            chip
+        } else {
+            let words: AnyElement = match parts.drawn {
+                Some((strong, quiet)) if !quiet.is_empty() => {
+                    let rest = HighlightStyle {
+                        color: Some(t.text_secondary),
+                        font_weight: Some(gpui_kit::FontWeight::NORMAL),
+                        ..HighlightStyle::default()
+                    };
+                    let from = strong.len();
+                    let whole = format!("{strong} {quiet}");
+                    let to = whole.len();
+                    StyledText::new(whole)
+                        .with_highlights([(from..to, rest)])
+                        .into_any_element()
+                }
+                Some((strong, _)) => strong.into_any_element(),
+                None => parts.about.clone().into_any_element(),
+            };
+            div()
+                .id("code-cockpit-card-about")
+                .test_support()
+                .aria_label(parts.about)
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal()
+                .when(parts.strong, |about| {
+                    about.font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                })
+                .child(words)
+                .into_any_element()
+        };
         let first = h_flex()
             .w_full()
             .min_w_0()
             .flex_wrap()
             .items_center()
-            .gap_x(t.space.small)
-            .gap_y(t.space.hair)
+            .gap_x(t.cockpit.gap)
+            .gap_y(t.space.compact)
+            .sovra_text(TextRole::Body, cx)
             .child(
                 div()
                     .id("code-cockpit-card-label")
                     .test_support()
                     .aria_label(parts.label)
                     .flex_shrink_0()
-                    .sovra_text(TextRole::Caption, cx)
+                    .sovra_text(TextRole::Small, cx)
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(colour)
+                    .text_color(tones.ink)
                     .child(parts.label),
             )
-            .child(
-                div()
-                    .id("code-cockpit-card-about")
-                    .test_support()
-                    .aria_label(parts.about.clone())
-                    .flex_1()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Item, cx)
-                    .child(parts.about),
-            )
+            .child(about)
             .children(parts.beside);
         let words = v_flex()
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
+            .gap(t.cockpit.card_gap)
             .child(first)
             .children(parts.body);
         // In a narrow page each answer has the page's width: four of them in a
@@ -195,37 +285,44 @@ impl CodeView {
         // card takes no letters at all.
         let letters = !matches!(&front.card, Card::Ask { simple: false, .. });
         let keyed = |group: gpui_kit::Div, cx: &mut Context<Self>| {
-            self.cockpit_keyed(group.w_full().min_w_0().gap(t.space.small), letters, cx)
+            self.cockpit_keyed(
+                group.w_full().min_w_0().gap(t.cockpit.card_gap),
+                letters,
+                cx,
+            )
         };
         let inside = match parts.field {
             None => keyed(v_flex(), cx).child(words).children(actions),
             Some(field) => v_flex()
                 .w_full()
                 .min_w_0()
-                .gap(t.space.small)
+                .gap(t.cockpit.card_gap)
                 .child(words)
                 .child(field)
                 .child(keyed(v_flex(), cx).children(actions)),
         };
-        h_flex()
+        // A flat lifted surface with no outline. The state's colour is the
+        // card's own start edge and follows its corners.
+        let (edge, near, far) = (t.cockpit.edge, t.space.medium, t.cockpit.card_pad_end);
+        div()
             .id("code-cockpit-card")
             .test_support()
             .role(Role::Group)
             .aria_label(says)
             .w_full()
             .min_w_0()
-            .items_stretch()
-            .gap(t.space.small)
-            .p(t.space.small)
-            .sovra_surface(Surface::Subtle, cx)
-            .child(
-                // The state's colour down the card's side, as on its seat.
-                div()
-                    .flex_shrink_0()
-                    .w(t.space.hair)
-                    .rounded(t.radius.pill)
-                    .bg(colour),
-            )
+            .rounded(t.radius.input)
+            .bg(t.matte)
+            .text_color(cx.theme().foreground)
+            .border_color(tone(front.seat.need, front.seat.state, cx))
+            .py(t.cockpit.inset)
+            .map(|card| {
+                if design::is_rtl(cx) {
+                    card.border_r(edge).pr(near).pl(far)
+                } else {
+                    card.border_l(edge).pl(near).pr(far)
+                }
+            })
             .child(inside)
             .into_any_element()
     }
@@ -246,11 +343,12 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Parts {
+        let t = design::tokens(cx);
         let changes = matches!(
             &front.ask,
             Some(AgentAsk::Step { changes, .. }) if !changes.is_empty()
         );
-        let mut parts = Parts::new(
+        let mut parts = Parts::strong(
             if changes {
                 "Wants to change"
             } else {
@@ -258,26 +356,71 @@ impl CodeView {
             },
             headline,
         );
-        if let Some(ask) = &front.ask {
+        // A short request of one line is the chip beside the label and is said
+        // once. Anything longer keeps the sentence and its room to be read in.
+        let inline = front
+            .ask
+            .as_ref()
+            .and_then(AgentAsk::brief)
+            .filter(|whole| {
+                !whole.trim().contains('\n') && whole.chars().count() <= INLINE_REQUEST_CHARS
+            });
+        if let Some(whole) = inline {
+            parts.chip = Some(
+                div()
+                    .id("code-cockpit-request")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(whole.clone())
+                    .min_w_0()
+                    .max_w_full()
+                    .px(t.space.small)
+                    .py(t.space.hair)
+                    .rounded(t.cockpit.chip_radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(t.code_background)
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Detail, cx)
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .child(whole.trim().to_owned())
+                    .into_any_element(),
+            );
+        } else if let Some(ask) = &front.ask {
             parts
                 .body
                 .extend(self.cockpit_request(front, ask, window, cx));
         }
-        parts
-            .body
-            .extend(why.map(|why| note("code-cockpit-why".to_owned(), why.to_owned(), cx)));
-        parts.body.extend(more_after_words(more_after).map(|words| {
-            caption(words.clone(), cx)
-                .id("code-cockpit-more-after")
-                .test_support()
-                .role(Role::Note)
-                .aria_label(words)
-                .into_any_element()
+        parts.body.extend(why.map(|why| {
+            sentence("code-cockpit-why", why.to_owned(), Role::Note, cx).into_any_element()
         }));
-        let answer = |id: &'static str, choice: plain::Choice, answer: CodeAnswer| {
+        parts.body.extend(more_after_words(more_after).map(|words| {
+            sentence("code-cockpit-more-after", words, Role::Note, cx).into_any_element()
+        }));
+        let answer = |id: &'static str,
+                      choice: plain::Choice,
+                      answer: CodeAnswer,
+                      key: Option<&'static str>,
+                      look: Look| {
             let (session_id, call_id, name) =
                 (front.id.clone(), call_id.to_owned(), front.name.clone());
-            design::button(id, choice.label, cx)
+            let button = match look {
+                Look::Primary => design::card_button(
+                    id,
+                    choice.label,
+                    key.map(|key| (key, design::KeyOn::Primary)),
+                    cx,
+                )
+                .primary(),
+                Look::Plain => design::card_button(
+                    id,
+                    choice.label,
+                    key.map(|key| (key, design::KeyOn::Button)),
+                    cx,
+                ),
+                Look::Danger => design::danger_words_button(id, choice.label, key, cx),
+            };
+            button
                 .tooltip(choice.explains)
                 .accessibility_label(format!("{}: {headline}", choice.label))
                 .on_click(cx.listener(move |view, _, window, cx| {
@@ -300,10 +443,32 @@ impl CodeView {
                     );
                 }))
         };
+        let allow = answer(
+            "code-cockpit-allow",
+            plain::ALLOW_ONCE,
+            CodeAnswer::Allow,
+            Some("A"),
+            Look::Primary,
+        );
+        // What "always" covers is the program's to say, so no scope is named
+        // here: the button's own explanation says what it does.
+        let always = answer(
+            "code-cockpit-always",
+            plain::ALWAYS_ALLOW,
+            CodeAnswer::AllowAlways,
+            None,
+            Look::Plain,
+        );
+        let deny = answer(
+            "code-cockpit-deny",
+            plain::DENY,
+            CodeAnswer::Decline,
+            Some("D"),
+            Look::Danger,
+        );
         let instead = {
             let call_id = call_id.to_owned();
-            design::button("code-cockpit-instead", plain::INSTEAD.label, cx)
-                .ghost()
+            design::card_button("code-cockpit-instead", plain::INSTEAD.label, None, cx)
                 .tooltip(format!(
                     "{} The box below is ready for your words.",
                     plain::INSTEAD.explains
@@ -319,21 +484,12 @@ impl CodeView {
                 }))
         };
         parts.actions = vec![
-            answer("code-cockpit-allow", plain::ALLOW_ONCE, CodeAnswer::Allow)
-                .primary()
-                .into_any_element(),
-            answer(
-                "code-cockpit-always",
-                plain::ALWAYS_ALLOW,
-                CodeAnswer::AllowAlways,
-            )
-            .into_any_element(),
+            allow.into_any_element(),
+            always.into_any_element(),
             instead.into_any_element(),
             // No stands apart from the three ways to go on.
             div().flex_1().into_any_element(),
-            answer("code-cockpit-deny", plain::DENY, CodeAnswer::Decline)
-                .danger()
-                .into_any_element(),
+            deny.into_any_element(),
         ];
         parts
     }
@@ -358,14 +514,15 @@ impl CodeView {
         let whole = ask.whole();
         let (changes, rest) = self.waiting_change(&front.row, ask, cx).unzip();
         let inside = div()
-            .rounded(t.radius.small)
+            .rounded(t.cockpit.chip_radius)
             .border_1()
-            .border_color(t.material_border)
+            .border_color(cx.theme().border)
             .bg(t.code_background)
-            .p(t.space.compact)
+            .px(t.space.small)
+            .py(t.space.compact)
             .whitespace_normal()
+            .sovra_text(TextRole::Small, cx)
             .font_family(cx.theme().mono_font_family.clone())
-            .sovra_text(TextRole::Caption, cx)
             .child(whole.clone())
             .children(changes);
         let (request, more) = self.cockpit_room(
@@ -457,7 +614,8 @@ impl CodeView {
                 .on_action(cx.listener(move |view, _: &PanePageUp, _, cx| page_up(view, cx)))
                 .on_action(cx.listener(move |view, _: &PanePageDown, _, cx| page_down(view, cx)));
         }
-        let more = more_below(&scroll, line).then(|| note(ids.1.to_owned(), MORE.to_owned(), cx));
+        let more = more_below(&scroll, line)
+            .then(|| sentence(ids.1, MORE, Role::Note, cx).into_any_element());
         (shown.into_any_element(), more)
     }
 }

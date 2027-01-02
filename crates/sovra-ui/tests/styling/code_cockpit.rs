@@ -7,6 +7,10 @@ use super::*;
 #[path = "code_cockpit_card.rs"]
 mod card;
 
+/// The band and the card as the chosen drawing has them.
+#[path = "code_cockpit_focus_card.rs"]
+mod focus_card;
+
 /// The rail, the conversation, the held answer's line and the calm screen.
 #[path = "code_cockpit_below.rs"]
 mod below;
@@ -19,6 +23,10 @@ mod sizes;
 /// A phone's Open while the computer shows the Cockpit.
 #[path = "code_cockpit_phone.rs"]
 mod phone;
+
+/// The title row and the presence bar as the chosen drawing has them.
+#[path = "code_cockpit_title_presence.rs"]
+mod title_presence;
 
 /// The message box as one pill, the start pill and the page's one column.
 #[path = "code_cockpit_box_frame.rs"]

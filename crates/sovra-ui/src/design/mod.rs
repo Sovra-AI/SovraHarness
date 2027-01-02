@@ -34,6 +34,7 @@ pub use cockpit::{
     message_chip, message_pill, program_tone, round_fill_button, send_button, state_mark,
     status_line, tone_pill, tone_pill_button,
 };
+pub use cockpit::{card_button, danger_words_button, stop_button};
 pub(crate) use logo::logo;
 pub use paragraph::paragraph;
 pub use popup::{PopupSide, Spot, popup};

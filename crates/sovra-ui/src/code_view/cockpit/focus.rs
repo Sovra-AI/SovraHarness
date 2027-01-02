@@ -43,36 +43,53 @@ impl CodeView {
             .min_w_0()
             .flex_wrap()
             .items_center()
-            .gap_x(t.space.small)
-            .gap_y(t.space.hair)
+            .gap_x(t.cockpit.gap)
+            .gap_y(t.space.compact)
             .child(
-                div()
+                // The name stands out; what it runs on is said quieter after it.
+                h_flex()
                     .id("code-cockpit-who")
                     .test_support()
                     .role(Role::Heading)
                     .aria_label(focus.who.clone())
                     .min_w_0()
-                    .truncate()
+                    .max_w_full()
+                    .overflow_hidden()
                     .sovra_text(TextRole::Title, cx)
-                    .child(focus.who.clone()),
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .max_w_full()
+                            .truncate()
+                            .child(focus.name.clone()),
+                    )
+                    .children(focus.model.clone().map(|model| {
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(t.text_secondary)
+                            .child(format!(" · {model}"))
+                    })),
             )
             .child(Self::cockpit_pill(front, cx))
             .child(Self::cockpit_place(focus, cx));
         let goal = focus.goal.text().unwrap_or(NO_GOAL).to_owned();
-        let mut words = v_flex()
-            .w_full()
-            .min_w_0()
-            .gap(t.space.hair)
-            .child(Self::cockpit_fact(
-                "code-cockpit-goal",
-                "Goal",
-                &goal,
-                matches!(focus.goal, GoalLine::None),
-                // One line while the band is at rest. A longer goal is read whole
-                // with the other ways on open (More), and under the pointer.
-                (!more_open).then_some(1),
-                cx,
-            ));
+        let mut words =
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.cockpit.fact_gap)
+                .child(Self::cockpit_fact(
+                    "code-cockpit-goal",
+                    "Goal",
+                    &goal,
+                    matches!(focus.goal, GoalLine::None),
+                    // One line while the band is at rest. A longer goal is read whole
+                    // with the other ways on open (More), and under the pointer.
+                    (!more_open).then_some(1),
+                    cx,
+                ));
         // A narrow page keeps the goal and folds the line under it away with
         // the other ways on.
         if let Some((whose, said)) = context_line(&focus.context).filter(|_| !compact || more_open)
@@ -89,7 +106,7 @@ impl CodeView {
         let main = v_flex()
             .flex_1()
             .min_w_0()
-            .gap(t.space.compact)
+            .gap(t.space.small)
             .child(first_row)
             .child(words);
         let ring_size = if compact {
@@ -123,7 +140,7 @@ impl CodeView {
                 .w_full()
                 .min_w_0()
                 .items_start()
-                .gap(t.space.medium)
+                .gap(t.cockpit.band_pad)
                 .child(ring())
                 .child(main)
                 .child(turn)
@@ -140,7 +157,7 @@ impl CodeView {
             ))
             .w_full()
             .min_w_0()
-            .gap(t.space.compact)
+            .gap(t.space.small)
             .child(head)
             .children(more_open.then(|| Self::cockpit_ways_on(front, cx)))
             .into_any_element()
@@ -177,10 +194,12 @@ impl CodeView {
             .role(Role::Note)
             .aria_label(says)
             .min_w_0()
+            .max_w_full()
             .items_center()
-            .gap(t.space.hair)
-            .px(t.space.small)
-            .rounded(t.radius.small)
+            .gap(t.cockpit.gap_small)
+            .min_h(t.cockpit.pill_height)
+            .px(t.cockpit.chip_pad)
+            .rounded(t.cockpit.chip_radius)
             .border_1()
             .border_color(cx.theme().border)
             .text_color(t.text_secondary)
@@ -189,7 +208,8 @@ impl CodeView {
                 div()
                     .min_w_0()
                     .truncate()
-                    .sovra_text(TextRole::Caption, cx)
+                    .sovra_text(TextRole::Small, cx)
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(cx.theme().foreground)
                     .child(place.name.clone()),
             )
@@ -197,8 +217,8 @@ impl CodeView {
                 div()
                     .min_w_0()
                     .truncate()
+                    .sovra_text(TextRole::Fine, cx)
                     .font_family(cx.theme().mono_font_family.clone())
-                    .sovra_text(TextRole::Caption, cx)
                     .child(branch)
             }))
             .into_any_element()
@@ -234,7 +254,7 @@ impl CodeView {
             .w_full()
             .min_w_0()
             .items_start()
-            .gap(t.space.small)
+            .gap(t.cockpit.gap)
             .child(
                 div()
                     .w(t.cockpit.label_width)
@@ -244,14 +264,23 @@ impl CodeView {
                     .child(name),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .when_some(lines, gpui_kit::Styled::line_clamp)
-                    .sovra_text(TextRole::Detail, cx)
-                    .when(dim, |words| words.text_color(t.text_secondary))
-                    .child(shown),
+                // The words end in an ellipsis inside their column, never cut
+                // through a letter at the pane's edge.
+                div().flex_1().min_w_0().overflow_hidden().child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .sovra_text(TextRole::Detail, cx)
+                        .when(dim, |words| words.text_color(t.text_secondary))
+                        .map(|words| match lines {
+                            Some(1) => words.truncate(),
+                            Some(lines) => {
+                                words.whitespace_normal().line_clamp(lines).text_ellipsis()
+                            }
+                            None => words.whitespace_normal(),
+                        })
+                        .child(shown),
+                ),
             )
             .into_any_element()
     }
@@ -308,56 +337,64 @@ impl CodeView {
         };
         let nobody = shown.queue.is_empty();
         let id = front.id.clone();
+        let round = |id: &'static str, icon: IconName, name: &'static str, cx: &App| {
+            design::round_fill_button(id, icon, t.cockpit.turn_button, name, cx)
+        };
         h_flex()
             .flex_shrink_0()
             .max_w_full()
             .flex_wrap()
             .items_center()
-            .gap(t.space.hair)
+            .gap(t.space.snug)
             .child(position)
             .child(
-                design::button("code-cockpit-previous", "", cx)
-                    .ghost()
-                    .small()
-                    .icon(IconName::ChevronLeft)
-                    .accessibility_label("Previous session that needs you")
-                    .tooltip("Previous")
-                    .disabled(nobody)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.cockpit_step(false, window, cx);
-                    })),
+                round(
+                    "code-cockpit-previous",
+                    IconName::ChevronLeft,
+                    "Previous session that needs you",
+                    cx,
+                )
+                .tooltip("Previous (K)")
+                .disabled(nobody)
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.cockpit_step(false, window, cx);
+                })),
             )
             .child(
-                design::button("code-cockpit-next", "", cx)
-                    .ghost()
-                    .small()
-                    .icon(IconName::ChevronRight)
-                    .accessibility_label("Next session that needs you")
-                    .tooltip("Later, show the next one")
-                    .disabled(nobody)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.cockpit_step(true, window, cx);
-                    })),
+                round(
+                    "code-cockpit-next",
+                    IconName::ChevronRight,
+                    "Next session that needs you",
+                    cx,
+                )
+                .tooltip("Later, show the next one (J)")
+                .disabled(nobody)
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.cockpit_step(true, window, cx);
+                })),
             )
             .child(
-                design::button("code-cockpit-more", "", cx)
-                    .ghost()
-                    .small()
-                    .icon(IconName::Ellipsis)
-                    .accessibility_label(if more_open {
+                // Not in the drawing: the only way to the whole goal, the full
+                // conversation and the list of sessions, drawn as one of the set.
+                round(
+                    "code-cockpit-more",
+                    IconName::Ellipsis,
+                    if more_open {
                         "Hide the other ways on"
                     } else {
                         "More: the whole goal, the full conversation, or manage sessions"
-                    })
-                    .tooltip("Read the whole goal, open the full conversation, or manage sessions")
-                    .selected(more_open)
-                    .toggled(more_open)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if view.cockpit.more.take().is_none() {
-                            view.cockpit.more = Some(id.clone());
-                        }
-                        cx.notify();
-                    })),
+                    },
+                    cx,
+                )
+                .tooltip("Read the whole goal, open the full conversation, or manage sessions")
+                .selected(more_open)
+                .toggled(more_open)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if view.cockpit.more.take().is_none() {
+                        view.cockpit.more = Some(id.clone());
+                    }
+                    cx.notify();
+                })),
             )
             .into_any_element()
     }
@@ -384,7 +421,6 @@ impl CodeView {
             .child(
                 design::button("code-cockpit-manage", "Manage sessions", cx)
                     .small()
-                    .ghost()
                     .icon(IconName::LayoutGrid)
                     .tooltip("Open Sessions: rename, archive and start sessions")
                     .on_click(cx.listener(|view, _, _, cx| view.show_agents(cx))),
