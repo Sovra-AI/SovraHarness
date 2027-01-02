@@ -5,3 +5,6 @@
   project** make the same check, also of the steps a session saved on the way, and
   ask you before such a file goes in. The guide says
   [what the check does not see](docs/coding-agents.md#what-the-password-check-does-not-see).
+- **Only you at the computer can let such a file in.** A phone that controls the window
+  could press **Bring in anyway**, include the file in a starting point or save one. It
+  is now told to finish on the computer, where the question stays open.

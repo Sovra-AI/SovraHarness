@@ -26,7 +26,7 @@ pub struct CodeSkill {
     pub name: String,
     pub description: Option<String>,
     /// `Some(false)` keeps it from the model: it loads only in a request in which the
-    /// developer names it (see [`for_this_request`]).
+    /// developer names it themselves (see [`for_this_request`]).
     pub autoinvoke: Option<bool>,
     /// The skill file's absolute path.
     pub path: String,
@@ -83,6 +83,15 @@ pub fn autoinvoke(
                 .and_then(flag)
                 .and_then(|disabled| disabled.then_some(false))
         })
+}
+
+/// Whether the person switched the skill off on Sovra's Skills page
+/// (`metadata["sovra-enabled"]`): then nothing uses it, not even they by its name.
+pub fn switched_off(metadata: Option<&Value>) -> bool {
+    metadata
+        .and_then(|metadata| metadata.get("sovra-enabled"))
+        .and_then(flag)
+        == Some(false)
 }
 
 /// The folders searched for skills, in load order (a later skill replaces an
@@ -225,10 +234,55 @@ pub fn model_output(skill: &CodeSkill, files: &[String]) -> String {
     lines.join("\n")
 }
 
-/// Skills the developer named with `@skill-id` in a prompt, in order, each once.
-pub fn mentioned<'a>(prompt: &str, skills: &'a [CodeSkill]) -> Vec<&'a CodeSkill> {
+/// Whether a skill is only used in a request in which the developer names it: it is
+/// kept for them, or nothing says what it is for.
+fn only_when_named(skill: &CodeSkill) -> bool {
+    skill.autoinvoke == Some(false) || skill.description.is_none()
+}
+
+/// The skills a request starts with `@skill-id`, in order, each once. `typed` is what
+/// the developer typed of it: the rest of `prompt` may be another agent's message, a
+/// command file or Sovra's own words, and none of those starts a skill that is only
+/// used when the developer names it.
+pub fn mentioned<'a>(prompt: &str, typed: &str, skills: &'a [CodeSkill]) -> Vec<&'a CodeSkill> {
+    let by_developer = named_by_developer(typed, skills);
+    named_in(prompt, skills)
+        .into_iter()
+        .filter(|skill| {
+            !only_when_named(skill) || by_developer.iter().any(|named| named.id == skill.id)
+        })
+        .collect()
+}
+
+/// The skills named in what the developer typed. A line that starts with `>` quotes
+/// somebody else, such as the web pages in a request prepared in Chat.
+fn named_by_developer<'a>(typed: &str, skills: &'a [CodeSkill]) -> Vec<&'a CodeSkill> {
+    let own: Vec<&str> = typed
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('>'))
+        .collect();
+    named_in(&own.join("\n"), skills)
+}
+
+/// The skills that are only used when the developer names them, and that `typed` names:
+/// kept with a request, so it still has them after a restart.
+pub fn named_to_keep(typed: &str, skills: &[CodeSkill]) -> Vec<String> {
+    named_by_developer(typed, skills)
+        .into_iter()
+        .filter(|skill| only_when_named(skill))
+        .map(|skill| skill.id.clone())
+        .collect()
+}
+
+/// The words that name `ids` again, for a request that goes on after a restart.
+pub fn naming(ids: &[String]) -> String {
+    let words: Vec<String> = ids.iter().map(|id| format!("@{id}")).collect();
+    words.join(" ")
+}
+
+fn named_in<'a>(words: &str, skills: &'a [CodeSkill]) -> Vec<&'a CodeSkill> {
     let mut found: Vec<&CodeSkill> = Vec::new();
-    for word in prompt.split_whitespace() {
+    for word in words.split_whitespace() {
         let Some(id) = word.strip_prefix('@') else {
             continue;
         };
@@ -243,18 +297,13 @@ pub fn mentioned<'a>(prompt: &str, skills: &'a [CodeSkill]) -> Vec<&'a CodeSkill
 }
 
 /// The skills the model may load during one request: all but those that are only used
-/// when named (opted out, or without a description), unless the request names them.
-pub fn for_this_request(found: Vec<CodeSkill>, prompt: &str) -> Vec<CodeSkill> {
-    let named: Vec<String> = mentioned(prompt, &found)
-        .into_iter()
-        .map(|skill| skill.id.clone())
-        .collect();
+/// when named (opted out, or without a description), unless the developer names them in
+/// what they typed of it.
+pub fn for_this_request(found: Vec<CodeSkill>, typed: &str) -> Vec<CodeSkill> {
+    let named = named_to_keep(typed, &found);
     found
         .into_iter()
-        .filter(|skill| {
-            (skill.autoinvoke != Some(false) && skill.description.is_some())
-                || named.contains(&skill.id)
-        })
+        .filter(|skill| !only_when_named(skill) || named.contains(&skill.id))
         .collect()
 }
 

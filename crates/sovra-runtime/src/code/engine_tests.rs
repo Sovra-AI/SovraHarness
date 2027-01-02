@@ -392,6 +392,7 @@ async fn an_allowed_step_is_noted_as_running_before_the_engine_hears_of_it() {
         serial: &serial,
         request: "Publish it",
         shown: None,
+        named: &[],
         notices: &[],
         history: History::WithEngine,
         automatic: false,

@@ -616,7 +616,15 @@ fn render_places(
         let callout = selected_pin
             .and_then(|idx| places.get(idx).map(|place| (idx, place)))
             .map(|(idx, place)| {
-                let ask_name = place.name.clone();
+                // The AI named the place, and this is sent as the person's message. A name
+                // such as `/pay-bills` must neither start a skill nor count as theirs.
+                let name: Vec<&str> = place
+                    .name
+                    .split('/')
+                    .map(str::trim)
+                    .filter(|part| !part.is_empty())
+                    .collect();
+                let question = format!("Tell me about {}", name.join(" / "));
                 let open_maps_url = place
                     .coordinates()
                     .map(|(lat, lon)| sovra_core::map::osm_place_url(lat, lon, 16));
@@ -628,7 +636,7 @@ fn render_places(
                     )
                     .small()
                     .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.send_prompt_text(&ask_name, window, cx);
+                        shell.send_prompt_text(&question, window, cx);
                     })),
                 );
                 if let Some(url) = open_maps_url {

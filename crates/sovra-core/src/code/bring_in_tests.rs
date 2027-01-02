@@ -405,3 +405,48 @@ fn confirmation_names_the_destination_without_promising_an_exact_list() {
     let done = brought_in("Add a map", "/projects/garden");
     assert!(done.contains("garden") && done.contains("Add a map"));
 }
+
+#[test]
+fn a_possible_password_and_a_first_saved_state_need_a_yes_at_the_computer() {
+    use crate::code::starting_point::Agreed;
+    use crate::code::{AgentStart, PermissionMode};
+    let bring = |include: &[&str]| CodeCommand::BringIn {
+        session_id: "a".into(),
+        include: include.iter().map(|file| (*file).into()).collect(),
+    };
+    let save = |secret: &[&str]| CodeCommand::SaveProjectChanges {
+        session_id: "a".into(),
+        files: vec!["config.js".into()],
+        secret: secret.iter().map(|file| (*file).into()).collect(),
+    };
+    let start = |starting_point| {
+        CodeCommand::StartAgent(AgentStart {
+            name: None,
+            create_folder: false,
+            feature: None,
+            folder: "/p".into(),
+            prompt: "Add a map".into(),
+            engine: None,
+            mode: PermissionMode::Manual,
+            own_copy: true,
+            starting_point,
+        })
+    };
+    for command in [
+        bring(&["config.js"]),
+        save(&["config.js"]),
+        start(StartingPoint::Save(Agreed::default())),
+    ] {
+        let why = only_at_the_computer(&command).expect("not from a phone");
+        assert!(why.contains("on the computer"), "{why}");
+        plain(why);
+    }
+    for command in [
+        bring(&[]),
+        save(&[]),
+        start(StartingPoint::Ask),
+        start(StartingPoint::Never),
+    ] {
+        assert_eq!(only_at_the_computer(&command), None, "{command:?}");
+    }
+}

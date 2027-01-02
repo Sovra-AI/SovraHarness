@@ -561,7 +561,10 @@ and refused outcomes; an ambiguous lost send is not blindly repeated.
 
 A trusted recipient can receive a limited number of sends per turn without
 review; UI-prepared drafts still require review. Confirmed scheduled jobs also
-send without a new review at execution time. Thus “every message requires a
+send without a new review at execution time. The AI cannot
+write a task that names a skill its person keeps for themselves, nor run or resume one that
+begins with it, unless the person named that skill in the message being answered. Tasks that
+come due are not asked again. Thus “every message requires a
 fresh confirmation” would be inaccurate. Trusting a chat and scheduling a send
 are security-relevant grants, especially when external message text enters
 model context. The recipient's service and devices also hold their own copies;
@@ -1043,7 +1046,9 @@ name shows exactly as it would be saved; the computer refuses any other list, so
 never saves more than the window would. **Save these changes** and **Bring into project** also
 look for passwords and keys that the project's history does not hold yet, in exactly what is
 about to be saved, including the steps an agent saved in its own copy. Such files are named and
-go in only after a separate yes at the computer; a paired phone cannot give it. What a person
+go in only after a separate yes at the computer; a paired phone cannot give it. A phone that controls
+the window is refused the offer, the yes and the tick boxes, and is told to finish at the
+computer. What a person
 saves with **Save a checkpoint…** or in a terminal is not checked. It is
 refused while an agent works in the project folder itself, or when the unsaved files
 are no longer the ones shown. **Ask this session to fit its work to the project** and **Update this copy
@@ -1058,7 +1063,7 @@ it, so what a person staged in a step of their own stays.
 To make copies of a folder that has no saved history, Sovra can save a starting
 point of it: it runs `git init` there when needed and saves the folder's files as one
 local state. It does this only after the person at the computer agreed to a question
-that names the number of files, never for a request from a phone, never for a folder
+that names the number of files, never for a request from a phone, nor by a phone that controls the window, never for a folder
 that is part of another project with nothing saved or that holds other projects with
 their own history, never for the home folder, a folder above it, a general folder
 directly inside it (Desktop, Documents, Downloads and the like, matched by English
