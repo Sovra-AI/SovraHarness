@@ -157,13 +157,23 @@ ticked detail containing recognizable keys, private keys, JWTs, or high-entropy 
 assignments when `redact_secrets` is enabled (the default, including for older saved records).
 An `allowed_topics` list from an older record still applies as a further limit. Ticks are kept
 in the group record on this computer, encrypted when local encryption is on, and are never sent
-to another computer. The owner's log of questions (up to 30 recent asks) is kept across
+to another computer. A paired phone that controls the window cannot change a tick. The owner's log of questions (up to 30 recent asks) is kept across
 restarts.
 
-A chat uses what one group shares at most, and its question goes to that group's computers at
-most. An ordinary chat is **Just me**: nothing a group shares reaches the AI and no group is
-asked. The person chooses one group for a chat, or the chat follows the one group its project is
-shared with. When that is not certain, no group is used. The group's computers are asked only
+A chat uses one group at most, and its question goes to that group's computers at most. An
+ordinary chat is **Just me**: no group's notes reach the AI and no group is asked. The person
+chooses one group for a chat, or the chat follows the one group its project is shared with. When
+that is not certain, no group is used. A project is for one group at most: before a chat in it
+reads a group's notes, Sovra saves that the project is that group's, and reads none if that
+cannot be saved or another group was first. In a project that is shared live, a chat reads only
+the notes that everyone it is shared with can see. A **Just me** chat in such a project still
+reads the project itself, which can hold what the group wrote, and its answers count as that
+group's. Answers, documents, screens, scheduled tasks, workflows and coding sessions that the AI
+writes for a group keep a mark with that group, on this computer only. The AI's look-ups leave
+marked work out of every other chat and say that something was left out, without its title or
+the group's name. The person still sees and opens all of it. Work saved before this was added
+has no mark. A coding session is given the notes of one group at most, also after a restart.
+The group's computers are asked only
 while **Ask this group from my chats** is on for it. Other people who write on a messaging
 service get nothing from any group. The check behind "Family has something about this" reads
 only what is already on this computer, and neither the match nor the group's name goes to the
@@ -564,9 +574,10 @@ local paths, coding links, and remembered details. Sovra rechecks membership,
 causal authority (`membership_heads`), permission, recipient, and previous
 version under the group write lock. Borrowed AI turns (`AdkHarness::through_group`)
 disable tools and exclude `about_you`, personal memories, indexed files, and
-other groups' notes from requests sent to lending peers. A chat that uses a group is handed only to that
-group's computers. A **Just me** chat is handed over only when borrowing is on in exactly one
-group; with several, Sovra asks which group the chat is for.
+other groups' notes from requests sent to lending peers. A chat that uses a group is handed only to that group's computers, also when its message comes
+from a paired phone. A **Just me** chat is handed over only when borrowing is on in exactly one
+group; with several, Sovra asks which group the chat is for. Chats in a project, scheduled tasks
+and messages from other people are handed to nobody.
 
 ### Workflows
 
