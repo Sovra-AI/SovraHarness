@@ -49,6 +49,11 @@ struct Stamp {
     tails: usize,
     /// How the sessions are named.
     seats: u64,
+    /// The conversation of the session in front, if it has one: it moves the
+    /// rows even where that session is not among the seats.
+    own: Option<u64>,
+    /// The person's clock is known, so a recorded time can be written.
+    clock: bool,
 }
 
 /// One session's conversation as the Cockpit keeps it between frames.
@@ -241,13 +246,19 @@ impl CodeView {
                 .filter(shown)
                 .filter_map(|seat| state.tails.get(&seat.id))
         };
-        let stamp = tail.map(|_| Stamp {
+        let zone = app.local_zone.as_ref();
+        // Made for a session with no conversation of its own too: with every
+        // session shown its rows are the others' lines, and those are not
+        // made again on every frame either.
+        let stamp = Some(Stamp {
             only,
             revisions: moving().fold(0, |sum, tail| sum.wrapping_add(tail.revision())),
             tails: moving().count(),
             seats: named(seats),
+            own: tail.map(LiveTail::revision),
+            clock: zone.is_some(),
         });
-        if talk.stamp == stamp && stamp.is_some() {
+        if talk.stamp == stamp {
             return;
         }
         talk.stamp = stamp;
@@ -263,7 +274,6 @@ impl CodeView {
         let entries: Vec<&TailEntry> = tail
             .map(|tail| tail.entries().collect())
             .unwrap_or_default();
-        let zone = app.local_zone.as_ref();
         let time = |at: Option<Timestamp>| {
             at.zip(zone)
                 .map(|(at, zone)| SharedString::from(rules::clock(at, zone)))
@@ -468,24 +478,33 @@ impl CodeView {
             Row::Line { .. } | Row::Steps { .. } | Row::Above => true,
             Row::Other { .. } | Row::Divider(_) => false,
         });
+        // What is said of the session in front starts where its words do, as
+        // every quiet row of it does.
         if loading && (nothing || problem.is_some()) {
-            body = body.child(
+            body = body.child(Self::cockpit_talk_inset(
                 caption(texts::LOADING, cx)
                     .id("code-cockpit-talk-empty")
                     .test_support()
                     .role(Role::Status)
-                    .aria_label(texts::LOADING),
-            );
+                    .aria_label(texts::LOADING)
+                    .flex_1(),
+                cx,
+            ));
         } else if let Some(problem) = problem {
-            body = body.child(Self::cockpit_talk_problem(front, &problem, cx));
+            body = body.child(Self::cockpit_talk_inset(
+                Self::cockpit_talk_problem(front, &problem, cx),
+                cx,
+            ));
         } else if nothing {
-            body = body.child(
+            body = body.child(Self::cockpit_talk_inset(
                 caption(texts::NOTHING_SAID, cx)
                     .id("code-cockpit-talk-empty")
                     .test_support()
                     .role(Role::Status)
-                    .aria_label(texts::NOTHING_SAID),
-            );
+                    .aria_label(texts::NOTHING_SAID)
+                    .flex_1(),
+                cx,
+            ));
         }
         for row in rows.iter() {
             body = body.child(Self::cockpit_talk_row(front, row, cx));
@@ -547,7 +566,7 @@ impl CodeView {
             .gap(t.space.small)
             .child(head)
             .child(room)
-            .children(shown.next.as_ref().map(|next| Self::cockpit_next(next, cx)))
+            // Who is next leads the row over the message box (`page.rs`).
             .into_any_element()
     }
 
@@ -562,7 +581,7 @@ impl CodeView {
             .test_support()
             .role(Role::Alert)
             .aria_label(format!("{} {problem}", texts::NOT_LOADED))
-            .w_full()
+            .flex_1()
             .min_w_0()
             .items_start()
             .gap(t.space.hair)
@@ -616,3 +635,7 @@ mod tests;
 #[cfg(test)]
 #[path = "talk_look_tests.rs"]
 mod look_tests;
+
+#[cfg(test)]
+#[path = "talk_review_tests.rs"]
+mod review_tests;

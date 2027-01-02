@@ -29,7 +29,9 @@ impl CodeView {
         };
         let choice = |id: &'static str, label: String, says: String, alone: bool| {
             let chosen = alone == only;
-            design::button(id, label, cx)
+            // The words are the drawing's 12 at its plain weight, which a
+            // button's own label is not.
+            design::button(id, "", cx)
                 .small()
                 .ghost()
                 .flex_shrink_0()
@@ -38,9 +40,16 @@ impl CodeView {
                 .px(t.cockpit.gap)
                 .rounded(t.radius.pill)
                 .role(Role::RadioButton)
+                .accessibility_label(label.clone())
                 .selected(chosen)
                 .toggled(chosen)
                 .tooltip(says)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .sovra_text(TextRole::Caption, cx)
+                        .child(label),
+                )
                 .map(|choice| {
                     if chosen {
                         choice
@@ -110,22 +119,28 @@ impl CodeView {
     /// Who is next once the session in front is dealt with, under the rows:
     /// "Next: #2 Codex  Asks to run npm test · waiting 1 min". Pressing it
     /// shows that session, as its seat does.
-    pub(super) fn cockpit_next(next: &rules::NextUp, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::code_view::cockpit) fn cockpit_next(
+        next: &rules::NextUp,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
         let words = next.words();
         let (rules::NextUp::Session { item, .. }, Some(who)) = (next, next.who()) else {
-            return div()
+            // As high as the line that names someone, so nothing under it
+            // moves when the last one who waited is answered.
+            return h_flex()
                 .id("code-cockpit-next-up")
                 .test_support()
                 .role(Role::Note)
                 .aria_label(words.clone())
                 .w_full()
                 .min_w_0()
+                .min_h(t.cockpit.pill_height)
                 .flex_shrink_0()
-                .truncate()
+                .items_center()
                 .sovra_text(TextRole::Small, cx)
                 .text_color(cx.theme().muted_foreground)
-                .child(words)
+                .child(div().min_w_0().truncate().child(words))
                 .into_any_element();
         };
         let Item::Session(id) = item.clone();
@@ -171,7 +186,7 @@ impl CodeView {
 
     /// Starts `content` at the edge a reply's words start at: past the column
     /// the marks stand in.
-    fn cockpit_talk_inset(content: impl IntoElement, cx: &App) -> gpui_kit::Div {
+    pub(super) fn cockpit_talk_inset(content: impl IntoElement, cx: &App) -> gpui_kit::Div {
         let t = design::tokens(cx);
         h_flex()
             .w_full()
