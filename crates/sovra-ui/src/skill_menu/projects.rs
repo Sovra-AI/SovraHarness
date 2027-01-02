@@ -116,7 +116,12 @@ impl Shell {
             self.offer_words(&draft, window, cx);
             return;
         }
+        let from = self.state.mark_of_sent(arguments);
+        let typed = self.is_typed(arguments);
         self.rewrite_words(&draft, window, cx);
+        if !typed {
+            self.put_marked(&draft, from);
+        }
         if draft.starts_with("@ ") {
             self.composer_input.update(cx, |input, cx| {
                 input.set_selected_range(1..1, cx);

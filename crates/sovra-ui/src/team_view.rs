@@ -1290,7 +1290,7 @@ pub(crate) fn composer_team_button(
             shell.project_agents(cx);
             return;
         } else {
-            shell.state.open_distinct_room(TeamRoom::all_helpers());
+            shell.take_the_box_to(TeamRoom::all_helpers(), cx);
             shell.select_tab(sovra_core::NavTab::Chat, cx);
         }
         shell.return_to_message_box(window, cx);

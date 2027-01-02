@@ -298,8 +298,14 @@ impl Shell {
                 .file_drafts
                 .get(session)
                 .is_some_and(|draft| !draft.files.is_empty());
+        // What the box does not hold is Sovra's own example, or was typed on the page.
+        let from = (holds_them.then(|| self.state.mark_of_sent(words))).flatten();
+        let project = self.state.chat_project().map(|project| project.id.clone());
         let left = self.state.session_id.clone();
-        if with_files && !self.start_chat_here(window, cx) {
+        if with_files
+            && !(project.is_none_or(|id| self.may_go_to_project(&id, from, window, cx))
+                && self.start_chat_here(window, cx))
+        {
             // It said why, and the words are still in the message box.
             return;
         }
@@ -313,6 +319,8 @@ impl Shell {
         }
         // Sovra's own helper plans it, also in a chat with other helpers.
         self.state.set_room(sovra_core::teams::TeamRoom::ordinary());
+        // No answer in a new chat says whose words they are.
+        self.state.put_in_the_box(&message, from);
         self.send_prompt_text(&message, window, cx);
         if with_files {
             self.say_taken(NEW_CHAT, cx);

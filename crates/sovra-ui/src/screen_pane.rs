@@ -303,9 +303,8 @@ impl Shell {
             let made_with = (self.screen.open.as_ref())
                 .and_then(|open| self.saved_screen(&open.id))
                 .and_then(|screen| screen.source.from_group());
-            self.state.put_in_the_box(&theirs, made_with);
             // The AI wrote the screen, and so what it says here.
-            self.put_not_typed(vec![theirs]);
+            self.put_marked(&theirs, made_with);
             self.uncover_chat();
         }
         cx.notify();
