@@ -22,6 +22,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
+    shimmer::ShimmerText,
     text::TextViewStyle,
     v_flex,
 };
@@ -628,8 +629,33 @@ pub fn steps_header(
     mark: Option<AnyElement>,
     cx: &App,
 ) -> Button {
+    fold_line(id, open, title.into(), false, tail, mark, cx)
+}
+
+/// The same line while what it folds still goes on: its title shimmers
+/// ("Thinking… 12s"), and stands still where motion is reduced.
+pub fn steps_header_live(
+    id: impl Into<ElementId>,
+    open: bool,
+    title: impl Into<SharedString>,
+    tail: Option<SharedString>,
+    mark: Option<AnyElement>,
+    cx: &App,
+) -> Button {
+    fold_line(id, open, title.into(), true, tail, mark, cx)
+}
+
+/// The line of [`steps_header`] and [`steps_header_live`].
+fn fold_line(
+    id: impl Into<ElementId>,
+    open: bool,
+    title: SharedString,
+    live: bool,
+    tail: Option<SharedString>,
+    mark: Option<AnyElement>,
+    cx: &App,
+) -> Button {
     let t = tokens(cx);
-    let title = title.into();
     let tail = tail.filter(|tail| !tail.is_empty());
     let words = tail
         .as_ref()
@@ -668,7 +694,11 @@ pub fn steps_header(
                         .flex_shrink_0()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(cx.theme().foreground)
-                        .child(title),
+                        .child(if live {
+                            ShimmerText::new(title).into_any_element()
+                        } else {
+                            title.into_any_element()
+                        }),
                 )
                 // Open, the steps themselves say what the last one was.
                 .children(
@@ -819,6 +849,61 @@ pub fn compact_row(
         .pr(t.space.small)
         .rounded(t.radius.small)
         .child(body)
+}
+
+/// The same line about a helper where there is nothing to press (the helpers
+/// of a work log): the 20 mark, its `name` in medium weight, what it does and
+/// `end` (its state) in 11.5. Nothing of it is cut: `text` wraps, and goes
+/// under the name where the pane is narrow or the text large. Give it its
+/// accessible name.
+pub fn compact_line(
+    id: impl Into<ElementId>,
+    mark: impl IntoElement,
+    name: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    end: Option<AnyElement>,
+    cx: &App,
+) -> Piece {
+    let t = tokens(cx);
+    h_flex()
+        .id(id)
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .min_h(t.cockpit.talk_row)
+        .flex_wrap()
+        .items_center()
+        .gap_x(t.space.small)
+        .when(is_rtl(cx), Styled::flex_row_reverse)
+        .sovra_text(TextRole::Small, cx)
+        .text_color(cx.theme().muted_foreground)
+        .child(div().flex_shrink_0().child(mark))
+        .child(
+            div()
+                .flex_shrink(1.)
+                .min_w_0()
+                .max_w_full()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_secondary)
+                .child(name.into()),
+        )
+        .children(end.map(|end| {
+            div()
+                .flex_shrink_0()
+                .sovra_text(TextRole::Fine, cx)
+                .child(end)
+        }))
+        .child(
+            div()
+                .flex_grow_1()
+                .flex_shrink_1()
+                .flex_basis(t.cockpit.calm_name_width)
+                .min_w_0()
+                .max_w_full()
+                .whitespace_normal()
+                .child(text.into()),
+        )
 }
 
 /// A card that asks the person something (the drawing's `.req`, line 194): the

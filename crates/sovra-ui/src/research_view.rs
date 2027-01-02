@@ -28,7 +28,9 @@ use sovra_core::{
 use crate::Shell;
 use crate::agui_widgets::spoken_markdown;
 use crate::chat_view::ChatPresentation;
-use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
+use crate::design::{
+    self, FitsPane as _, RoundMark, SovraStyled as _, Standing, Surface, TextRole,
+};
 
 // Keep the steps within reach without a second scroll area inside chat.
 const LINKS_PER_PAGE: usize = 4;
@@ -379,13 +381,9 @@ pub(crate) fn render(
         .w_full()
         .min_w_0()
         .max_w(t.chat.column_width)
-        .sovra_surface(Surface::Matte, cx)
-        .border_color(if board.phase == ResearchPhase::Reviewing {
-            t.accent.amber.alpha(0.55)
-        } else {
-            t.material_border_strong
-        })
-        .p(t.space.medium)
+        // No frame of its own: the plan stands on the rail a reply's steps
+        // stand on, and only what asks for an answer is boxed.
+        .py(t.space.hair)
         .gap(t.space.small);
 
     // 1. Header row with icon badge, title pill, view toggle, and Done collapse toggle.
@@ -399,16 +397,6 @@ pub(crate) fn render(
         .items_center()
         .gap(t.space.small)
         .child(
-            h_flex()
-                .size(t.layout.compact_control_height)
-                .flex_shrink_0()
-                .items_center()
-                .justify_center()
-                .rounded(t.radius.small)
-                .bg(accent.alpha(0.14))
-                .child(Icon::new(IconName::Search).small().text_color(accent)),
-        )
-        .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
@@ -421,7 +409,8 @@ pub(crate) fn render(
                         .gap(t.space.compact)
                         .child(
                             div()
-                                .sovra_text(TextRole::SectionTitle, cx)
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .text_color(theme.foreground)
                                 .child("Deep research"),
                         )
                         .child(meta_pill(team_badge, theme.primary, cx)),
@@ -432,7 +421,7 @@ pub(crate) fn render(
                         .test_support()
                         .min_w_0()
                         .whitespace_normal()
-                        .sovra_text(TextRole::Body, cx)
+                        .sovra_text(TextRole::Note, cx)
                         .text_color(t.text_secondary)
                         .child(design::paragraph(board.title.clone())),
                 ),
@@ -570,7 +559,7 @@ pub(crate) fn render(
     }
 
     // 7. Live status footer (kept at bottom so chat auto-follow keeps it visible).
-    card.child(
+    let card = card.child(
         h_flex()
             .id(("research-board-status", index))
             .test_support()
@@ -582,20 +571,18 @@ pub(crate) fn render(
             .aria_label(board.status.clone())
             .w_full()
             .min_w_0()
+            .min_h(t.cockpit.pill_height)
             .gap(t.space.small)
-            .pt(t.space.small)
-            .border_t_1()
-            .border_color(t.material_border)
             .items_center()
-            .child(design::status_icon(icon, |i| i.small().text_color(accent)))
+            .child(design::status_icon(icon, |i| i.xsmall().text_color(accent)))
             .child(
                 design::paragraph(board.status.clone())
                     .flex_1()
                     .whitespace_normal()
-                    .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary),
             ),
-    )
+    );
+    crate::work_log::on_rail(vec![card.into_any_element()], cx)
 }
 
 fn render_phase_stepper(
@@ -943,16 +930,6 @@ fn render_plan_blueprint(
         .test_support()
         .w_full()
         .min_w_0()
-        .rounded(t.radius.card)
-        .border_1()
-        .border_color(if reviewing {
-            theme.primary.alpha(0.45)
-        } else {
-            t.material_border
-        })
-        .bg(t.subtle)
-        .p(t.space.small)
-        .gap(t.space.hair)
         .child(
             h_flex()
                 .w_full()
@@ -972,7 +949,7 @@ fn render_plan_blueprint(
                         )
                         .child(
                             div()
-                                .sovra_text(TextRole::Caption, cx)
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .text_color(theme.foreground)
                                 .child(plan_heading),
                         ),
@@ -980,8 +957,8 @@ fn render_plan_blueprint(
                 .when(reviewing, |row| {
                     row.child(
                         div()
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(t.text_secondary)
+                            .sovra_text(TextRole::Fine, cx)
+                            .text_color(theme.muted_foreground)
                             .child("Click any step to turn it on or off"),
                     )
                 }),
@@ -1027,22 +1004,17 @@ fn render_plan_step(
     let skipped = goal.skipped || (reviewing && disabled_in_review);
     let open = page.is_some();
 
-    let (state_text, icon, accent) = if skipped {
-        ("Skipped", IconName::Minus, t.text_secondary)
+    let state_text = if skipped {
+        "Skipped"
     } else if reviewing {
-        ("Planned", IconName::Sparkles, theme.primary)
+        "Planned"
     } else {
         match goal.state {
-            ResearchGoalState::Waiting => ("Waiting", IconName::Clock, t.text_secondary),
-            ResearchGoalState::Working => {
-                if goal.active_site.is_some() {
-                    ("Viewing", IconName::Globe, theme.primary)
-                } else {
-                    ("Working", IconName::Search, theme.primary)
-                }
-            }
-            ResearchGoalState::Done => ("Done", IconName::CircleCheck, theme.success),
-            ResearchGoalState::Failed => ("Incomplete", IconName::CircleAlert, theme.danger),
+            ResearchGoalState::Waiting => "Waiting",
+            ResearchGoalState::Working if goal.active_site.is_some() => "Viewing",
+            ResearchGoalState::Working => "Working",
+            ResearchGoalState::Done => "Done",
+            ResearchGoalState::Failed => "Incomplete",
         }
     };
     let sources = goal
@@ -1074,85 +1046,80 @@ fn render_plan_step(
         text.clone()
     };
 
-    let mut top = h_flex()
-        .w_full()
-        .min_w_0()
-        .flex_wrap()
-        .items_center()
-        .gap(t.space.compact)
-        .child(
-            div()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(if skipped { t.text_secondary } else { accent })
-                .child(format!("Step {} · {pill_label}", n + 1)),
-        );
+    // Who does the step, under its words, where there is something to say.
+    let mut tags: Vec<gpui_kit::AnyElement> = Vec::new();
     if goal.kind == ResearchGoalKind::Deliverable {
-        top = top.child(meta_pill("Synthesis".to_owned(), t.accent.violet, cx));
+        tags.push(meta_pill("Synthesis".to_owned(), t.accent.violet, cx).into_any_element());
     }
     if let Some(helper) = &goal.helper {
-        top = top.child(helper_badge(helper, cx));
+        tags.push(helper_badge(helper, cx).into_any_element());
     }
 
-    let badge = h_flex()
-        .size(t.layout.research_step_badge)
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .rounded(t.radius.pill)
-        .bg(if skipped {
-            t.chrome
-        } else if reviewing {
-            theme.primary.alpha(0.16)
-        } else {
-            accent.alpha(0.14)
-        })
-        .border_1()
-        .border_color(if skipped {
-            t.material_border
-        } else {
-            accent.alpha(0.55)
-        })
-        .child(if reviewing {
-            if skipped {
-                div()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
-                    .child("—")
-                    .into_any_element()
-            } else {
+    // The state is said by the shape of a 16 round mark and by its word.
+    let side = t.layout.badge_size;
+    let badge = if skipped {
+        design::round_mark(RoundMark::Quiet, side, cx).into_any_element()
+    } else if reviewing {
+        h_flex()
+            .size(side)
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .child(
                 Icon::new(IconName::Check)
                     .xsmall()
-                    .text_color(theme.primary)
-                    .into_any_element()
+                    .text_color(theme.primary),
+            )
+            .into_any_element()
+    } else {
+        match goal.state {
+            ResearchGoalState::Waiting => {
+                design::round_mark(RoundMark::Held, side, cx).into_any_element()
             }
-        } else if matches!(goal.state, ResearchGoalState::Waiting) {
-            div()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(format!("{}", n + 1))
-                .into_any_element()
-        } else {
-            Icon::new(icon)
-                .xsmall()
-                .text_color(accent)
-                .into_any_element()
-        });
+            ResearchGoalState::Working => h_flex()
+                .size(side)
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .child(design::state_mark(Standing::Working))
+                .into_any_element(),
+            ResearchGoalState::Done => {
+                design::round_mark(RoundMark::Done, side, cx).into_any_element()
+            }
+            ResearchGoalState::Failed => {
+                design::round_mark(RoundMark::Problem, side, cx).into_any_element()
+            }
+        }
+    };
 
-    let header = v_flex()
-        .flex_1()
+    let words = v_flex()
+        .w_full()
         .min_w_0()
-        .whitespace_normal()
         .gap(t.space.hair)
-        .child(top)
-        .child(
-            design::paragraph(brief)
-                .sovra_text(TextRole::Body, cx)
-                .text_color(if skipped {
-                    t.text_secondary
-                } else {
-                    theme.foreground
-                }),
-        );
+        .child(design::paragraph(brief).text_color(if skipped {
+            t.text_secondary
+        } else {
+            theme.foreground
+        }))
+        .when(!tags.is_empty(), |words| {
+            words.child(
+                h_flex()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.compact)
+                    .children(tags),
+            )
+        });
+    let header = design::step_row(
+        Some(format!("Step {}", n + 1).into()),
+        words,
+        Some(format!("· {pill_label}").into()),
+        !skipped && !reviewing && goal.state == ResearchGoalState::Failed,
+        cx,
+    )
+    .flex_1()
+    .text_left();
 
     let button_id = SharedString::from(format!("research-step-{index}-{n}"));
     let label = format!("Step {} · {pill_label} · {text}", n + 1);
@@ -1164,7 +1131,9 @@ fn render_plan_step(
             .ghost()
             .w_full()
             .h_auto()
-            .py(t.space.compact)
+            .items_start()
+            .px(t.space.compact)
+            .py(t.space.hair)
             .toggled(!skipped)
             .accessibility_label(if skipped {
                 format!("Include {label}")
@@ -1191,22 +1160,23 @@ fn render_plan_step(
             .ghost()
             .w_full()
             .h_auto()
-            .py(t.space.compact)
-            .child(badge)
-            .child(header)
+            .items_start()
+            .px(t.space.compact)
+            .py(t.space.hair)
+            // The chevron leads, as on every line that opens in place.
             .child(
-                Icon::new(chevron(open))
-                    .small()
-                    .text_color(t.text_secondary),
-            );
+                h_flex().h(side).flex_shrink_0().items_center().child(
+                    Icon::new(chevron(open))
+                        .xsmall()
+                        .text_color(t.text_secondary),
+                ),
+            )
+            .child(badge)
+            .child(header);
         disclosure(base, (index, Some(n)), message, open, &label, cx)
     };
 
-    let mut row = v_flex()
-        .w_full()
-        .min_w_0()
-        .when(n > 0, |el| el.border_t_1().border_color(t.material_border))
-        .child(button);
+    let mut row = v_flex().w_full().min_w_0().child(button);
 
     let note = spoken_markdown(goal.note.trim());
     if !reviewing && (open || (goal.state == ResearchGoalState::Working && !note.is_empty())) {
@@ -1231,12 +1201,14 @@ fn render_plan_step(
                 .aria_label(detail.clone())
                 .min_w_0()
                 .whitespace_normal()
-                .sovra_text(TextRole::Caption, cx)
+                .line_height(relative(1.55))
                 .text_color(t.text_secondary)
+                .ml(t.space.large)
                 .pl(t.space.small)
                 .mb(t.space.compact)
+                // The rule is quiet: the mark and the word say the state.
                 .border_l_2()
-                .border_color(accent)
+                .border_color(theme.border)
                 .child(design::paragraph(detail)),
         );
     }
@@ -1260,8 +1232,9 @@ fn render_plan_step(
         }
         row = row.child(
             div()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
+                .sovra_text(TextRole::Fine, cx)
+                .text_color(theme.muted_foreground)
+                .ml(t.space.large)
                 .pl(t.space.small)
                 .mb(t.space.hair)
                 .child(parts.join(" · ")),
@@ -2154,7 +2127,8 @@ fn source_link(source: &ResearchSource, id: String, cx: &Context<Shell>) -> Butt
         .role(Role::Link)
         .w_full()
         .h_auto()
-        .py(t.space.compact)
+        .px(t.space.compact)
+        .py(t.space.hair)
         .accessibility_label(format!("Open {title} in browser · {kind} · {url}"))
         .tooltip(url.clone())
         .child(
@@ -2164,22 +2138,21 @@ fn source_link(source: &ResearchSource, id: String, cx: &Context<Shell>) -> Butt
                 .whitespace_normal()
                 .child(
                     div()
-                        .sovra_text(TextRole::Body, cx)
                         .text_color(cx.theme().link)
                         .child(design::paragraph(title.to_owned())),
                 )
                 .child(
                     div()
                         .min_w_0()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
+                        .sovra_text(TextRole::Fine, cx)
+                        .text_color(cx.theme().muted_foreground)
                         .text_ellipsis()
                         .child(format!("{site} · {kind}")),
                 ),
         )
         .child(
             Icon::new(IconName::ExternalLink)
-                .small()
+                .xsmall()
                 .text_color(cx.theme().link),
         )
         .on_click(move |_, _, cx| cx.open_url(&url))

@@ -11,3 +11,17 @@
   `/` is a narrower panel with the shortcut at the end of each row. Nothing was taken
   away: every answer, button and name is still there, and both answers to a go-ahead
   still weigh the same.
+- **What a reply did is one quiet line.** Its reasoning and its steps fold on one rail
+  under the reply: "Thought for 8s", then "Took 11 steps · 42s · last: …", each opening in
+  place. Work that failed or was stopped keeps a mark and says what went wrong without a
+  press; opened steps wrap in full with how each ended beside it, and helpers that work
+  side by side are lines under each other. "Sovra is thinking…" and "Writing…" are plain
+  lines, not a pill.
+- **Only what asks you is a card.** A command that waits for your answer is a card with
+  its state's colour at the edge, the whole command, and **Allow once**, **Always allow**
+  (with the rule it saves inside the button) and **Don't allow** at the end of the row. A
+  finished command folds to one line ("Ran … · Done in 4.2s") that opens its output
+  again; one that failed stays open. Deep research, the team board, build progress and
+  **What Sovra checked** lost their frames and stand on the same rail; a saved artifact,
+  a workflow's run and "Writing code" are one line each; the apps a message needs and a
+  connection to set up are cards of the same kind.

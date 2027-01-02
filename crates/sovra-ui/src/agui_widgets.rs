@@ -15,7 +15,9 @@ use gpui_kit::{
 };
 use sovra_core::{AgUiWidget, BuildStep, BuildStepState, ClarifyChip};
 
-use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
+use crate::design::{
+    self, FitsPane as _, RoundMark, SovraStyled as _, Standing, Surface, TextRole,
+};
 use crate::shell::Shell;
 
 /// Agents write Markdown everywhere, so text they put in a card renders the same
@@ -65,9 +67,24 @@ pub(crate) fn render_agui_widget(
             service_id,
             board_id,
         } => crate::raspberry_pi_gpio_view::render_chat_card(service_id, board_id, index, pi, cx),
-        AgUiWidget::CodeWriting { .. } => design::button(("show-code", index), "Show code", cx)
-            .on_click(cx.listener(|shell, _, _, cx| shell.show_code_panel(true, cx)))
-            .into_any_element(),
+        // One quiet line, as everything that merely happened is.
+        AgUiWidget::CodeWriting { .. } => design::event_row(
+            ("code-writing", index),
+            RoundMark::Quiet,
+            "Writing code",
+            cx,
+        )
+        .pl_0()
+        .pr_0()
+        .role(Role::Note)
+        .aria_label("Writing code")
+        .child(
+            design::text_button(("show-code", index), "Show code", cx)
+                .mx_0()
+                .flex_shrink_0()
+                .on_click(cx.listener(|shell, _, _, cx| shell.show_code_panel(true, cx))),
+        )
+        .into_any_element(),
         AgUiWidget::Components { components, .. } => {
             crate::native_surface::render_surface(components, index, maps, cx)
         }
@@ -144,12 +161,12 @@ pub(crate) fn render_connector_setup_card(
     use sovra_core::skills::{ConnectorId, ConnectorPhase, ConnectorStepState};
     let t = design::tokens(cx);
     let theme = cx.theme();
-    let badge_color = match setup.phase {
-        ConnectorPhase::Connected => t.accent.green,
-        ConnectorPhase::Installing => t.accent.violet,
-        ConnectorPhase::Failed => theme.danger,
-        ConnectorPhase::NeedsSetup => t.accent.amber,
-        ConnectorPhase::NotConnected => t.text_secondary,
+    // It asks the person to act, so it is a card, with its state as the edge.
+    let standing = match setup.phase {
+        ConnectorPhase::Connected => Standing::Ready,
+        ConnectorPhase::Installing => Standing::Working,
+        ConnectorPhase::Failed => Standing::Stuck,
+        ConnectorPhase::NeedsSetup | ConnectorPhase::NotConnected => Standing::Needs,
     };
     let status_label = match setup.phase {
         ConnectorPhase::Connected => "Ready to use".to_owned(),
@@ -161,12 +178,6 @@ pub(crate) fn render_connector_setup_card(
         ConnectorPhase::Failed => "Setup failed".to_owned(),
         ConnectorPhase::NotConnected => "Not connected".to_owned(),
     };
-    let header_icon = match setup.phase {
-        ConnectorPhase::Connected => IconName::Check,
-        ConnectorPhase::Installing => IconName::LoaderCircle,
-        ConnectorPhase::Failed => IconName::X,
-        ConnectorPhase::NeedsSetup | ConnectorPhase::NotConnected => IconName::Plug,
-    };
     let connector_id = ConnectorId::from_slug(&setup.id);
     let can_primary =
         !setup.ready && setup.can_install_in_chat && setup.phase != ConnectorPhase::Installing;
@@ -176,64 +187,37 @@ pub(crate) fn render_connector_setup_card(
         setup.action_label.clone()
     };
 
-    let mut card = v_flex()
-        .id(("agui-connector-setup-card", index))
-        .test_support()
+    let mut card = design::ask_card(("agui-connector-setup-card", index), standing, cx)
         .role(Role::Group)
         .aria_label(format!("{}: {status_label}", setup.title))
-        .w_full()
         .max_w(t.layout.card_max_width)
-        .min_w_0()
-        .sovra_surface(Surface::Matte, cx)
-        .p(t.space.medium)
-        .gap(t.space.small)
         .child(
             h_flex()
                 .w_full()
+                .min_w_0()
                 .flex_wrap()
                 .items_center()
-                .gap(t.space.small)
+                .gap_x(t.cockpit.gap)
                 .child(
-                    h_flex()
-                        .size(t.layout.control_height)
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_center()
-                        .rounded(t.radius.pill)
-                        .border_2()
-                        .border_color(badge_color)
-                        .bg(t.subtle)
-                        .child(design::status_icon(header_icon, |icon| {
-                            icon.small().text_color(badge_color)
-                        })),
+                    design::ask_label(status_label.clone(), standing, cx)
+                        .id(("connector-setup-status", index))
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(status_label),
                 )
                 .child(
-                    v_flex()
-                        .flex_1()
+                    div()
                         .min_w_0()
-                        .gap(t.space.hair)
-                        .child(
-                            div()
-                                .sovra_text(TextRole::SectionTitle, cx)
-                                .min_w_0()
-                                .child(setup.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .id(("connector-setup-status", index))
-                                .test_support()
-                                .role(Role::Status)
-                                .aria_label(status_label.clone())
-                                .sovra_text(TextRole::Caption, cx)
-                                .text_color(badge_color)
-                                .child(status_label),
-                        ),
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Detail, cx)
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(setup.title.clone()),
                 ),
         )
         .child(
             div()
-                .sovra_text(TextRole::Body, cx)
                 .min_w_0()
+                .whitespace_normal()
                 .child(setup.summary.clone()),
         );
 
@@ -262,26 +246,45 @@ pub(crate) fn render_connector_setup_card(
     if !setup.ready && !setup.steps.is_empty() {
         let mut steps_col = v_flex().w_full().min_w_0().gap(t.space.compact);
         for (step_idx, step) in setup.steps.iter().enumerate() {
-            let (icon, color, spoken_state) = match step.state {
-                ConnectorStepState::Completed => (IconName::Check, t.accent.green, "Done"),
-                ConnectorStepState::InProgress => {
-                    (IconName::LoaderCircle, t.accent.violet, "In progress")
-                }
-                ConnectorStepState::Failed => (IconName::X, theme.danger, "Failed"),
-                ConnectorStepState::Pending => (IconName::Circle, t.text_secondary, "Waiting"),
+            let side = t.cockpit.line_mark;
+            let (mark, spoken_state) = match step.state {
+                ConnectorStepState::Completed => (
+                    design::round_mark(RoundMark::Done, side, cx).into_any_element(),
+                    "Done",
+                ),
+                ConnectorStepState::InProgress => (
+                    h_flex()
+                        .size(side)
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .child(design::state_mark(Standing::Working))
+                        .into_any_element(),
+                    "In progress",
+                ),
+                ConnectorStepState::Failed => (
+                    design::round_mark(RoundMark::Problem, side, cx).into_any_element(),
+                    "Failed",
+                ),
+                ConnectorStepState::Pending => (
+                    design::round_mark(RoundMark::Quiet, side, cx).into_any_element(),
+                    "Waiting",
+                ),
             };
             let mut row_text = v_flex().flex_1().min_w_0().gap(t.space.hair).child(
                 div()
-                    .sovra_text(TextRole::Body, cx)
+                    .sovra_text(TextRole::Note, cx)
                     .min_w_0()
+                    .whitespace_normal()
                     .child(step.label.clone()),
             );
             if !step.detail.is_empty() {
                 row_text = row_text.child(
                     div()
-                        .sovra_text(TextRole::Caption, cx)
+                        .sovra_text(TextRole::Small, cx)
                         .text_color(t.text_secondary)
                         .min_w_0()
+                        .whitespace_normal()
                         .child(step.detail.clone()),
                 );
             }
@@ -295,13 +298,11 @@ pub(crate) fn render_connector_setup_card(
                     .min_w_0()
                     .items_start()
                     .gap(t.space.small)
-                    .child(design::status_icon(icon, |ic| ic.small().text_color(color)))
+                    .child(mark)
                     .child(row_text),
             );
         }
-        card = card
-            .child(div().h(t.layout.hairline).w_full().bg(theme.border))
-            .child(steps_col);
+        card = card.child(steps_col);
     }
 
     if let Some(error) = &setup.error {
@@ -311,7 +312,8 @@ pub(crate) fn render_connector_setup_card(
                 .test_support()
                 .role(Role::Alert)
                 .aria_label(error.clone())
-                .sovra_text(TextRole::Caption, cx)
+                .whitespace_normal()
+                .sovra_text(TextRole::Note, cx)
                 .text_color(theme.danger)
                 .child(error.clone()),
         );
@@ -323,11 +325,13 @@ pub(crate) fn render_connector_setup_card(
         let mut actions = h_flex().w_full().flex_wrap().gap(t.space.small);
         if can_primary {
             actions = actions.child(
-                design::primary_button(
+                design::card_button(
                     ("connector-setup-install", index),
                     primary_label.clone(),
+                    None,
                     cx,
                 )
+                .primary()
                 .accessibility_label(format!("{primary_label} for {}", setup.title))
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.start_connector_install(id, cx);
@@ -336,12 +340,12 @@ pub(crate) fn render_connector_setup_card(
         }
         let fallback_label = setup.fallback_label.clone();
         actions = actions.child(
-            design::button(
+            design::card_button(
                 ("connector-setup-fallback", index),
                 fallback_label.clone(),
+                None,
                 cx,
             )
-            .ghost()
             .accessibility_label(format!("{fallback_label} for {}", setup.title))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.open_connector_fallback(id, window, cx);
@@ -482,9 +486,7 @@ fn kanban_card(
         .gap(t.space.hair)
         .px(t.space.small)
         .py(t.space.compact)
-        .rounded(t.radius.card)
-        .border_1()
-        .border_color(t.material_border)
+        .rounded(t.cockpit.row_radius)
         .bg(t.subtle)
 }
 
@@ -499,46 +501,53 @@ fn render_team_activity(
     let theme = cx.theme();
     let (primary, success, muted) = (theme.primary, theme.success, theme.muted_foreground);
     let lanes = activity.lanes();
-    v_flex()
+    let title = if activity.finished {
+        "Your team".to_owned()
+    } else {
+        format!(
+            "Your team · round {} of {}",
+            activity.round, activity.max_rounds
+        )
+    };
+    // No frame and no large title: the three lanes stand on the rail.
+    let board = v_flex()
         .id(("team-activity", index))
         .test_support()
         .w_full()
-        .max_w(t.layout.card_max_width)
-        .sovra_surface(Surface::Matte, cx)
-        .p(t.space.medium)
-        .gap(t.space.small)
+        .min_w_0()
+        .py(t.space.hair)
+        .gap(t.space.compact)
         .child(
             h_flex()
-                .gap(t.space.small)
+                .w_full()
+                .min_w_0()
+                .min_h(t.cockpit.fold_height)
+                .flex_wrap()
                 .items_center()
-                .child(Icon::new(IconName::Users).small().text_color(primary))
+                .gap_x(t.space.small)
                 .child(
                     div()
-                        .sovra_text(TextRole::SectionTitle, cx)
-                        .child(if activity.finished {
-                            "Your team".to_owned()
-                        } else {
-                            format!(
-                                "Your team · round {} of {}",
-                                activity.round, activity.max_rounds
-                            )
-                        }),
+                        .flex_shrink_0()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(theme.foreground)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .id(("team-activity-status", index))
+                        .test_support()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_color(t.text_secondary)
+                        .child(format!("· {}", activity.status)),
                 ),
-        )
-        .child(
-            div()
-                .id(("team-activity-status", index))
-                .test_support()
-                .sovra_text(TextRole::Body, cx)
-                .text_color(t.text_secondary)
-                .child(activity.status.clone()),
         )
         .when(activity.speaking_count() > 1, |card| {
             card.child(
                 div()
                     .id(("team-activity-parallel", index))
                     .test_support()
-                    .sovra_text(TextRole::Caption, cx)
+                    .sovra_text(TextRole::Fine, cx)
                     .text_color(primary)
                     .child(format!(
                         "{} answering side by side",
@@ -559,7 +568,8 @@ fn render_team_activity(
                     team_lane("working", "Working", &lanes.working, primary, index, cx),
                     team_lane("done", "Done", &lanes.done, success, index, cx),
                 ]),
-        )
+        );
+    crate::work_log::on_rail(vec![board.into_any_element()], cx)
 }
 
 /// The live team board docked above the chat box while a team turn runs: the
@@ -847,43 +857,43 @@ pub(crate) fn render_memory_recall_card(
 ) -> impl IntoElement + use<> {
     use sovra_core::{MemoryAction, MemoryCitationTarget};
     let t = design::tokens(cx);
-    let primary = cx.theme().primary;
     let source_word = if refs.len() == 1 { "source" } else { "sources" };
     let summary = format!("What Sovra checked · {} {source_word}", refs.len());
-    v_flex()
+    // Open, so where an answer came from is never a press away; without a
+    // frame, on the rail.
+    let checked = v_flex()
         .id(("memory-recall-card", message_index))
         .test_support()
         .aria_label(summary)
         .w_full()
         .min_w_0()
-        .max_w(t.layout.card_max_width)
-        .sovra_surface(Surface::Matte, cx)
-        .p(t.space.medium)
-        .gap(t.space.small)
+        .py(t.space.hair)
         .child(
             h_flex()
+                .min_h(t.cockpit.fold_height)
                 .flex_wrap()
-                .gap(t.space.small)
+                .gap_x(t.space.small)
                 .items_center()
-                .child(Icon::new(IconName::Bookmark).small().text_color(primary))
                 .child(
                     div()
-                        .sovra_text(TextRole::SectionTitle, cx)
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(cx.theme().foreground)
                         .child("What Sovra checked"),
                 )
                 .child(
                     div()
-                        .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child(format!("{} {source_word}", refs.len())),
+                        .child(format!("· {} {source_word}", refs.len())),
                 ),
         )
         .child(
             div()
                 .id(("memory-recall-status", message_index))
                 .test_support()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
+                .whitespace_normal()
+                .pb(t.space.hair)
+                .sovra_text(TextRole::Fine, cx)
+                .text_color(cx.theme().muted_foreground)
                 .child("Saved details used for this reply. Open a row to check the original."),
         )
         .children(refs.iter().enumerate().map(|(number, item)| {
@@ -907,12 +917,7 @@ pub(crate) fn render_memory_recall_card(
                 .flex_wrap()
                 .items_center()
                 .gap(t.space.small)
-                .px(t.space.small)
-                .py(t.space.compact)
-                .rounded(t.radius.card)
-                .border_1()
-                .border_color(t.material_border)
-                .bg(t.subtle)
+                .py(t.space.hair)
                 .child(
                     div()
                         .id(("memory-recall-preview", message_index * 10 + number))
@@ -920,7 +925,6 @@ pub(crate) fn render_memory_recall_card(
                         .aria_label(spoken)
                         .flex_1()
                         .min_w_0()
-                        .sovra_text(TextRole::Caption, cx)
                         .child(agent_markdown(
                             gpui_kit::SharedString::from(format!(
                                 "memory-recall-text-{message_index}-{number}"
@@ -929,7 +933,7 @@ pub(crate) fn render_memory_recall_card(
                         )),
                 )
                 .child(
-                    design::button(
+                    design::text_button(
                         (
                             gpui_kit::SharedString::from(format!(
                                 "memory-citation-{message_index}"
@@ -939,13 +943,15 @@ pub(crate) fn render_memory_recall_card(
                         "Open",
                         cx,
                     )
-                    .small()
+                    .mx_0()
+                    .flex_shrink_0()
                     .accessibility_label(open_label)
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.open_memory_source(action.clone(), cx);
                     })),
                 )
-        }))
+        }));
+    crate::work_log::on_rail(vec![checked.into_any_element()], cx)
 }
 
 /// An agent saved something with `save_artifact`: a card to open or expand it.
@@ -1054,8 +1060,8 @@ fn render_artifact_saved(
             .child(
                 div()
                     .min_w_0()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
+                    .sovra_text(TextRole::Fine, cx)
+                    .text_color(cx.theme().muted_foreground)
                     .child(format!("Open in your browser at {url}")),
             )
             .child(
@@ -1086,43 +1092,60 @@ fn render_artifact_saved(
         .max_w(t.media.card_max_width)
         .min_w_0()
         .gap(t.space.small)
-        .p(t.space.small)
-        .sovra_surface(Surface::Subtle, cx)
+        // The save is one quiet line with its tick; what was saved is shown
+        // under it on a quiet ground, with no outline.
         .child(
-            h_flex()
+            design::event_row(
+                ("artifact-saved-line", index),
+                RoundMark::Done,
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x(t.space.compact)
+                            .child(
+                                Icon::new(crate::artifacts_view::kind_icon(kind))
+                                    .xsmall()
+                                    .text_color(t.text_secondary),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .whitespace_normal()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(cx.theme().foreground)
+                                    .child(title.to_owned()),
+                            )
+                            .child(div().min_w_0().child(
+                                if kind == sovra_core::artifacts::ArtifactKind::Screen {
+                                    "· A screen made for you".to_owned()
+                                } else {
+                                    format!("· {} saved to Artifacts", kind.label())
+                                },
+                            )),
+                    )
+                    .children(address),
+                cx,
+            )
+            .pl_0()
+            .pr_0()
+            .role(Role::Note)
+            .aria_label(format!("Saved {title}")),
+        )
+        .children(inline_preview.map(|preview| {
+            div()
                 .w_full()
                 .min_w_0()
-                .flex_wrap()
-                .items_center()
-                .gap(t.space.small)
-                .child(
-                    Icon::new(crate::artifacts_view::kind_icon(kind))
-                        .text_color(cx.theme().primary),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .sovra_text(TextRole::Body, cx)
-                                .text_ellipsis()
-                                .child(title.to_owned()),
-                        )
-                        .child(
-                            div()
-                                .sovra_text(TextRole::Caption, cx)
-                                .text_color(t.text_secondary)
-                                .child(if kind == sovra_core::artifacts::ArtifactKind::Screen {
-                                    "A screen made for you".to_owned()
-                                } else {
-                                    format!("{} saved to Artifacts", kind.label())
-                                }),
-                        )
-                        .children(address),
-                ),
-        )
-        .children(inline_preview)
+                .p(t.space.small)
+                .rounded(t.radius.input)
+                .bg(t.subtle)
+                .child(preview)
+        }))
         .child(
             h_flex()
                 .flex_wrap()
@@ -1185,113 +1208,92 @@ fn render_build_progress(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let theme = cx.theme();
-    let all_done = steps.iter().all(|s| s.state == BuildStepState::Completed);
-
-    v_flex()
+    let block = v_flex()
         .id("agui-build-progress-card")
         .test_support()
         .w_full()
-        .max_w(t.layout.card_max_width)
-        .sovra_surface(Surface::Matte, cx)
-        .p(t.space.medium)
-        .gap(t.space.small)
+        .min_w_0()
+        .py(t.space.hair)
         .child(
             h_flex()
+                .w_full()
+                .min_w_0()
+                .min_h(t.cockpit.fold_height)
+                .flex_wrap()
                 .items_center()
-                .gap(t.space.small)
-                .child(progress_ring_badge(all_done, cx))
+                .gap_x(t.space.small)
                 .child(
-                    v_flex()
-                        .gap(t.space.hair)
-                        .child(
-                            div()
-                                .sovra_text(TextRole::SectionTitle, cx)
-                                .child(title.to_owned()),
-                        )
-                        .child(
-                            div()
-                                .sovra_text(TextRole::Caption, cx)
-                                .text_color(t.text_secondary)
-                                .child(subtitle.to_owned()),
-                        ),
+                    div()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(theme.foreground)
+                        .child(title.to_owned()),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_color(t.text_secondary)
+                        .child(format!("· {subtitle}")),
                 ),
         )
-        .child(div().h(t.layout.hairline).w_full().bg(theme.border))
-        .child(
-            v_flex()
-                .gap(t.space.compact)
-                .children(steps.iter().map(|step| render_step_row(step, cx))),
-        )
+        .children(steps.iter().map(|step| render_step_row(step, cx)))
         .child(
             div()
                 .w_full()
                 .pt(t.space.compact)
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
+                .whitespace_normal()
+                .sovra_text(TextRole::Fine, cx)
+                .text_color(theme.muted_foreground)
                 .child(footer_quote.to_owned()),
-        )
-}
-
-fn progress_ring_badge(all_done: bool, cx: &Context<Shell>) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    let ring_color = if all_done {
-        t.accent.green
-    } else {
-        t.accent.violet
-    };
-    let icon = if all_done {
-        IconName::Check
-    } else {
-        IconName::LoaderCircle
-    };
-    h_flex()
-        .size(t.layout.control_height)
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .rounded(t.radius.pill)
-        .border_2()
-        .border_color(ring_color)
-        .bg(t.subtle)
-        .child(design::status_icon(icon, |icon| {
-            icon.small().text_color(ring_color)
-        }))
+        );
+    crate::work_log::on_rail(vec![block.into_any_element()], cx)
 }
 
 fn render_step_row(step: &BuildStep, cx: &Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let (icon_name, badge_color, text_color) = match step.state {
-        BuildStepState::Completed => (IconName::Check, t.accent.violet, cx.theme().foreground),
-        BuildStepState::InProgress => (IconName::LoaderCircle, t.accent.indigo, t.text_secondary),
-        BuildStepState::Pending => (
-            IconName::Circle,
-            cx.theme().muted_foreground,
-            cx.theme().muted_foreground,
+    // Done is the green tick, as everywhere; what goes on turns; what waits
+    // is a quiet dot.
+    let side = t.layout.badge_size;
+    let (mark, text_color) = match step.state {
+        BuildStepState::Completed => (
+            design::round_mark(RoundMark::Done, side, cx).into_any_element(),
+            cx.theme().foreground,
         ),
-    };
-
-    h_flex()
-        .items_center()
-        .gap(t.space.small)
-        .py(t.space.hair)
-        .child(
+        BuildStepState::InProgress => (
             h_flex()
-                .size(t.layout.icon_small)
+                .size(side)
                 .flex_shrink_0()
                 .items_center()
                 .justify_center()
-                .rounded(t.radius.pill)
-                .bg(t.nav_active_background)
-                .child(design::status_icon(icon_name, |icon| {
-                    icon.xsmall().text_color(badge_color)
-                })),
-        )
-        .child(
-            div()
-                .sovra_text(TextRole::Body, cx)
-                .text_color(text_color)
-                .child(step.label.clone()),
-        )
+                .child(design::state_mark(Standing::Working))
+                .into_any_element(),
+            t.text_secondary,
+        ),
+        BuildStepState::Pending => (
+            design::round_mark(RoundMark::Quiet, side, cx).into_any_element(),
+            cx.theme().muted_foreground,
+        ),
+    };
+    design::step_row(
+        None,
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .gap(t.space.small)
+            .child(mark)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .text_color(text_color)
+                    .child(step.label.clone()),
+            ),
+        None,
+        false,
+        cx,
+    )
 }
 
 fn render_clarify_chips(
@@ -1301,19 +1303,16 @@ fn render_clarify_chips(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    // The helper speaks here, so its question is read as its reply is, and
+    // nothing boxes it.
     v_flex()
-        .sovra_surface(Surface::Subtle, cx)
-        .p(t.space.small)
-        .gap(t.space.compact)
-        .child(
-            div()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(agent_markdown(
-                    ("agui-clarify-question", widget_idx),
-                    question,
-                )),
-        )
+        .w_full()
+        .min_w_0()
+        .gap(t.space.small)
+        .child(design::reply_body(
+            agent_markdown(("agui-clarify-question", widget_idx), question),
+            cx,
+        ))
         .child(
             h_flex()
                 .flex_wrap()
@@ -1323,6 +1322,8 @@ fn render_clarify_chips(
                     let label = chip.label.clone();
                     design::button(("agui-chip", widget_idx * 100 + chip_idx), label, cx)
                         .small()
+                        .h_auto()
+                        .min_h(t.layout.compact_control_height)
                         .rounded(t.radius.pill)
                         .on_click(cx.listener(move |shell, _, window, cx| {
                             shell.send_prompt_text(&prompt, window, cx);

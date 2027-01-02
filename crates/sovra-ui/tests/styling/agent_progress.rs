@@ -132,8 +132,32 @@ fn the_work_log_shows_parallel_helpers_then_folds_when_done(cx: &mut TestAppCont
                     window.try_find(("work-log-steps", 0_usize)).is_some(),
                     "live logs are open"
                 );
+                // The helpers are lines under each other, not cards side by side.
+                let first = window
+                    .find(gpui_kit::SharedString::from("work-helper-0-0"))
+                    .bounds();
+                let second = window
+                    .find(gpui_kit::SharedString::from("work-helper-0-1"))
+                    .bounds();
+                assert!(second.top() >= first.bottom(), "{first:?} then {second:?}");
+                // The line that folds the steps is the whole first line.
+                assert_inside(window, ("work-log-toggle", 0_usize), width);
+                if case.2 == 200 {
+                    let step = window
+                        .find(gpui_kit::SharedString::from("work-step-0-2"))
+                        .bounds();
+                    assert!(
+                        step.size.height > px(60.),
+                        "an opened step is read whole, on more lines: {step:?}"
+                    );
+                }
             })
             .unwrap();
+            let open = cx
+                .update_window(window.into(), |_, window, _| {
+                    window.find(("work-log", 0_usize)).bounds().size.height
+                })
+                .unwrap();
 
             work.finish_step("a.1", true, 1_400);
             work.finish_step("a", true, 2_000);
@@ -147,6 +171,12 @@ fn the_work_log_shows_parallel_helpers_then_folds_when_done(cx: &mut TestAppCont
                     window.try_find(("work-log-steps", 0_usize)).is_none(),
                     "a finished log folds to one line"
                 );
+                assert!(
+                    window.try_find(("work-log-status", 0_usize)).is_none(),
+                    "work in which every step worked is the one line"
+                );
+                let folded = window.find(("work-log", 0_usize)).bounds().size.height;
+                assert!(folded < open, "{folded:?} folded, {open:?} open");
                 assert_inside(window, ("work-log-toggle", 0_usize), width);
                 window.click(("work-log-toggle", 0_usize), cx);
             })
@@ -186,9 +216,18 @@ fn a_step_that_did_not_work_is_said_on_the_first_line(cx: &mut TestAppContext) {
                         && said.ends_with(" · 1 didn’t work"),
                     "{said}"
                 );
+                assert!(
+                    window.try_find(("work-log-steps", 0_usize)).is_none(),
+                    "it is folded, and says what did not work without a press"
+                );
                 let line = window.find(("work-log-status", 0_usize)).bounds();
                 let one = window.find(("work-log-toggle", 0_usize)).bounds();
                 assert_inside(window, ("work-log-status", 0_usize), case.0);
+                assert_inside(window, ("work-log-toggle", 0_usize), case.0);
+                assert!(
+                    line.top() >= one.bottom(),
+                    "under the line that folds it: {line:?} under {one:?}"
+                );
                 if case.2 == 200 {
                     assert!(
                         line.size.height > one.size.height,

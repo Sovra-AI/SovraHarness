@@ -8,9 +8,7 @@
 //! (`workspace/workflow_lines.rs`).
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Selectable as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -24,8 +22,8 @@ use sovra_core::{ChatMessage, Speaker, WorkspaceState};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 use crate::skill_library::tile;
+use crate::workflow_panel::person_at;
 use crate::workflow_panel::words::visible;
-use crate::workflow_panel::{look, person_at};
 
 /// The word that says what it is, wherever a workflow stands among skills. Its title is
 /// somebody's own, and could be that of a skill of Sovra's.
@@ -291,56 +289,31 @@ pub(crate) fn line_about_a_run(
     index: usize,
     cx: &Context<Shell>,
 ) -> AnyElement {
-    let t = design::tokens(cx);
     let words = visible(&message.text).into_owned();
     let to_open = about.run.clone().map(|run| (about.workflow.clone(), run));
-    h_flex()
-        .w_full()
-        .items_start()
-        .gap(t.chat.row_gap)
-        .child(look::speaker(cx).mt(t.space.compact))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .items_start()
-                .gap(t.space.small)
-                .child(
-                    v_flex()
-                        .id(("workflow-line", index))
-                        .test_support()
-                        .role(gpui_kit::Role::Article)
-                        .aria_label(format!("{MARK}: {words}"))
-                        .w_full()
-                        .min_w_0()
-                        .gap(t.space.compact)
-                        .child(
-                            div()
-                                .mt(t.space.compact)
-                                .sovra_text(TextRole::Caption, cx)
-                                .text_color(t.text_secondary)
-                                .child(MARK),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .sovra_text(TextRole::Reading, cx)
-                                .child(words),
-                        ),
-                )
-                .children(to_open.map(|(workflow, run)| {
-                    design::text_button(("workflow-line-open", index), "Show the run", cx)
-                        .mx_0()
-                        .accessibility_label(format!("Show the run of {}", in_quotes(&about.title)))
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.open_run(workflow.clone(), run.clone(), false, cx);
-                        }))
-                        .map(design::in_sight)
-                })),
+    // One quiet line under the replies, which names its workflow in its own
+    // words. The line does not keep whether its run ended well, so it has the
+    // plain mark and never a tick.
+    design::event_row(
+        ("workflow-line", index),
+        design::RoundMark::Quiet,
+        words.clone(),
+        cx,
+    )
+    .role(gpui_kit::Role::Article)
+    .aria_label(format!("{MARK}: {words}"))
+    .children(to_open.map(|(workflow, run)| {
+        div().flex_shrink_0().child(
+            design::text_button(("workflow-line-open", index), "Show the run", cx)
+                .mx_0()
+                .accessibility_label(format!("Show the run of {}", in_quotes(&about.title)))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.open_run(workflow.clone(), run.clone(), false, cx);
+                }))
+                .map(design::in_sight),
         )
-        .into_any_element()
+    }))
+    .into_any_element()
 }
 
 /// A workflow on Skills: what it does in the words of its own page, and **Run**.

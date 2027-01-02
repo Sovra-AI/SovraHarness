@@ -11,6 +11,9 @@ For a report that uses your files, ask a separate question about the files.
 Sovra uses the report length in **Settings → Deep research defaults**.
 Include “short overview” or “very detailed report” in the question to choose a different length.
 
+The plan stands in the chat without a frame, on the rail a reply's steps stand
+on. Each step is one line: a round mark for its state, **Step n**, its question
+and how it stands ("· Done · 3 sources").
 Open a step in **Deep research** to read its full question, current activity,
 finding and web links. The source count opens a single list across steps.
 **Page read** means the web tool returned some page text, which may be just
@@ -199,8 +202,10 @@ replies. A continue that only repeats the round hands back instead of starting
 another. Reply slots and AG-UI ids are handed out before the round starts, so
 the reply cap and every id are deterministic.
 
-The team card (`activityType: "sovra.team"`) is a kanban board with
-**Waiting / Working / Done** lanes (`TeamActivity::lanes`). Each member card
+The team board (`activityType: "sovra.team"`) is a kanban board with
+**Waiting / Working / Done** lanes (`TeamActivity::lanes`). In the chat it has no
+frame: its title line and the three lanes stand on the rail a reply's steps stand
+on. Each member card
 shows its latest tool step ("Searching the web for …") and step count. A card
 moves to Done the moment its member finishes, while the others keep working.
 Replies streaming into the chat push that card out of view, so while the turn

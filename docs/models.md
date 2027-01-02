@@ -238,7 +238,7 @@ API references, and version-specific ports and setup requirements.
 
 ### If your internet drops during a reply
 
-Chat shows **Sovra is thinking…** while waiting for the first result. When two
+Chat shows **Sovra is thinking…** as a plain line while waiting for the first result. When two
 attempts have brought no answer, it says **No answer yet. Trying again…** and how
 long it has been. If the connection drops after work has appeared, you’ll see
 **Reconnecting…**. Leave the conversation running. You can switch

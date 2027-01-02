@@ -33,10 +33,10 @@ use sovra_core::models::{ChromeKey, UiLanguage};
 pub use chat::{
     ChatMeasures, OwnBubble, action_row, ask_card, ask_label, ask_why, caption, caption_lead,
     caption_line, caption_rest, caption_words, chat_frame, chat_gutters, chat_inset,
-    chat_markdown_style, chat_measures, chat_prose, choice_row, compact_row, emoji_mark, event_row,
+    chat_markdown_style, chat_measures, chat_prose, choice_row, compact_line, compact_row, emoji_mark, event_row,
     logo_mark, menu_panel, menu_panel_row, message_chip_button, message_pill_growing, own_bubble,
     pill_chip_slot, pill_field, pill_slot, rail, reply_body, reply_row, reply_row_compact,
-    reply_row_continued, step_row, steps_header, steps_rail,
+    reply_row_continued, step_row, steps_header, steps_header_live, steps_rail,
 };
 pub use cockpit::{
     Avatar, AvatarSize, ChipKind, KeyOn, LineKind, Piece, RoundMark, Standing, StateMark, avatar,

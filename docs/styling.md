@@ -501,9 +501,9 @@ not a conversation.
 | Caption | `caption(id, lead, rest, cx)`; from parts: `caption_line(cx)` with `caption_lead` and `caption_rest` | 253-254 |
 | Own message | `own_bubble(id, body)`, then `.caption(..)`, `.under(..)`, `.beside(..)`, `.waiting(bool)`, `.share(f32)` | 256-259 |
 | Action row | `action_row(cx)` | — |
-| Steps | `steps_rail(rows, cx)` with `steps_header(id, open, title, tail, mark, cx)` and `step_row(key, words, result, bad, cx)`; the rail alone: `rail(rows, cx)` | 263-272 |
+| Steps | `steps_rail(rows, cx)` with `steps_header(id, open, title, tail, mark, cx)` (`steps_header_live` shimmers its title while the work goes on) and `step_row(key, words, result, bad, cx)`; the rail alone: `rail(rows, cx)` | 263-272 |
 | Event | `event_row(id, RoundMark, words, cx)` | 261-262 |
-| One-line row | `compact_row(id, mark, name, text, end, cx)` | 244-250 |
+| One-line row | `compact_row(id, mark, name, text, end, cx)`; where there is nothing to press and nothing may be cut: `compact_line(id, mark, name, text, end, cx)` | 244-250 |
 | Card that asks | `ask_card(id, standing, cx)` with `ask_label`, `ask_why` and `choice_row(id, label, detail, cx)` | 194-206 |
 | Message box | `message_pill_growing(id, focused, cx)` with `pill_slot`, `pill_chip_slot`, `pill_field`; the chip to press: `message_chip_button(id, kind, lead, name, chosen, cx)` | 288-297 |
 | Menu from the box | `menu_panel(id, cx)` with `menu_panel_row(id, cx)` | 298-301 |
@@ -543,6 +543,34 @@ not a conversation.
   start; at a compact pane, 200% text or a short window the page puts it above the pill.
   `send_button` turns solid with words and cannot be pressed before; `send_button_pressable`
   looks the same and can.
+
+What a reply did stands under its caption on one rail, in this order: its reasoning
+("Thought for 8s"), then its work log ("Took 11 steps · 42s · last: …"). Both fold to one
+line and open in place (`chat_view::render_thinking`, `work_log::block`, joined by
+`work_log::on_rail`). The rules the main chat keeps:
+
+- **A live run is open**, and its title says so ("6 steps so far", "3 helpers working side
+  by side"). A run in which every step worked folds to the one line, with no mark. A run
+  that failed or was stopped keeps a round mark before its title and its status as a
+  wrapping line under it, without a press.
+- **Opened steps are read whole.** A step's words wrap, and how it ended stands beside
+  them ("· 2.0s", "· Didn't work" in the danger colour with its own icon). Helpers are
+  lines under each other (`compact_line`): the state's sign, the name, the state's word,
+  then what it was asked, what it does and its step count.
+- **Reasoning is read at 13** (`TextRole::Note`), a size over the 12.5 of the steps, in its
+  own box of at most `chat.thinking_max_height` that stays on the newest thought.
+- **Waiting is a plain line**, not a pill: "Sovra is thinking… · 12s" and "Writing… · 12s"
+  in 12.5, on no ground and never in italics.
+- **Only what asks is boxed.** A command waiting for an answer, a command that runs, the
+  apps a message needs and a connection to set up are `ask_card`s with their state as the
+  edge. Deep research, the team board, build progress and **What Sovra checked** stand on
+  the rail with no frame; a saved artifact, a run of a workflow and "Writing code" are
+  `event_row`s. A tick stands only on what worked: a saved artifact has one, the line
+  about a workflow's run has the plain dot, because the line does not keep how the run
+  ended.
+- **A command that is over is one line** ("Ran `npm test` · Done in 4.2s") that opens the
+  command, its output and the copy buttons again. One that failed is open with its mark.
+  A command that waits for an answer is never cut.
 
 A reply and the person's message in a page:
 

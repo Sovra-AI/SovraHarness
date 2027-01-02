@@ -221,6 +221,31 @@ fn terminal_cards_and_settings_work_at_every_size(cx: &mut TestAppContext) {
                     reveal(window, "chat-scroll-area", ("terminal-permission", 0), cx),
                     "{label}: reason"
                 );
+                // A command that ended well is one line, which opens in place.
+                assert!(
+                    window.try_find(("terminal-command", 0usize)).is_none(),
+                    "{label}: a finished command folds"
+                );
+                assert!(
+                    reveal(window, "chat-scroll-area", ("terminal-fold", 0), cx),
+                    "{label}: the line that opens it"
+                );
+                assert!(
+                    window.find(("terminal-fold", 0usize)).bounds().right() <= px(width),
+                    "{label}: the line overflows"
+                );
+                let folded = window.find(("terminal-card", 0usize)).bounds().size.height;
+                window.click(("terminal-fold", 0usize), cx);
+                window.render_frame(cx);
+                assert!(
+                    window.try_find(("terminal-command", 0usize)).is_some(),
+                    "{label}: the command and its output are one press away"
+                );
+                let opened = window.find(("terminal-card", 0usize)).bounds().size.height;
+                assert!(
+                    opened > folded,
+                    "{label}: the row is as tall as what it shows: {folded:?} then {opened:?}"
+                );
 
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Settings, cx));
                 window.render_frame(cx);
@@ -250,6 +275,61 @@ fn terminal_cards_and_settings_work_at_every_size(cx: &mut TestAppContext) {
                 "{label}: remove rule was not sent"
             );
         }
+    }
+}
+
+/// A command that failed is not folded away: what went wrong is read without a press.
+#[gpui_kit::test]
+fn a_command_that_failed_stays_open(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            Theme::change(ThemeMode::Light, None, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let mut shell = None;
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let session = shell.read_with(cx, |s, _| s.workspace().session_id.clone());
+        events
+            .send_blocking(Event::Terminal(TerminalEvent::Call(call(
+                &session,
+                CallStatus::Finished {
+                    exit_code: Some(2),
+                    duration_ms: 900,
+                },
+                Permission::Once,
+            ))))
+            .unwrap();
+        settle(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                reveal(window, "chat-scroll-area", ("terminal-fold", 0), cx),
+                "{width} at {scale}%: the line"
+            );
+            assert!(
+                window.try_find(("terminal-command", 0usize)).is_some(),
+                "{width} at {scale}%: a failed command is open"
+            );
+            assert!(
+                window.try_find(("terminal-status", 0usize)).is_some(),
+                "{width} at {scale}%: how it ended is said"
+            );
+            let row = window.find(("terminal-card", 0usize)).bounds();
+            assert!(
+                row.left() >= px(0.) && row.right() <= px(width),
+                "{width} at {scale}%: {row:?}"
+            );
+            window.remove_window();
+        })
+        .unwrap();
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
     }
 }
 

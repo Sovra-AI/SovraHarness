@@ -159,6 +159,8 @@ pub(crate) struct ChatPresentation {
     asks: Option<crate::workflow_panel::questions::AsksInChat>,
     /// Terminal cards showing all their output, by call id.
     pub(crate) terminal_expanded: HashSet<String>,
+    /// Commands that are over whose line the reader opened (`true`) or folded.
+    pub(crate) terminal_open: HashMap<String, bool>,
     /// Where each expanded card's output is scrolled to, so a running command
     /// can keep its newest lines in view.
     pub(crate) terminal_scroll: HashMap<String, crate::follow_end::EndScroll>,
@@ -401,6 +403,7 @@ impl ChatPresentation {
             apps: crate::workflow_needs::AppsOnScreen::new(cx),
             asks: None,
             terminal_expanded: HashSet::new(),
+            terminal_open: HashMap::new(),
             terminal_scroll: HashMap::new(),
             pi: crate::raspberry_pi_gpio_view::PiChatPresentation::default(),
             maps: std::rc::Rc::default(),
@@ -474,6 +477,7 @@ impl ChatPresentation {
             self.screen_answers.clear();
             self.terminal_scroll.clear();
             self.terminal_expanded.clear();
+            self.terminal_open.clear();
             self.list.reset(0);
             self.plan_to_show = None;
             self.follow_latest();
@@ -1207,6 +1211,7 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
                     view,
                     index,
                     chat.terminal_expanded.contains(&view.call.call_id),
+                    chat.terminal_open.get(&view.call.call_id).copied(),
                     chat.terminal_scroll.get(&view.call.call_id),
                     cx,
                 )
@@ -1564,7 +1569,8 @@ fn turn_elapsed(chat: &ChatPresentation) -> String {
     elapsed_label(ms)
 }
 
-/// `SovraSRX`'s pre-answer pill: shimmering label plus a once-a-second timer.
+/// Before the answer: one plain line, its words shimmering, and a once-a-second
+/// timer. It stands where the first line of the steps will.
 fn waiting_pill(
     state: &WorkspaceState,
     chat: &ChatPresentation,
@@ -1583,17 +1589,17 @@ fn waiting_pill(
         .test_support()
         .role(Role::Status)
         .aria_label(label)
-        .mt(t.space.compact)
+        .min_h(t.cockpit.fold_height)
         .gap(t.space.compact)
         .items_center()
-        .px(t.space.small)
-        .py(t.space.compact)
-        .rounded(t.radius.pill)
-        .bg(t.chat.thinking_pill)
-        .sovra_text(TextRole::Caption, cx)
-        .italic()
+        .sovra_text(TextRole::Small, cx)
+        .text_color(t.text_secondary)
         .child(ShimmerText::new(label))
-        .child(div().text_color(t.text_secondary).child(turn_elapsed(chat)))
+        .child(
+            div()
+                .text_color(cx.theme().muted_foreground)
+                .child(format!("· {}", turn_elapsed(chat))),
+        )
 }
 
 /// While the answer streams: a static dot, what Sovra is doing and the elapsed time.
@@ -1604,9 +1610,10 @@ fn live_line(chat: &ChatPresentation, cx: &Context<Shell>) -> impl IntoElement +
         .test_support()
         .role(Role::Status)
         .aria_label("Sovra is writing")
+        .min_h(t.cockpit.pill_height)
         .gap(t.space.compact)
         .items_center()
-        .sovra_text(TextRole::Caption, cx)
+        .sovra_text(TextRole::Small, cx)
         .text_color(t.text_secondary)
         .child(div().size(t.space.small).rounded_full().bg(t.accent.violet))
         .child("Writing…")
@@ -1633,50 +1640,27 @@ fn render_thinking(
             |ms| format!("Thought for {}", elapsed_label(ms.max(1000))),
         )
     };
-    let mut block = v_flex()
-        .id(("thinking", index))
-        .w_full()
-        .gap(t.space.compact)
-        .child(
-            h_flex().child(
-                design::button(("thinking-toggle", index), "", cx)
-                    .ghost()
-                    .xsmall()
-                    .px(t.space.compact)
-                    .accessibility_label(if open {
-                        "Hide reasoning"
-                    } else {
-                        "Show reasoning"
-                    })
-                    .child(
-                        h_flex()
-                            .gap(t.space.compact)
-                            .items_center()
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(t.text_secondary)
-                            .child(
-                                Icon::new(if open {
-                                    IconName::ChevronDown
-                                } else {
-                                    IconName::ChevronRight
-                                })
-                                .xsmall(),
-                            )
-                            .child(if live {
-                                ShimmerText::new(label).into_any_element()
-                            } else {
-                                div().child(label).into_any_element()
-                            }),
-                    )
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.chat.thinking_open.insert(index, !open);
-                        // The list is indexed by row, not by message.
-                        shell.chat.remeasure_message(index);
-                        shell.refresh_transcript(cx);
-                    }))
-                    .map(design::in_sight),
-            ),
-        );
+    // The same line the steps fold to, on the same rail.
+    let header = if live {
+        design::steps_header_live(("thinking-toggle", index), open, label, None, None, cx)
+    } else {
+        design::steps_header(("thinking-toggle", index), open, label, None, None, cx)
+    };
+    let mut block = v_flex().id(("thinking", index)).w_full().min_w_0().child(
+        header
+            .accessibility_label(if open {
+                "Hide reasoning"
+            } else {
+                "Show reasoning"
+            })
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.chat.thinking_open.insert(index, !open);
+                // The list is indexed by row, not by message.
+                shell.chat.remeasure_message(index);
+                shell.refresh_transcript(cx);
+            }))
+            .map(design::in_sight),
+    );
     if open {
         // Stays on the newest thought while it is being written, unless the
         // reader scrolled up in the box; the wheel moves the box, not the chat.
@@ -1686,10 +1670,9 @@ fn render_thinking(
                 .attach(div().id(("thinking-body", index)).test_support(), cx)
                 .max_h(t.chat.thinking_max_height)
                 .overflow_y_scroll()
-                .pl(t.space.small)
-                .border_l_2()
-                .border_color(t.chat.thinking_rule)
-                .sovra_text(TextRole::Body, cx)
+                .px(t.space.compact)
+                // Long reasoning is read at 13, a size over the steps beside it.
+                .sovra_text(TextRole::Note, cx)
                 .text_color(t.text_secondary)
                 // While reasoning streams, the pinned panel shows only its end, so
                 // only the last segments are built; opened later, all of them are.
@@ -1794,28 +1777,32 @@ fn render_assistant_segment(
         );
     }
     if first {
+        // The reasoning and the steps fold on one rail.
+        let mut steps: Vec<gpui_kit::AnyElement> = Vec::new();
         if let Some(thinking) = &markdown.thinking {
-            content = content.child(render_thinking(
-                msg,
-                thinking,
-                index,
-                streaming && !answering && !state.is_reconnecting,
-                chat,
-                cx,
-            ));
+            steps.push(
+                render_thinking(
+                    msg,
+                    thinking,
+                    index,
+                    streaming && !answering && !state.is_reconnecting,
+                    chat,
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
         // The work log replaces the initial thinking pill.
         for widget in &msg.widgets {
             if let AgUiWidget::WorkLog(work) = widget
                 && !work.only_about_a_workflow()
             {
-                content = content.child(crate::work_log::render(
-                    work,
-                    index,
-                    chat.work_open.get(&index).copied(),
-                    cx,
-                ));
+                let chosen = chat.work_open.get(&index).copied();
+                steps.push(crate::work_log::block(work, index, chosen, cx).into_any_element());
             }
+        }
+        if !steps.is_empty() {
+            content = content.child(crate::work_log::on_rail(steps, cx));
         }
         // Put the requested visual before the full, saveable pin reference text.
         content = content.children(

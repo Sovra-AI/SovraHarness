@@ -76,6 +76,15 @@ when that word is a file path).
    and there are five or fewer. More than five, a background job, or any part
    that must always ask, and there is no **Always allow**.
 
+The card has the colour of its state at its edge and says **Wants to run** over the
+whole command, which is never cut while you are asked. **Always allow** shows the rule
+it saves inside the button, and **Don't allow** stands apart at the end of the row.
+While the command runs the card says **Running** and has **Stop**. Once it is over it
+folds to one line in the conversation, for example "Ran npm test · Done in 4.2s". Press
+the line to see the command, its output and the copy buttons again. A command that
+failed stays open, with a mark before it, until you fold it. Why a command ran without
+asking stays under the line either way.
+
 A paired phone shows that same card on the chat, including when this window is on
 another page or the card has scrolled out of view. It offers the same choices:
 **Allow once** runs the command once, **Always allow** saves the same rule, and

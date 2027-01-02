@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement,
@@ -255,8 +255,15 @@ impl Shell {
 pub(crate) fn render_in_chat(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let asked = shell.chat.apps.shown.as_ref()?;
     let part = render(&asked.needs, &Place::Chat, shell, cx);
+    // The edge says whether anything is still missing.
+    let standing = if asked.needs.why_it_waits().is_some() {
+        design::Standing::Needs
+    } else {
+        design::Standing::Ready
+    };
     let again = asked.again.clone().map(|message| {
-        design::action_button("workflow-need-go-on", "Go on with it", cx)
+        design::card_button("workflow-need-go-on", "Go on with it", None, cx)
+            .primary()
             .accessibility_label("Go on with what you asked for")
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.send_prompt_text(&message, window, cx);
@@ -264,14 +271,20 @@ pub(crate) fn render_in_chat(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
             }))
             .map(design::in_sight)
     });
+    let t = design::tokens(cx);
     Some(
-        look::chat_card(cx)
+        div()
             .id("workflow-needs-chat-card")
             .track_focus(&shell.chat.apps.focus)
             .tab_stop(false)
-            .items_start()
-            .child(part)
-            .children(again)
+            .w_full()
+            .min_w_0()
+            .max_w(t.layout.card_max_width)
+            .child(
+                look::chat_ask_card("workflow-needs-chat-ask", standing, cx)
+                    .child(part)
+                    .children(again),
+            )
             .into_any_element(),
     )
 }
@@ -326,6 +339,7 @@ fn app(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let t = design::tokens(cx);
+    let in_chat = matches!(place, Place::Chat);
     let service = need
         .service
         .as_deref()
@@ -399,6 +413,28 @@ fn app(
         .min_w_0()
         .items_start()
         .gap(t.space.small)
+        // In the chat the state leads the line as a round mark, as on every
+        // line of a conversation; on a plan it closes the line.
+        .when(in_chat, |row| {
+            let side = t.cockpit.line_mark;
+            row.child(
+                div().flex_shrink_0().pt(t.space.compact).child(match icon {
+                    IconName::Check => {
+                        design::round_mark(design::RoundMark::Done, side, cx).into_any_element()
+                    }
+                    IconName::TriangleAlert => {
+                        design::round_mark(design::RoundMark::Problem, side, cx).into_any_element()
+                    }
+                    IconName::LoaderCircle => h_flex()
+                        .size(side)
+                        .items_center()
+                        .justify_center()
+                        .child(design::state_mark(design::Standing::Working))
+                        .into_any_element(),
+                    _ => design::round_mark(design::RoundMark::Quiet, side, cx).into_any_element(),
+                }),
+            )
+        })
         .child(look::tile(
             &Face::of(CardKind::App, Some(&need.name)),
             Hue::App,
@@ -406,14 +442,16 @@ fn app(
             cx,
         ))
         .child(div().flex_1().min_w_0().pt(t.space.hair).child(more))
-        .child(
-            div()
-                .flex_shrink_0()
-                .pt(t.space.compact)
-                .child(design::status_icon(icon, |icon| {
-                    icon.size(t.layout.icon_small).text_color(ink)
-                })),
-        )
+        .when(!in_chat, |row| {
+            row.child(
+                div()
+                    .flex_shrink_0()
+                    .pt(t.space.compact)
+                    .child(design::status_icon(icon, |icon| {
+                        icon.size(t.layout.icon_small).text_color(ink)
+                    })),
+            )
+        })
         .into_any_element()
 }
 
