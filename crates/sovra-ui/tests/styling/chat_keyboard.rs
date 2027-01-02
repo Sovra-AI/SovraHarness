@@ -187,10 +187,13 @@ fn has_the_keyboard(window: &Window) -> Option<(ElementId, Option<String>)> {
     let (id, place) = in_the_chat(window)?;
     let (area, over) = (
         window.find(CHAT).bounds(),
-        window.try_find(JUMP).map(|one| one.bounds()),
+        [JUMP, "chat-nav-pill"]
+            .into_iter()
+            .filter_map(|id| window.try_find(id).map(|one| one.bounds()))
+            .find(|bounds| place.intersects(bounds)),
     );
     let inside = place.top() >= area.top() - px(1.) && place.bottom() <= area.bottom() + px(1.);
-    let hidden = !inside || over.is_some_and(|over| place.intersects(&over));
+    let hidden = !inside || over.is_some();
     let place = hidden.then(|| format!("{id:?} at {place:?} in {area:?} under {over:?}"));
     Some((id, place))
 }

@@ -196,6 +196,35 @@ tools or group networking; see [network destinations](network.md#network-destina
 [scheduled tasks](schedules.md#when-web-search-is-off). [Chrome](plugins.md#chrome) then opens
 only when you ask for it in a chat.
 
+### Move around a long conversation
+
+When a chat is taller than the window, a scrollbar stays visible along the edge
+so you can see where you are and drag to any spot. Earlier messages load
+automatically as you scroll near the top.
+
+Floating controls in the bottom corner give you one-click jumps:
+
+- **Jump to top** loads every earlier message and takes you back to the start.
+- **Previous message** and **Next message** step one message at a time, with a
+  message counter between them when the window has room.
+- **Jump to latest** appears whenever you scroll up and returns you to the
+  newest message. In a narrow chat, look for the down arrow pointing at a line.
+
+When there is very little space above the message box, the floating controls
+hide so you can still press buttons in the conversation. Use the scrollbar
+or the keyboard to move around.
+
+You can also use the keyboard without leaving the message box (unless skill
+help or the model picker is open):
+
+- **Alt+Up** / **Alt+Down** — previous or next message
+- **Alt+Home** (or **Alt+Page Up**) — jump to the top
+- **Alt+End** (or **Alt+Page Down**) — jump to the latest message
+- **Shift+Page Up** / **Shift+Page Down** — scroll up or down one page
+
+When the cursor is not in the message box, **Page Up**, **Page Down**, **Home**,
+and **End** work on their own.
+
 ## Keep a company decision
 
 Open **Artifacts → Records → Decisions → New decision**, or choose **Record a decision**
