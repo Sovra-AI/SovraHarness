@@ -5739,24 +5739,42 @@ impl Render for Shell {
 }
 
 impl Shell {
-    /// The open Code project's tokens, cost and context use while the Code tab shows it.
+    /// The Code session the status line is about while the Code tab shows one: the
+    /// open project, and on the Cockpit the session in front, which is often
+    /// another. `cockpit`: whether the Cockpit is the page.
+    fn code_status_session(&self, cx: &App) -> (Option<String>, bool) {
+        let view = self.code_view.read(cx);
+        if self.state.active_tab != NavTab::Code || view.showing_start() {
+            return (None, false);
+        }
+        if view.showing_cockpit() {
+            (view.cockpit_reports(), true)
+        } else {
+            (self.state.code.active.clone(), false)
+        }
+    }
+
+    /// That session's tokens, cost and context use. Under the Cockpit they are
+    /// never the numbers of a session other than the one in front.
     fn code_usage(&self, cx: &App) -> Option<String> {
-        let code = &self.state.code;
-        (self.state.active_tab == NavTab::Code && !self.code_view.read(cx).showing_start())
-            .then_some(code.active.as_ref())
-            .flatten()
-            .and_then(|id| code.transcripts.get(id))
+        let (session, _) = self.code_status_session(cx);
+        session
+            .and_then(|id| self.state.code.transcripts.get(&id))
             .and_then(|transcript| transcript.usage.summary())
     }
 
     /// The open Code project's own model while the Code tab shows that project. On
     /// the Start page a request is not going to it, so its model is not the one used.
+    /// Nor on the Cockpit: the session in front there is not the open project, and
+    /// pressing the model opens the open project's choice.
     fn code_project_model(&self, cx: &App) -> Option<&sovra_core::models::ModelKey> {
-        let code = &self.state.code;
-        (self.state.active_tab == NavTab::Code && !self.code_view.read(cx).showing_start())
-            .then_some(code.active.as_ref())
-            .flatten()
-            .and_then(|id| code.sessions.iter().find(|session| &session.id == id))
+        let (session, cockpit) = self.code_status_session(cx);
+        let id = session.filter(|_| !cockpit)?;
+        self.state
+            .code
+            .sessions
+            .iter()
+            .find(|session| session.id == id)
             .and_then(|session| session.model.as_ref())
     }
 

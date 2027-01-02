@@ -383,7 +383,14 @@ impl CodeView {
             if !view.focus.contains_focused(window, cx) {
                 // On the Agents page the keyboard goes to the pane being attended
                 // to, so Enter, next and previous act on it at once.
-                match view.attended_pane().filter(|_| view.page == Page::Agents) {
+                let held = match view.page {
+                    Page::Agents => view.attended_pane(),
+                    // The card, so its keys answer at once. The message box is
+                    // inside the page and keeps the keyboard when it has it.
+                    Page::Cockpit => Some(view.cockpit_keyboard()),
+                    Page::Session | Page::Start | Page::Git | Page::Terminal | Page::New => None,
+                };
+                match held {
                     Some(pane) => pane.focus(window, cx),
                     None => view.focus.focus(window, cx),
                 }
@@ -1334,9 +1341,17 @@ impl CodeView {
                         .small()
                         .tooltip(option.description.clone())
                         .accessibility_label(format!("Answer {title}: {}", option.label))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.answer_question(&sid, &cid, vec![vec![label.clone()]], cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                view.answer_question(
+                                    &sid,
+                                    &cid,
+                                    vec![vec![label.clone()]],
+                                    window,
+                                    cx,
+                                );
+                            },
+                        )),
                     );
                 }
                 let sid = session_id.to_owned();
@@ -1379,7 +1394,7 @@ impl CodeView {
 
     /// The question sits below the transcript. Reveal it even when this agent
     /// was previously left midway through a long conversation.
-    fn ask_to_bring(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(super) fn ask_to_bring(&mut self, id: String, cx: &mut Context<Self>) {
         if self.reading.as_deref() == Some(&id) {
             self.pin = Pin::default();
         } else if let Some(place) = self.places.get_mut(&id) {
@@ -1489,28 +1504,31 @@ impl CodeView {
         .into_any_element()
     }
 
+    /// This one session's row only: the whole list is not rebuilt to find it. It
+    /// does not name the model, which the places that ask for one row do not show.
+    pub(super) fn session_row(&self, session_id: &str, cx: &App) -> Option<SessionRow> {
+        let shell = self.shell.upgrade()?;
+        let shell = shell.read(cx);
+        let code = &shell.state.code;
+        let card = code.board.get(session_id)?;
+        Some(SessionRow::new(
+            card,
+            None,
+            code.transcripts.get(session_id),
+            None,
+            session_list::family::managed_provider(card, shell.models_state(cx)),
+            code.subagent_counts
+                .get(session_id)
+                .copied()
+                .unwrap_or_default(),
+        ))
+    }
+
     /// Under an open conversation: what to do with a finished copy, and who else
     /// changed the same files.
     pub(super) fn copy_note(&self, session_id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = design::tokens(cx);
-        let shell = self.shell.upgrade()?;
-        // This one agent's row only: the whole list is not rebuilt to find it.
-        let row = {
-            let code = &shell.read(cx).state.code;
-            let card = code.board.get(session_id)?;
-            SessionRow::new(
-                card,
-                None,
-                code.transcripts.get(session_id),
-                // Copy actions do not name the model.
-                None,
-                session_list::family::managed_provider(card, shell.read(cx).models_state(cx)),
-                code.subagent_counts
-                    .get(session_id)
-                    .copied()
-                    .unwrap_or_default(),
-            )
-        };
+        let row = self.session_row(session_id, cx)?;
         let shared = self.shared_files(session_id, cx);
         let ready = row.copy == OwnCopy::ToBringIn && !row.running;
         if self.confirm_bring.as_deref() == Some(session_id) {
@@ -1542,13 +1560,12 @@ impl CodeView {
                         .aria_label(shared)
                         .text_color(cx.theme().warning)
                 }))
-                .children(ready.then(|| {
-                    caption(
-                        "This session worked in its own copy. The project itself has not changed yet.",
-                        cx,
-                    )
-                }))
-                .children(ready.then(|| self.copy_problem("open", session_id, cx)).flatten())
+                .children(ready.then(|| caption(sovra_core::code::cockpit::files::COPY_WAITS, cx)))
+                .children(
+                    ready
+                        .then(|| self.copy_problem("open", session_id, cx))
+                        .flatten(),
+                )
                 .children(actions)
                 .children(ready.then(|| Self::bring_in_button("open", session_id, &row.title, cx)))
                 .into_any_element(),

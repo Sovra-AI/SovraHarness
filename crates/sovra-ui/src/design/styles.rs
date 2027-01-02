@@ -32,6 +32,26 @@ pub enum Surface {
     NavActive,
 }
 
+impl Surface {
+    /// The colour of this surface, for something that stands on it and has to
+    /// take its tone: the halo round a badge, the end of a fade.
+    #[must_use]
+    pub fn ground(self, cx: &App) -> Hsla {
+        let t = tokens(cx);
+        match self {
+            Self::Canvas => t.canvas,
+            Self::Chrome => t.chrome,
+            Self::Glass => t.glass,
+            Self::Subtle => t.subtle,
+            Self::Matte => t.matte,
+            Self::Elevated => t.elevated,
+            Self::UserBubble => t.user_bubble_background,
+            Self::HeroBanner => t.hero_banner_background,
+            Self::NavActive => t.nav_active_background,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum TextRole {
     Display,
@@ -51,6 +71,17 @@ pub enum TextRole {
     Item,
     /// The line under a name.
     Detail,
+    /// The Cockpit's smallest words: a seat's second and third line, a caption
+    /// over a reply, a time, the key bar. 11.5px in the drawing.
+    Fine,
+    /// The Cockpit's small words: a seat's name, a label, a chip, a one-line row
+    /// of the conversation. 12.5px.
+    Small,
+    /// A sentence beside something else on the Cockpit: why Sovra asks, a status
+    /// line, a file's path. 13px.
+    Note,
+    /// What a session said, in the Cockpit's conversation. 15px / 1.6.
+    Reply,
 }
 
 /// Shared appearance only: does not install click/focus handlers on a plain div.
@@ -58,17 +89,7 @@ pub trait SovraStyled: Styled + Sized {
     #[must_use]
     fn sovra_surface(self, surface: Surface, cx: &App) -> Self {
         let t = tokens(cx);
-        let background = match surface {
-            Surface::Canvas => t.canvas,
-            Surface::Chrome => t.chrome,
-            Surface::Glass => t.glass,
-            Surface::Subtle => t.subtle,
-            Surface::Matte => t.matte,
-            Surface::Elevated => t.elevated,
-            Surface::UserBubble => t.user_bubble_background,
-            Surface::HeroBanner => t.hero_banner_background,
-            Surface::NavActive => t.nav_active_background,
-        };
+        let background = surface.ground(cx);
         let mut element = self.bg(background).text_color(cx.theme().foreground);
         // A tone tells a surface apart, never an outline. The hairline stays in the
         // layout, unseen, for a page that colours it to say "selected" or "wrong". A
@@ -109,6 +130,10 @@ pub trait SovraStyled: Styled + Sized {
             TextRole::Title => (1.125, 1.35, FontWeight::SEMIBOLD),
             TextRole::Item => (1.0, 1.35, FontWeight::MEDIUM),
             TextRole::Detail => (0.84375, 1.45, FontWeight::NORMAL),
+            TextRole::Fine => (0.71875, 1.3, FontWeight::NORMAL),
+            TextRole::Small => (0.78125, 1.45, FontWeight::NORMAL),
+            TextRole::Note => (0.8125, 1.5, FontWeight::NORMAL),
+            TextRole::Reply => (0.9375, 1.6, FontWeight::NORMAL),
         };
         self.font_family(cx.theme().font_family.clone())
             .text_size(rems(size))

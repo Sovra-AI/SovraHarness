@@ -39,6 +39,8 @@ pub const STOPPED_BY_CLOSING: &str = "Stopped when Sovra closed.";
 const MAX_FILES: usize = 200;
 /// How much of the agent's last reply a card keeps.
 const MAX_WORDS: usize = 280;
+/// How much of what the person last said a card keeps.
+const MAX_SAID: usize = 280;
 /// The longest session name made from a request, and the longest branch name.
 const MAX_TITLE: usize = 40;
 /// Openings that ask nicely but name nothing, longest first.
@@ -298,6 +300,10 @@ pub struct AgentCard {
     pub next_waiting: Option<QueuedMessage>,
     /// The end of its last reply.
     pub last_words: String,
+    /// The last thing the person told it, on one line and bounded. Kept here
+    /// because a live tail drops old entries. Never another agent's message or a
+    /// request Sovra made by itself.
+    pub last_said: Option<String>,
     /// The first request it was given, as far as Sovra knows, bounded and cleaned
     /// for telling other agents (`agent_talk::first_request`).
     pub asked: String,
@@ -333,15 +339,27 @@ pub struct AgentCard {
     turn: bool,
     /// The words arriving now belong to the reply `last_words` holds.
     replying: bool,
+    /// It entered `state` in this run of Sovra, so `since` is a time that was
+    /// measured and not only when Sovra first saw the card.
+    entered_here: bool,
 }
 
 impl AgentCard {
+    /// Whether [`Self::said_last`] is only the start of what it said: the board keeps
+    /// the beginning of a reply, and a card that shows it says that there is more.
+    #[must_use]
+    pub fn said_is_cut(&self) -> bool {
+        self.last_words.chars().count() >= MAX_WORDS
+    }
+
     /// What it said last, as plain words: cards show it without formatting, so a reply's
     /// marks would only be noise.
     #[must_use]
     pub fn said_last(&self) -> String {
         self.last_words
             .lines()
+            // The line that opens or closes a block of code holds no words of its own.
+            .filter(|line| !fence(line))
             .map(|line| match line.trim_start_matches('#') {
                 // Only a heading's marks: "#12" stays as it is.
                 heading if heading.starts_with(' ') && heading.len() < line.len() => heading.trim(),
@@ -484,6 +502,49 @@ impl AgentCard {
         parts.join(" · ")
     }
 
+    /// When it entered its state, only when that happened in this run of Sovra.
+    /// `None` for a card nothing has happened to since Sovra started: how long it
+    /// has stood like that is not known, so no waiting time is to be shown.
+    #[must_use]
+    pub fn waiting_since(&self) -> Option<Timestamp> {
+        self.entered_here.then_some(self.since)
+    }
+
+    /// The folder it works in, by name, and its branch: what a person tells the
+    /// sessions of one project apart by. A session that works in the project's
+    /// own folder is named "project folder", since that folder's name is the
+    /// project's and says nothing more.
+    #[must_use]
+    pub fn seat_place(&self) -> super::cockpit::Place {
+        let name = if !self.own_copy && same_folder(&self.folder, &self.project) {
+            super::cockpit::PROJECT_FOLDER.to_owned()
+        } else {
+            // A project that is one folder of a larger repository works in that
+            // folder of its copy: the copy's own name is what tells copies apart.
+            let folder = self.folder.trim_end_matches(['/', '\\']);
+            let top = folder
+                .replace('\\', "/")
+                .strip_suffix(self.in_copy.as_str())
+                .filter(|_| !self.in_copy.is_empty())
+                // Both separators are one byte, so the lengths agree.
+                .map_or(folder, |top| &folder[..top.len()]);
+            visible(folder_name(top)).into_owned()
+        };
+        super::cockpit::Place {
+            name,
+            branch: self.branch.clone(),
+            own_copy: self.own_copy,
+        }
+    }
+
+    /// Notes what the person just told it. A message from another agent is not
+    /// the person's voice, and neither is a request Sovra made by itself.
+    fn told(&mut self, prompt: &str, from_agent: bool) {
+        if !from_agent && let Some(said) = said_by_person(prompt) {
+            self.last_said = Some(said);
+        }
+    }
+
     /// What Sovra's own helper runs on now: while it works, what the running
     /// request was started on, even when another model was chosen meanwhile (that
     /// one takes hold from its next step). Otherwise what its next request will
@@ -512,6 +573,7 @@ impl AgentCard {
             self.state = state;
             self.since = now;
             self.moved = Some(now);
+            self.entered_here = true;
         }
     }
 
@@ -743,6 +805,9 @@ pub struct AgentBoard {
     pub helpers: Vec<String>,
     /// Those of them nobody is signed in to, as far as Sovra has heard.
     pub signed_out: BTreeSet<String>,
+    /// Every name a session has had in this run, as a letter writes it. A message
+    /// from a session that was renamed or removed since still carries its old name.
+    names: BTreeSet<String>,
 }
 
 impl AgentBoard {
@@ -795,6 +860,8 @@ impl AgentBoard {
             loaded: self.loaded,
             helpers: self.helpers.clone(),
             signed_out: self.signed_out.clone(),
+            // All of them: the project of a removed session is no longer known.
+            names: self.names.clone(),
         }
     }
 
@@ -1144,6 +1211,7 @@ impl AgentBoard {
             }
             CodeEvent::Renamed { session_id, title } => {
                 self.card(session_id)?.title.clone_from(title);
+                self.names.insert(letter_name(title));
                 Some(session_id)
             }
             CodeEvent::TerminalAgent {
@@ -1236,7 +1304,16 @@ impl AgentBoard {
                 transcript: Some(transcript),
                 ..
             } => {
+                // Only when nothing was said in this run: that would be later than
+                // anything saved.
+                let said = self
+                    .get(session_id)
+                    .filter(|card| card.last_said.is_none())
+                    .and_then(|_| self.last_said_in(transcript));
                 let card = self.card(session_id)?;
+                if said.is_some() {
+                    card.last_said = said;
+                }
                 if card.last_words.is_empty() {
                     card.last_words = last_reply(transcript);
                 }
@@ -1249,7 +1326,9 @@ impl AgentBoard {
                 Some(session_id)
             }
             CodeEvent::TurnStarted { session_id, prompt } => {
+                let from_agent = self.is_from_an_agent(prompt);
                 let card = self.card(session_id)?;
+                card.told(prompt, from_agent);
                 if card.asked.is_empty() {
                     card.asked = super::agent_talk::first_request(prompt);
                 }
@@ -1259,6 +1338,11 @@ impl AgentBoard {
                 if [bring_in::FIT_SHOWN, bring_in::UPDATE_SHOWN].contains(&prompt.as_str()) {
                     card.copy_note = Some((prompt.clone(), true));
                 }
+                Some(session_id)
+            }
+            CodeEvent::Steered { session_id, prompt } => {
+                let from_agent = self.is_from_an_agent(prompt);
+                self.card(session_id)?.told(prompt, from_agent);
                 Some(session_id)
             }
             CodeEvent::CompactionStarted { session_id }
@@ -1536,7 +1620,6 @@ impl AgentBoard {
             | CodeEvent::DraftFailed { .. }
             | CodeEvent::SessionIdle { .. }
             | CodeEvent::Usage { .. }
-            | CodeEvent::Steered { .. }
             | CodeEvent::Preparing { .. }
             | CodeEvent::Undone { .. }
             | CodeEvent::DeviceChanged { .. }
@@ -1558,11 +1641,56 @@ impl AgentBoard {
         }
     }
 
+    /// Whether `prompt` is a message from another agent as the conversation shows
+    /// it (`From <its name>: …`, [`super::agent_talk::shown`]). Only a name a
+    /// session has had in this run counts, so the person's own "From now on: …"
+    /// is theirs. A name the sender no longer has counts too: it wrote under it.
+    #[must_use]
+    pub fn is_from_an_agent(&self, prompt: &str) -> bool {
+        let Some(rest) = prompt.trim_start().strip_prefix(LETTER_LEAD) else {
+            return false;
+        };
+        self.names.iter().any(|name| {
+            !name.is_empty()
+                && rest
+                    .strip_prefix(name.as_str())
+                    .is_some_and(|after| after.starts_with(':'))
+        })
+    }
+
+    /// The last thing the person said in a saved conversation.
+    ///
+    /// A saved conversation does not record who wrote a request, and a letter in
+    /// it may carry a name its sender had before Sovra was last started, which
+    /// nothing here remembers. So anything shaped like a letter is passed over:
+    /// showing an older message of the person's is a smaller mistake than telling
+    /// them they said what another session wrote.
+    fn last_said_in(&self, transcript: &CodeTranscript) -> Option<String> {
+        transcript
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                super::CodeEntry::Prompt(prompt)
+                    if !self.is_from_an_agent(prompt) && !letter_shaped(prompt) =>
+                {
+                    said_by_person(prompt)
+                }
+                super::CodeEntry::Prompt(_)
+                | super::CodeEntry::Reply { .. }
+                | super::CodeEntry::Call(_)
+                | super::CodeEntry::Notice { .. } => None,
+            })
+    }
+
     fn describe(&mut self, session: &CodeSessionSummary, now: Timestamp) {
         self.cards
             .entry(session.id.clone())
             .and_modify(|card| card.describe(session))
             .or_insert_with(|| AgentCard::new(session, now));
+        if let Some(card) = self.cards.get(&session.id) {
+            self.names.insert(letter_name(&card.title));
+        }
     }
 }
 
@@ -1860,12 +1988,96 @@ fn last_reply(transcript: &CodeTranscript) -> String {
         .unwrap_or_default()
 }
 
+/// How the conversation starts a message from another agent
+/// ([`super::agent_talk::shown`]).
+const LETTER_LEAD: &str = "From ";
+
+/// A session's name as a letter writes it: without double quotes
+/// ([`super::agent_talk::letter`]).
+fn letter_name(title: &str) -> String {
+    title.replace('"', "'")
+}
+
+/// Whether `prompt` starts the way a letter is shown, `From <a name>: …`,
+/// whoever the name is.
+fn letter_shaped(prompt: &str) -> bool {
+    prompt
+        .trim_start()
+        .strip_prefix(LETTER_LEAD)
+        .and_then(|rest| rest.lines().next())
+        .and_then(|line| line.split_once(':'))
+        .is_some_and(|(name, _)| !name.trim().is_empty())
+}
+
+/// Whether `prompt`, as a conversation keeps it, is something the person wrote:
+/// not shaped like a letter from another session, and not a request Sovra made
+/// by itself or a button they pressed. Nothing records who wrote a message, so
+/// the doubtful ones are not called theirs ([`AgentBoard::is_from_an_agent`]).
+pub(crate) fn written_by_person(prompt: &str) -> bool {
+    !letter_shaped(prompt) && said_by_person(prompt).is_some()
+}
+
+/// `prompt` as a card keeps it for "You last said": the person's own words on
+/// one line, nothing hidden, bounded. `None` when it has no words, is Sovra's own
+/// request about a copy, or is a button they pressed and not something they said.
+fn said_by_person(prompt: &str) -> Option<String> {
+    if [
+        bring_in::FIT_SHOWN,
+        bring_in::UPDATE_SHOWN,
+        super::unfinished::CARRY_ON_SHOWN,
+    ]
+    .contains(&prompt.trim())
+    {
+        return None;
+    }
+    // A request about a goal is shown in Sovra's wording around what they typed.
+    let prompt = super::goal::own_words(prompt).unwrap_or(prompt);
+    let shown = visible(prompt);
+    let mut words = shown.split_whitespace();
+    let mut said = words.next()?.to_owned();
+    for word in words {
+        said.push(' ');
+        said.push_str(word);
+    }
+    if said.chars().count() > MAX_SAID {
+        said = said.chars().take(MAX_SAID).collect::<String>();
+        said.truncate(said.trim_end().len());
+        said.push('…');
+    }
+    Some(said)
+}
+
 /// The first line with words on it, without Markdown's marks, shortened.
+///
+/// A line that only opens or closes a block of code is passed over: its one word
+/// names a language ("text", "sh"), and is not something the helper said.
 fn first_line(text: &str) -> Option<String> {
-    text.lines()
-        .map(|line| line.trim().trim_start_matches(['#', '*', '-', '>', ' ']))
+    lines_said(text)
+        .map(|line| line.trim_start_matches(['#', '*', '-', '>', ' ']))
         .find(|line| !line.is_empty())
         .map(|line| short(&line.replace(['*', '`'], ""), MAX_LINE))
+}
+
+/// The first line of `text` that says something, as it was written: blank
+/// lines are passed over, and so is a line that only opens or closes a block
+/// of code, so a reply that is nothing but a block is told by what is in it.
+/// Everything that shows "the first line" of what was said takes it from here.
+pub(crate) fn line_said(text: &str) -> Option<&str> {
+    lines_said(text).next()
+}
+
+/// The lines of `text` that say something ([`line_said`]).
+fn lines_said(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .filter(|line| !fence(line))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+}
+
+/// Whether `line` only opens or closes a block of code in Markdown.
+fn fence(line: &str) -> bool {
+    let line = line.trim();
+    line.starts_with("```") || line.starts_with("~~~")
 }
 
 fn short(text: &str, max: usize) -> String {

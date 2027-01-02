@@ -15,6 +15,7 @@ pub mod bring_in;
 pub mod builtin;
 mod catastrophe;
 mod checkpoints;
+pub mod cockpit;
 mod commands;
 pub mod compaction;
 mod config;
@@ -1481,6 +1482,10 @@ pub struct CodeState {
     /// The time the next event is folded at; whoever owns the state sets it, so the
     /// reducer reads no clock.
     pub clock: crate::Timestamp,
+    /// How many conversation entries the tails were given in this run: each new
+    /// one takes the next number ([`tail::TailEntry::seq`]), so entries of one
+    /// moment in different sessions still have an order.
+    pub sequence: u64,
     /// The project in front and the ones taken off the list ([`projects`]).
     pub projects: projects::ProjectChoice,
 }
@@ -1636,6 +1641,55 @@ impl CodeState {
     }
 
     pub fn apply(&mut self, event: &CodeEvent) {
+        // What this event adds to a conversation is stamped once it is folded,
+        // so no place that adds an entry can forget to.
+        let before = self.entry_counts(event);
+        self.fold(event);
+        if let Some((session_id, said, seen)) = before {
+            self.stamp(session_id, said, seen);
+        }
+    }
+
+    /// The session `event` is about, and how many entries its conversation and
+    /// its tail held before it. `None` for an event about no one session, and
+    /// for a saved conversation being put back, which brings its own times.
+    fn entry_counts<'e>(&self, event: &'e CodeEvent) -> Option<(&'e str, usize, usize)> {
+        if matches!(
+            event,
+            CodeEvent::ConversationRestored { .. } | CodeEvent::Peeked { .. }
+        ) {
+            return None;
+        }
+        let session_id = event_session(event)?;
+        Some((
+            session_id,
+            self.transcripts
+                .get(session_id)
+                .map_or(0, CodeTranscript::cursor),
+            self.tails.get(session_id).map_or(0, tail::LiveTail::seen),
+        ))
+    }
+
+    /// Gives what was added to `session_id`'s conversation since it held `said`
+    /// entries, and to its tail since it held `seen`, the time this event was
+    /// folded at. A clock nobody set is no time: the entries are numbered and
+    /// carry none.
+    fn stamp(&mut self, session_id: &str, said: usize, seen: usize) {
+        let at = (self.clock.millis() > 0).then_some(self.clock);
+        if let Some(at) = at
+            && self
+                .transcripts
+                .get(session_id)
+                .is_some_and(|transcript| transcript.cursor() > said)
+        {
+            self.transcripts.entry_mut(session_id).stamp_from(said, at);
+        }
+        if let Some(tail) = self.tails.get_mut(session_id) {
+            tail.stamp_since(seen, at, &mut self.sequence);
+        }
+    }
+
+    fn fold(&mut self, event: &CodeEvent) {
         self.board.apply(event, self.clock);
         match event {
             CodeEvent::SubagentCounts(counts) => self.subagent_counts.clone_from(counts),
@@ -1968,6 +2022,7 @@ impl CodeState {
             } => {
                 let mut tail = tail::LiveTail::from_transcript(transcript);
                 tail.restored = true;
+                tail.number(&mut self.sequence);
                 self.tails.insert(session_id.clone(), tail);
                 self.transcripts
                     .insert(session_id.clone(), transcript.clone());
@@ -1983,10 +2038,13 @@ impl CodeState {
                 if self.open_session(session_id).is_none() {
                     return;
                 }
+                // What was saved is taken once. A read that failed took
+                // nothing, so the answer to asking again is still wanted.
                 let known = self
                     .tails
                     .get(session_id)
-                    .is_some_and(|tail| tail.restored);
+                    .is_some_and(|tail| tail.restored && tail.problem.is_none());
+                let peeks = self.tails.get(session_id).map_or(0, |tail| tail.peeks);
                 if let Some(saved) = transcript
                     && !known
                 {
@@ -1997,14 +2055,16 @@ impl CodeState {
                         Some(later) => saved.clone().followed_by(later),
                         None => saved.clone(),
                     };
-                    self.tails
-                        .insert(session_id.clone(), tail::LiveTail::from_transcript(&merged));
+                    let mut tail = tail::LiveTail::from_transcript(&merged);
+                    tail.number(&mut self.sequence);
+                    self.tails.insert(session_id.clone(), tail);
                     self.transcripts.insert(session_id.clone(), merged);
                     self.count_subagents(session_id);
                 }
                 let tail = self.tail(session_id);
                 tail.restored = true;
                 tail.problem.clone_from(error);
+                tail.peeks = peeks.saturating_add(1);
             }
             CodeEvent::TurnStarted { session_id, prompt } => {
                 self.transcript(session_id).start(prompt);

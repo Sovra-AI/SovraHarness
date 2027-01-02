@@ -169,6 +169,7 @@ const fn primary_action_label(action: SkillAction) -> &'static str {
         SkillAction::Training => "Open Training",
         SkillAction::Code => "Open Code",
         SkillAction::CodeAgents => "Open Sessions",
+        SkillAction::CodeCockpit => "Open the Cockpit",
         SkillAction::CodeGit => "Open Git",
         SkillAction::CodeTerminal => "Open terminal",
         SkillAction::CodeLive => "See it running",

@@ -533,6 +533,7 @@ impl Shell {
                 | SkillAction::CodeAgent
                 | SkillAction::CodeGit
                 | SkillAction::CodeAgents
+                | SkillAction::CodeCockpit
                 | SkillAction::CodeTerminal
                 | SkillAction::CodeLive
                 | SkillAction::CodeNewAgent
@@ -718,6 +719,12 @@ impl Shell {
                 self.select_tab(NavTab::Code, cx);
                 self.code_view
                     .update(cx, crate::code_view::CodeView::show_agents);
+            }
+            SkillAction::CodeCockpit => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Code, cx);
+                self.code_view
+                    .update(cx, crate::code_view::CodeView::show_cockpit);
             }
             SkillAction::CodeTerminal => {
                 self.clear_composer(window, cx);

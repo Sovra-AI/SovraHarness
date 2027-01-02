@@ -11,6 +11,17 @@ use super::{CallState, CodeCall, DiffLineKind, FileChange, TodoItem, TodoStatus}
 pub const WORKSPACE: &str = "Code workspace";
 /// The conversation with the helper in the open project.
 pub const CONVERSATION: &str = "Code conversation";
+/// The page that puts the session that needs the person in front. A phone reads
+/// a session by opening it, as from the Sessions page; these name what it passes.
+pub const COCKPIT: &str = "Cockpit";
+/// The row of the project's sessions on that page.
+pub const COCKPIT_SESSIONS: &str = "Sessions of this project";
+/// The answers on the card of the session in front.
+pub const COCKPIT_ANSWERS: &str = "Answers";
+/// What the message box of the session in front is called, before its name.
+pub const COCKPIT_MESSAGE_PREFIX: &str = "Message for ";
+/// The box that starts a session while none is in front.
+pub const COCKPIT_START: &str = "Say what you want done to start a session";
 /// The helper's plan for the task.
 pub const PLAN: &str = "Plan";
 /// The list of projects.

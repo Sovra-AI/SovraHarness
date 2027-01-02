@@ -286,7 +286,11 @@ impl Events {
             .get(session)
             .cloned()
             .unwrap_or_default();
-        let mut preview = CodeState::default();
+        // What the ending adds is as old as now, like everything folded here.
+        let mut preview = CodeState {
+            clock: crate::now(),
+            ..CodeState::default()
+        };
         preview.transcripts.insert(session.to_owned(), transcript);
         if let Some(event) = ending {
             preview.apply(event);
@@ -362,5 +366,48 @@ mod tests {
             events.with_board(|board| board.get("a").map(|card| card.last_words.clone())),
             Some("All done.".to_owned())
         );
+    }
+
+    /// What is kept for saving says when each entry first appeared, so a
+    /// conversation restored later can be read in time order with the others.
+    #[test]
+    fn what_is_kept_for_saving_holds_when_each_entry_appeared() {
+        let (outgoing, _screen) = async_channel::unbounded();
+        let events = Events::from(outgoing);
+        let send = |event| events.try_send(Event::Code(event)).unwrap();
+        let before = crate::now();
+        send(CodeEvent::Loaded {
+            sessions: vec![session("a")],
+            sandboxed: false,
+        });
+        send(CodeEvent::TurnStarted {
+            session_id: "a".into(),
+            prompt: "Fix the login".into(),
+        });
+        for text in ["All ", "done."] {
+            send(CodeEvent::Delta {
+                session_id: "a".into(),
+                thinking: false,
+                text: text.into(),
+            });
+        }
+        // The end of a turn that failed, as it is saved before it is folded.
+        let ending = CodeEvent::TurnEnded {
+            session_id: "a".into(),
+            error: Some("The model could not be reached.".into()),
+            undoable: false,
+        };
+        let kept = events.transcript("a", Some(&ending));
+        assert_eq!(kept.entries.len(), 3, "{:?}", kept.entries);
+        let times: Vec<_> = (0..kept.entries.len())
+            .map(|index| kept.time(index))
+            .collect();
+        assert!(
+            times
+                .iter()
+                .all(|at| at.is_some_and(|at| at >= before && at <= crate::now())),
+            "{times:?}"
+        );
+        assert!(times.windows(2).all(|pair| pair[0] <= pair[1]), "{times:?}");
     }
 }

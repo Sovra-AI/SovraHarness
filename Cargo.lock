@@ -16186,6 +16186,7 @@ dependencies = [
  "divan",
  "jiff",
  "jsonschema 0.67.0",
+ "proptest",
  "rust-stemmers",
  "rust_decimal",
  "serde",

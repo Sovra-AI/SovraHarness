@@ -199,6 +199,26 @@ fn the_same_two_answers_lead_everywhere_and_the_rest_explain_themselves() {
 }
 
 #[test]
+fn the_cockpit_answers_say_what_they_do() {
+    assert_eq!(
+        [ALLOW_ONCE, DENY, LEAVE_FOR_NOW, GIVE_A_HINT, SAVE_CHANGES].map(|choice| choice.label),
+        [
+            "Allow once",
+            "Deny",
+            "Leave it for now",
+            "Give a hint",
+            "Save changes"
+        ]
+    );
+    for choice in [ALLOW_ONCE, DENY, LEAVE_FOR_NOW, GIVE_A_HINT, SAVE_CHANGES] {
+        assert_ne!(choice.explains, "");
+    }
+    // Allowing once promises nothing about the next step; leaving sends nothing.
+    assert!(ALLOW_ONCE.explains.contains("asks again"));
+    assert!(LEAVE_FOR_NOW.explains.contains("Nothing is sent"));
+}
+
+#[test]
 fn commands_that_can_change_files_are_not_described_as_reads() {
     for summary in [
         "Run cat >> shop.py <<EOF",

@@ -32,6 +32,7 @@ criterion = { workspace = true }
 divan = { workspace = true }
 cpu-time = { workspace = true }
 jsonschema = { workspace = true }
+proptest = { workspace = true }
 
 [[bench]]
 name = "search"

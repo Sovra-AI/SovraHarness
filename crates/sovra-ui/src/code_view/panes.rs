@@ -106,13 +106,61 @@ struct PaneView {
 
 /// One entry of a tail, ready to draw.
 #[derive(Clone)]
-struct TailLine {
+pub(super) struct TailLine {
     /// Its place among everything the tail has seen, so its element keeps its
     /// identity (and a selection in it) while older entries leave.
-    key: usize,
-    kind: TailKind,
+    pub(super) key: usize,
+    pub(super) kind: TailKind,
     /// Written so the text view shows it exactly as it is.
-    text: SharedString,
+    pub(super) text: SharedString,
+}
+
+/// Keeps a reader's place in a log that grows at its end, for a pane's tail and
+/// the Cockpit's conversation alike. Someone who scrolled up to read is left
+/// where they are; back within `slack` of the end, the newest line is followed
+/// again. Called on every frame: text is laid out a frame after it arrives, so
+/// the end moves without the log changing.
+pub(super) fn keep_place(
+    scroll: &ScrollHandle,
+    follow: &mut bool,
+    last_offset: &mut gpui_kit::Pixels,
+    slack: gpui_kit::Pixels,
+) {
+    let offset = scroll.offset().y;
+    *follow = follows(*follow, offset, *last_offset, scroll.max_offset().y, slack);
+    *last_offset = offset;
+    if *follow {
+        scroll.scroll_to_bottom();
+    }
+}
+
+/// Whether the end of a log is still followed. `offset` is where it is
+/// scrolled to now and `last` where it was a frame ago (nothing at its start,
+/// less than nothing further down); `max` is how far down it goes.
+///
+/// A move up lets go of the end however small it is: a wheel or a trackpad
+/// sends a few points at a time, and a reader who was pulled back to the end
+/// after each of them could never leave it. Only a move up that is still at
+/// the very end is not the reader's: the log got shorter, or its room taller.
+/// The end is followed again once the reader is back within `slack` of it
+/// without having just moved away.
+fn follows(
+    follow: bool,
+    offset: gpui_kit::Pixels,
+    last: gpui_kit::Pixels,
+    max: gpui_kit::Pixels,
+    slack: gpui_kit::Pixels,
+) -> bool {
+    let end = -max;
+    if offset > last && offset > end {
+        false
+    } else if offset <= end + slack {
+        // Someone who stopped a little short of the end stays there: only
+        // arriving at it, or being at it, takes the end up again.
+        follow || offset < last || offset <= end
+    } else {
+        follow
+    }
 }
 
 /// How a pane is drawn.
@@ -205,6 +253,7 @@ impl CodeView {
         match self.page {
             Page::Agents => self.panes.focus.clone(),
             Page::Session => self.active(cx).map(|session| session.id),
+            Page::Cockpit => self.cockpit_front(),
             Page::Start | Page::New | Page::Git | Page::Terminal => None,
         }
     }
@@ -247,7 +296,7 @@ impl CodeView {
     }
 
     /// Says something plain above the page, such as "Nobody needs you."
-    fn say(&mut self, words: String, cx: &mut Context<Self>) {
+    pub(super) fn say(&mut self, words: String, cx: &mut Context<Self>) {
         self.notice = None;
         self.info = Some(words);
         cx.notify();
@@ -279,6 +328,10 @@ impl CodeView {
                 .map(|card| card.id.clone())
         });
         match target {
+            // On the Cockpit a session of this project comes in front there.
+            Some(id) if self.page == Page::Cockpit && self.cockpit_seats(&id, cx) => {
+                self.cockpit_show(Some(id), window, cx);
+            }
             Some(id) => self.visit_agent(&id, window, cx),
             None => self.say(format!("There is no session {number}."), cx),
         }
@@ -291,6 +344,11 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.page == Page::Cockpit {
+            // The Cockpit steps through what waits, not through every session.
+            self.cockpit_step(forward, window, cx);
+            return;
+        }
         let from = self.current_agent(cx);
         let next = self.on_board(cx, |board| {
             board
@@ -305,6 +363,11 @@ impl CodeView {
 
     /// The next agent that waits for the person, after the one attended to.
     pub(super) fn go_to_needing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Page::Cockpit {
+            // Sessions run outside Sovra are not seats: the title row names them.
+            self.cockpit_step(true, window, cx);
+            return;
+        }
         let from = if self.page == Page::Agents && self.terminals.open.is_some() {
             self.terminals.open.clone()
         } else {
@@ -446,6 +509,7 @@ impl CodeView {
                 }
             }
             Page::Git => self.git_back(window, cx),
+            Page::Cockpit => self.cockpit_step_back(window, cx),
             Page::Start | Page::New | Page::Terminal => {}
         }
     }
@@ -466,6 +530,8 @@ impl CodeView {
         let pane = match self.page {
             Page::Agents => self.attended_pane(),
             Page::Session => None,
+            // The card: what is asked next is there.
+            Page::Cockpit => Some(self.cockpit_keyboard()),
             Page::Start | Page::New | Page::Git | Page::Terminal => return,
         };
         match pane {
@@ -529,20 +595,7 @@ impl CodeView {
         view.loading = wanted;
         view.problem = tail.and_then(|tail| tail.problem.clone());
         let revision = tail.map(sovra_core::code::tail::LiveTail::revision);
-        // Someone who scrolled up to read is left where they are; back at the end,
-        // the newest line is followed again. Checked on every frame, not only when
-        // the tail changes: text is laid out a frame after it arrives, so the end
-        // moves without the tail moving.
-        let offset = view.scroll.offset().y;
-        if offset <= -(view.scroll.max_offset().y - slack) {
-            view.follow = true;
-        } else if offset > view.last_offset {
-            view.follow = false;
-        }
-        view.last_offset = offset;
-        if view.follow {
-            view.scroll.scroll_to_bottom();
-        }
+        keep_place(&view.scroll, &mut view.follow, &mut view.last_offset, slack);
         if view.revision != revision || view.below != below {
             view.revision = revision;
             // The request area is the one place that says what the agent waits for.
@@ -1445,7 +1498,7 @@ impl CodeView {
             .into_any_element()
     }
 
-    fn tail_line(line: &TailLine, cx: &App) -> AnyElement {
+    pub(super) fn tail_line(line: &TailLine, cx: &App) -> AnyElement {
         let t = design::tokens(cx);
         let (role, colour) = match line.kind {
             TailKind::Message | TailKind::Reply | TailKind::Question { .. } => {
@@ -1642,7 +1695,7 @@ impl CodeView {
     /// What a waiting step would change, file by file, as the conversation shows it. It
     /// scrolls with the words above it, so one set of keys reads all of it. The second
     /// part says which files were left out and stays in view beside the answers.
-    fn waiting_change(
+    pub(super) fn waiting_change(
         &self,
         row: &SessionRow,
         ask: &AgentAsk,
@@ -1935,3 +1988,7 @@ impl CodeView {
         foot.into_any_element()
     }
 }
+
+#[cfg(test)]
+#[path = "panes_follow_tests.rs"]
+mod follow_tests;

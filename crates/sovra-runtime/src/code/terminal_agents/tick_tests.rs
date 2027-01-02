@@ -13,8 +13,10 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    time::Duration,
 };
+// Only the measuring test reads processor time, and it is built on Linux alone.
+#[cfg(target_os = "linux")]
+use std::time::Duration;
 
 /// A made-up home folder with the records of every program Sovra looks for.
 struct Home {

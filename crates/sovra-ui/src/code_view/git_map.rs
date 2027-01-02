@@ -81,7 +81,8 @@ impl CodeView {
     }
 
     pub(super) fn after_project_selection(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.page, Page::Git | Page::Terminal) {
+        // The Cockpit follows the project in front by itself.
+        if matches!(self.page, Page::Git | Page::Terminal | Page::Cockpit) {
             if !self.rail_fits() {
                 self.rail_open = None;
             }

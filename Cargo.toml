@@ -29,6 +29,8 @@ rust_decimal = { version = "1.43.0", default-features = false, features = ["std"
 # Statistical benchmarks stay in dev-dependencies and never ship with the app.
 criterion = { version = "=0.8.2", default-features = false, features = ["cargo_bench_support"] }
 cpu-time = "=1.0.0"
+# Random sequences of inputs for pure reducers; a dev-dependency only.
+proptest = "1.12.0"
 # Cross-platform USB serial enumeration for the bundled Pico plugin. No port is opened.
 serialport = { version = "=4.10.1", default-features = false }
 # Local network discovery for the Pi setup; runtime owns its bounded lifetime.

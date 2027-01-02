@@ -129,7 +129,33 @@ pub fn added_notice(words: &str) -> String {
 
 /// What the agent is told when the person added to its goal between turns.
 pub fn added_feedback(words: &str) -> String {
-    format!("The person added to this goal: {}", words.trim())
+    format!("{ADDED_FEEDBACK}{}", words.trim())
+}
+
+/// What the conversation shows for the request that starts work on a goal.
+pub fn set_shown(objective: &str) -> String {
+    format!("{SET_SHOWN}{objective}")
+}
+
+/// What the conversation shows for the request that carries on with added words.
+pub fn added_shown(words: &str) -> String {
+    format!("{ADDED_SHOWN}{}", words.trim())
+}
+
+const SET_SHOWN: &str = "Goal: ";
+const ADDED_SHOWN: &str = "Added to the goal: ";
+const ADDED_FEEDBACK: &str = "The person added to this goal: ";
+
+/// The person's own words in a request about a goal, as the conversation shows
+/// it ([`set_shown`], [`added_shown`]) or as it was steered in
+/// ([`added_feedback`]): Sovra's wording around them is not something they
+/// said. `None` for any other request.
+pub fn own_words(prompt: &str) -> Option<&str> {
+    let prompt = prompt.trim_start();
+    [SET_SHOWN, ADDED_SHOWN, ADDED_FEEDBACK]
+        .iter()
+        .find_map(|lead| prompt.strip_prefix(lead))
+        .map(str::trim)
 }
 
 /// A new agent for `objective` beside `session`: on the same project, with the same

@@ -639,6 +639,9 @@ While a Code project is open, the status bar shows what it has used so far: toke
 cost when the model's price is listed in Models, and how full the model's context is
 (`12.3k tokens · $0.04 · 18% of context`). `/usage` gives the full breakdown: tokens sent
 and written, cache reads and writes, thinking, cost and context.
+On the Cockpit the status bar shows what the session in front has used, and nothing on
+the screen of all sessions: it never shows another session's numbers under that page.
+The model named beside it there is the chat model, not a project's own.
 
 ## Built-in commands
 
@@ -861,6 +864,33 @@ When the folder is missing, check the path and press **Create the folder** or
 and command output. Board setup remains available through
 **Plugins → Made by Sovra**.
 
+### The Cockpit
+
+With several sessions in one project, **Code → Cockpit** (or `/cockpit`) shows the
+one that needs you instead of a list to search. It has no terminal.
+
+1. Open **Cockpit** in Code's top bar. The tab says how many sessions wait.
+2. The row at the top lists every session of the project. The one that has waited
+   longest for you is in front, with its goal and the last thing you told it.
+3. Its card shows exactly what it asks. Press **Allow once**, **Always allow**,
+   **Deny**, an answer to its question, or **Tell it what to do instead**.
+4. Your answer waits 5 seconds in a line with **Cancel** and **Send now**, while the
+   next session that waits comes in front. **Cancel** takes it back and returns to
+   that session. An answer still held when Sovra quits is not sent; the request
+   waits for you.
+5. To say something to the session in front, type in the box under its conversation
+   and press Enter. A message is sent at once. Each session keeps its own draft.
+6. When nothing needs you the page says so and lists what every session is doing.
+   Type what you want done in the box there to start another session.
+
+The screen never changes under your hands: while you type, while an answer is held
+or while a session is in front, a new request is one line with **Show it**, and a
+key or click in the moment after the screen moved is not taken. With the card
+selected, **A** allows, **D** denies, **1** to **9** answer a question, **J** and
+**K** step through what waits, **R** goes to the message box and **Z** cancels a held
+answer; letters typed in a box are only letters. Every part and every key is
+described in [The Cockpit](coding-agents.md#the-cockpit).
+
 ### How much the helper asks
 
 Choose the coding model under **More**, and how much the helper asks with the first
@@ -918,6 +948,12 @@ and when a turn ends or is stopped. A crash can lose the last words of the reply
 what a step printed since the last save, but not the request, the steps that can change
 something, or the messages that waited.
 Changing models keeps the conversation.
+
+A saved conversation also keeps when each message, reply and step first appeared: a
+step keeps the time it started, and a reply the time of its first words. A
+conversation saved before Sovra kept these times opens as before, and its entries
+have no time: none is made up for them. A conversation saved with times opens in an
+older build of Sovra without them.
 
 When Sovra quits, crashes or is ended in the middle of a turn, the session is shown as
 interrupted the next time Sovra opens, and its steps say what is known: a step that had
