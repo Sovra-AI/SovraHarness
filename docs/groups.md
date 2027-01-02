@@ -136,7 +136,8 @@ locally. `Artifacts` and `Projects` show only a subtle hint pointing to
   skill, **Share with <group>** on something saved, and the quick share on a saved
   detail are there when you are in one group. With more, **Share…** asks which
   one. Changes to something a group already has go back to that group, and the
-  button names it.
+  button names it. In the sheet, changes go out as a new version only to the same
+  people as before. Anyone else you choose gets a copy of their own.
 - **Sidebar badges:** **Groups** displays total unread items across all
   memberships, and **Models** hides its **Setup** badge whenever any joined
   group can answer chat turns.

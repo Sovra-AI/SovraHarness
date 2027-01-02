@@ -412,7 +412,12 @@ impl GroupShareSheet {
                 kind,
                 language,
                 content,
-                new_version_of,
+                // A new version goes to everyone who has the one before, whoever is chosen
+                // here. For others this is a copy of its own.
+                new_version_of: new_version_of.filter(|before| {
+                    (shell.models().read(cx).groups.artifacts.iter())
+                        .any(|shared| shared.id == *before && shared.space == space)
+                }),
                 local_id,
                 with: shell.share_sheet.selected_person,
                 space: Some(space),

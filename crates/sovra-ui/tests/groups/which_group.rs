@@ -328,3 +328,30 @@ fn a_note_goes_to_the_group_whose_page_it_was_written_on(cx: &mut TestAppContext
         "{sent:?}"
     );
 }
+
+/// Regression: a new version went to everyone who had the one before, whoever was chosen
+/// on the sheet.
+#[gpui_kit::test]
+fn a_new_version_for_one_person_is_not_sent_to_the_whole_group(cx: &mut TestAppContext) {
+    let desk = Desk::open(cx, &[]);
+    let original = letter_shared_before(&desk, cx);
+    for (chosen, goes_on) in [
+        ("share-sheet-everyone".into(), Some(original)),
+        (("share-sheet-person", 0usize).into(), None),
+    ] {
+        let chosen: gpui_kit::ElementId = chosen;
+        desk.go(cx, NavTab::Artifacts);
+        desk.click(cx, "artifact-share-sheet");
+        desk.click(cx, chosen.clone());
+        desk.click(cx, "share-sheet-submit");
+        let sent = desk.sent();
+        let [GroupCommand::In { command, .. }] = sent.as_slice() else {
+            panic!("{chosen}: {sent:?}");
+        };
+        let GroupCommand::ShareArtifact { new_version_of, .. } = &**command else {
+            panic!("{chosen}: {command:?}");
+        };
+        assert_eq!(*new_version_of, goes_on, "{chosen}");
+        desk.taken(cx, &sent);
+    }
+}

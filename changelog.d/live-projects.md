@@ -18,7 +18,8 @@
   shared yet" with **Try again**, and **Stop sharing** ends it.
 - **"Just one person" is never everyone.** When another group was on screen, sharing with
   one person could go to the whole group. If Sovra can't tell who you are in the chosen
-  group, it now sends nothing.
+  group, it now sends nothing. A new version of something saved that you share with one
+  person also goes to that person only, and not to everyone who had the version before.
 - **Sovra no longer guesses which group you mean.** With two groups, the share sheet
   opened with the one you looked at last already chosen, so one press could send the
   family's trip to Work. It now asks you to choose first, for projects, replies, saved
