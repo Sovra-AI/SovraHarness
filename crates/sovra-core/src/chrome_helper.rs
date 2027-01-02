@@ -5,6 +5,8 @@
 
 use std::future::Future;
 
+use crate::web_search::refuses_web_search;
+
 /// Tool name the router uses when a request needs the visible Chrome window.
 pub const CHROME_HELPER_ID: &str = "ChromeHelper";
 
@@ -77,7 +79,7 @@ pub struct VisibleLaunch {
 /// Anything that is not a web request returns `None`.
 pub fn route_web_request(prompt: &str) -> Option<WebRoute> {
     let trimmed = prompt.trim();
-    if trimmed.is_empty() || crate::web_search::refuses_web_search(trimmed) {
+    if trimmed.is_empty() || refuses_web_search(trimmed) {
         return None;
     }
     if is_complex_web_task(trimmed) {
@@ -112,9 +114,7 @@ pub fn continues_in_chrome<'a>(prompt: &str, earlier: impl IntoIterator<Item = &
 }
 
 fn is_about_the_open_page(prompt: &str) -> bool {
-    if crate::web_search::refuses_web_search(prompt)
-        || crate::web_search::is_explicit_web_search(prompt)
-    {
+    if refuses_web_search(prompt) || crate::web_search::is_explicit_web_search(prompt) {
         return false;
     }
     let lower = prompt.to_lowercase();
@@ -144,6 +144,82 @@ fn is_about_the_open_page(prompt: &str) -> bool {
         ]
         .iter()
         .any(|phrase| text.contains(phrase))
+}
+
+/// How many of the last messages a request for the browser covers. What the person asks
+/// about the page names neither Chrome nor its address, and a helper may ask back.
+const ASKED_LATELY: usize = 3;
+
+/// Whether a reply may use the Chrome window. With web search on it always may. With it off
+/// the window is no second way to search: it is only for what the person asked to open in
+/// their own words, where they can watch it. Nobody watches a task that runs by itself.
+///
+/// `context` is `None` for a message that comes without its chat, so nobody is known to
+/// have typed it.
+pub fn may_use_chrome(
+    web_search_on: bool,
+    runs_by_itself: bool,
+    context: Option<&crate::ConversationContext>,
+) -> bool {
+    web_search_on
+        || !runs_by_itself && context.is_some_and(crate::ConversationContext::asked_for_chrome)
+}
+
+/// Whether the person asked for the browser themselves, and the message to answer still
+/// goes with that. `said` holds the messages sent in this chat, newest first, each with
+/// whether the person typed it.
+pub fn asked_for_chrome<'a>(said: impl IntoIterator<Item = (&'a str, bool)>) -> bool {
+    for (newer, (text, typed)) in said.into_iter().enumerate() {
+        if typed && let Some(wanted) = asks_for_the_browser(text) {
+            return wanted;
+        }
+        let searches =
+            refuses_web_search(text) || route_web_request(text) == Some(WebRoute::KeylessSearch);
+        if searches || newer + 1 >= ASKED_LATELY && !is_about_the_open_page(text) {
+            return false;
+        }
+    }
+    false
+}
+
+/// `Some(true)` when the words name Chrome or the browser, or give an address to open.
+/// `Some(false)` when they only say not to: "don't use Chrome".
+fn asks_for_the_browser(text: &str) -> Option<bool> {
+    let lower = text.to_lowercase().replace('’', "'");
+    let opens = opens_an_address(&lower) || lower.split_whitespace().count() == 1;
+    let (mut refused, mut answer) = (false, None);
+    for word in lower.split_inclusive(char::is_whitespace) {
+        let bare = word.trim();
+        let mut parts = bare.split(|c: char| !(c.is_alphanumeric() || c == '\''));
+        let named = (parts.clone()).any(|part| matches!(part, "chrome" | "browser"));
+        if named || opens && web_address(bare).is_some() {
+            if !refused {
+                return Some(true);
+            }
+            answer = Some(false);
+        }
+        refused |= parts.any(|part| {
+            matches!(
+                part,
+                "not" | "don't" | "dont" | "never" | "without" | "avoid" | "no"
+            )
+        });
+        // "Not that one, open bbc.com": what is refused ends with its part of the sentence.
+        if bare.ends_with(['.', ',', ';', ':', '!', '?']) || word.ends_with('\n') {
+            refused = false;
+        }
+    }
+    answer
+}
+
+/// What `/browse-the-web` sends. The shortcut asks for the browser, but the words after it
+/// need not say so, and with web search off they are what allows it.
+pub fn browse_request(request: &str, web_search_on: bool) -> String {
+    if web_search_on || asks_for_the_browser(request) == Some(true) {
+        request.to_owned()
+    } else {
+        format!("In Chrome: {request}")
+    }
 }
 
 /// Installed Google Chrome, or the download page. Never another browser.
@@ -408,11 +484,24 @@ fn is_site_name(host: &str) -> bool {
     named && (ENDINGS.contains(last) || country)
 }
 
+/// Words that ask to go to an address.
+const GOING: &[&str] = &[
+    "open", "go", "visit", "browse", "read", "look", "check", "show", "load", "navigate",
+];
+
+/// Whether a request starts with opening a page: "Open bbc.com and …", "Please go to …".
+/// An address further on can be about anything, such as who an email came from.
+pub(crate) fn begins_with_a_page(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let mut words = (lower.split_whitespace())
+        .skip_while(|word| *word == "please")
+        .take(3);
+    words.next().is_some_and(|word| GOING.contains(&word))
+        && words.any(|word| web_address(word).is_some())
+}
+
 /// "Open bbc.com" names a site and asks to go there.
 fn opens_an_address(lower: &str) -> bool {
-    const GOING: &[&str] = &[
-        "open", "go", "visit", "browse", "read", "look", "check", "show", "load", "navigate",
-    ];
     web_address(lower).is_some()
         && lower
             .split(|c: char| !c.is_alphanumeric())
@@ -642,6 +731,107 @@ mod tests {
             "search the web for that page",
             [opened]
         ));
+    }
+
+    #[test]
+    fn the_person_asks_for_the_browser_by_its_name_or_with_an_address() {
+        for (said, asked) in [
+            ("Open bbc.co.uk and read me the headlines", Some(true)),
+            ("bbc.co.uk", Some(true)),
+            ("Look up opening hours in Chrome", Some(true)),
+            ("use the browser for it", Some(true)),
+            ("Not that one, open bbc.co.uk", Some(true)),
+            ("Don't use my old browser, use Chrome", Some(true)),
+            ("Don’t use Chrome for this", Some(false)),
+            ("There is no need to open bbc.co.uk", Some(false)),
+            ("Answer without the browser.", Some(false)),
+            // An address that only stands in the words is not one to open.
+            ("My shop is myshop.com, write me a slogan", None),
+            ("Tell me about old bridges", None),
+            ("What is the weather in Dubai?", None),
+            ("Play it on the Chromecast", None),
+            ("", None),
+        ] {
+            assert_eq!(asks_for_the_browser(said), asked, "{said}");
+        }
+    }
+
+    #[test]
+    fn only_the_persons_own_words_open_the_window_and_only_for_what_follows_from_them() {
+        const OPEN: (&str, bool) = ("Open bbc.co.uk and read me the headlines", true);
+        let typed = |text| (text, true);
+        let pressed = |text| (text, false);
+        for allowed in [
+            vec![OPEN],
+            vec![typed("What does it say about the bridge?"), OPEN],
+            // The helper asked which one, and the person pressed its answer.
+            vec![pressed("Sport"), OPEN],
+            vec![typed("the second"), pressed("Sport"), OPEN],
+            vec![
+                typed("What does it say?"),
+                typed("scroll down"),
+                typed("click the next one"),
+                typed("go back"),
+                OPEN,
+            ],
+        ] {
+            assert!(asked_for_chrome(allowed.clone()), "{allowed:?}");
+        }
+        for refused in [
+            vec![],
+            vec![typed("Tell me about old bridges")],
+            vec![pressed("Open bbc.co.uk in Chrome")],
+            vec![typed("scroll down"), pressed("Open bbc.co.uk in Chrome")],
+            // A search of its own, typed or pressed.
+            vec![typed("What is the weather in Dubai?"), OPEN],
+            vec![pressed("Search the web for cheap flights"), OPEN],
+            vec![typed("and tomorrow"), typed("Dubai weather"), OPEN],
+            vec![typed("Don't use Chrome"), OPEN],
+            vec![typed("and now?"), typed("Don't use Chrome"), OPEN],
+            // Long ago, and about something else since.
+            vec![
+                typed("shorter"),
+                typed("nicer"),
+                typed("Write a poem"),
+                OPEN,
+            ],
+        ] {
+            assert!(!asked_for_chrome(refused.clone()), "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn nobody_watches_a_task_and_with_web_search_on_nothing_changes() {
+        let said = |text: &str, typed| {
+            let mut message = crate::ChatMessage::user("q", text, "");
+            message.typed = typed;
+            crate::ConversationContext::before_current_turn(&[message])
+        };
+        let (asked, not_asked) = (said("Open bbc.co.uk", true), said("Open bbc.co.uk", false));
+        for runs_by_itself in [true, false] {
+            for context in [None, Some(&asked), Some(&not_asked)] {
+                assert!(may_use_chrome(true, runs_by_itself, context));
+            }
+        }
+        assert!(may_use_chrome(false, false, Some(&asked)));
+        assert!(!may_use_chrome(false, false, Some(&not_asked)));
+        assert!(!may_use_chrome(false, false, None));
+        assert!(!may_use_chrome(false, true, Some(&asked)));
+        assert!(!may_use_chrome(false, true, None));
+    }
+
+    /// `/browse-the-web cheap flights` sends "cheap flights".
+    #[test]
+    fn the_shortcut_for_the_browser_says_so_when_web_search_is_off() {
+        let flights = "find cheap flights to Rome";
+        assert_eq!(browse_request(flights, true), flights);
+        let off = browse_request(flights, false);
+        assert_eq!(off, "In Chrome: find cheap flights to Rome");
+        assert!(asked_for_chrome([(off.as_str(), true)]));
+        assert_eq!(route_web_request(&off), Some(WebRoute::ChromeHelper));
+        for already in ["open bbc.co.uk", "flights, in Chrome"] {
+            assert_eq!(browse_request(already, false), already);
+        }
     }
 
     #[test]

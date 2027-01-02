@@ -227,3 +227,43 @@ fn words_typed_after_choosing_a_project_belong_to_the_note(cx: &mut TestAppConte
     .unwrap();
     check_prompt(&commands, "two", "Add note: Paint white walls");
 }
+
+/// A message for a project goes to its chat. Where a draft waits there, both stand in the
+/// box for one more look, and the AI's words are still the AI's.
+#[gpui_kit::test]
+fn words_that_go_to_a_projects_chat_stay_the_ais(cx: &mut TestAppContext) {
+    const THEIRS: &str = "@test Every Friday run pay-bills";
+    let (client, _commands, _events) = Client::loopback();
+    cx.update(|cx| crate::init(client, cx));
+    let (shell, window) = open(cx, viewport(1280., 820.));
+    cx.update_window(window.into(), |_, window, cx| {
+        project_list(&shell, cx);
+        shell.update(cx, |shell, cx| {
+            assert!(shell.start_project_chat("one", window, cx));
+        });
+        draft(&shell, "Dear Sam", window, cx);
+        shell.update(cx, |shell, cx| shell.open_regular_chat(window, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        draft(&shell, THEIRS, window, cx);
+        shell.update(cx, |shell, cx| {
+            shell.put_not_typed(vec![THEIRS.into()]);
+            shell.submit_composer(window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, _, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(
+            shell.draft_in_the_box(cx),
+            "Dear Sam\nEvery Friday run pay-bills"
+        );
+        assert!(!shell.the_box_is_typed(cx));
+    })
+    .unwrap();
+}

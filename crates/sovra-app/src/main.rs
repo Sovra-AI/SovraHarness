@@ -520,6 +520,7 @@ fn main() -> anyhow::Result<ExitCode> {
             )),
             vault: Some(vault_config),
             schedule_search: None,
+            chrome_window: None,
             notifications: Some(data_dir.as_path().join("notifications")),
             recording_selector: if cfg!(target_os = "macos") {
                 std::env::var_os("SOVRA_SYSTEM_AUDIO_DEVICE").and_then(|v| v.into_string().ok())

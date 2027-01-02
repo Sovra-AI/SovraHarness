@@ -282,18 +282,22 @@ and plugin-deadline checks:
   with a fresh password for its limited SQL account on each start. The record
   files use local filesystem protection. Records returned to chat may go to
   the selected model provider. [Storage on this computer](docs/local-storage.md).
-- The Chrome plugin drives a separate Chrome profile once the person asks for a
-  web task; it does not ask again for each page. What it reads can go to the
-  selected model provider. Words on a page can try to mislead the model. The
-  helper refuses password and payment fields. After each step, the helper sends
-  a bounded viewport screenshot to Sovra so it can be displayed inline in chat
-  (and on paired phones via `DataQuery::Media`); screenshots are skipped when a
-  payment field or filled password field is visible on screen, and screenshot
-  bytes are stored locally and never sent to the model provider. While that
-  window is open, Chrome listens on a random local debugging port, so another
-  program running as the same person can control that window and any site
-  signed in there. The everyday Chrome profile is not used.
-  [Chrome](docs/plugins.md#chrome).
+- The Chrome plugin drives a separate Chrome profile; it does not ask again for
+  each page. With **Web search** on, the AI may use it for a web task in a chat
+  and in a scheduled task. With it off, the AI is given the window only in a
+  chat, and only when the person's own typed words name Chrome or the browser or
+  give an address to open, or they send `/browse-the-web`, and for the messages
+  that follow from that. A task that runs by itself never gets it then. What it
+  reads can go to the selected model provider. Words on a page can try to
+  mislead the model. The helper refuses password and payment fields. After each
+  step, the helper sends a bounded viewport screenshot to Sovra so it can be
+  displayed inline in chat (and on paired phones via `DataQuery::Media`);
+  screenshots are skipped when a payment field or filled password field is
+  visible on screen, and screenshot bytes are stored locally and never sent to
+  the model provider. While that window is open, Chrome listens on a random
+  local debugging port, so another program running as the same person can
+  control that window and any site signed in there. The everyday Chrome profile
+  is not used. [Chrome](docs/plugins.md#chrome).
 - Online storage on the public internet, and on a home or office network, uses
   HTTPS. Plain HTTP is only for a service on this computer.
 - A sign-in name is resolved before it is used, and Sovra connects only to the
@@ -330,22 +334,22 @@ and plugin-deadline checks:
 - Group discovery is optional. Relay-only mode does not start group mDNS.
   If nearby discovery fails, exchange a private invite link through a trusted
   channel. Sovra never sends the six-digit code to a public directory.
-- Instructions to a model are not permission. A document, a saved fact, or a
-  tool result can ask for the wrong action. Some trusted recipients and
-  confirmed schedules send without a fresh confirmation, and a message that
-  has already been delivered cannot be pulled back from this computer. The AI cannot write a
-  task that names a skill its person keeps for themselves, nor run or resume one that begins
-  with it, unless the person typed that skill's name in one of their last three messages of
-  that chat. A message that a button, a task or a workflow sent, one from WhatsApp or
-  Telegram, and one saved by an earlier version do not count. Words the AI wrote for a
-  button, a place or a choice are sent without the `/` of a shortcut, also from a paired
-  phone, so a press starts and names no skill. Tasks that come due are not asked again.
-  Removing
-  a computer from a group does not erase history or keys already shared.
-  Paired phones keep the access they were granted. GitHub sign-in requests
-  repository and organization read access. A development screenshot shows what
-  is on screen. Read-aloud text is passed on the speech program's command line.
-  A browser preview of a site hosted on this computer can run that site's scripts.
+- Instructions to a model are not permission. A document, a saved fact, or a tool result can
+  ask for the wrong action. Some trusted recipients and confirmed schedules send without a
+  fresh confirmation, and a message that has already been delivered cannot be pulled back
+  from this computer. The AI cannot write a task that names a skill its person keeps for
+  themselves, nor run or resume one that begins with it, unless the person typed that
+  skill's name in one of their last three messages of that chat. A message that a button, a
+  task or a workflow sent, one from WhatsApp or Telegram, and one saved by an earlier
+  version do not count. Words that a screen put in the message box, and the example of a
+  skill Sovra did not make, do not count as typed unless the person changed them, and start
+  no skill. Words the AI wrote for a button, a place or a choice are sent without the `/` of
+  a shortcut, also from a paired phone, so a press starts and names no skill. Tasks that
+  come due are not asked again. Removing a computer from a group does not erase history or
+  keys already shared. Paired phones keep the access they were granted. GitHub sign-in
+  requests repository and organization read access. A development screenshot shows what is
+  on screen. Read-aloud text is passed on the speech program's command line. A browser
+  preview of a site hosted on this computer can run that site's scripts.
 - Dependency advisory exceptions in `deny.toml` are reviewed on purpose and are
   not a ban on `unsafe` inside third-party libraries.
 
@@ -1116,28 +1120,31 @@ asks it to open a conversation; no prompt is sent. A sign-in that waits on the h
 can be stopped by the person, which ends the helper's program, and one press waits
 at most five minutes. A phone cannot start a sign-in.
 
-When Chat prepares a new coding project, a named folder lookup scans local
-directory names under the home folder, up to five levels deep. It skips hidden
-directories and symbolic links while scanning. An explicit path or picked
-folder is checked directly. The lookup reads no project file contents. Requested
-web research uses the web search setting and skill. Scheduled research follows the same
-setting: while it is off, a task neither searches nor sends. The query is built from
-recognized public topics, without sending the folder path or conversation to
-search engines. Sovra can also read public setup guides for that topic.
-The proposed path and results appear in chat history. Check the editable
-request before starting. The chosen helper receives the included chat context
-and web excerpts, which should be treated as untrusted references.
-Opening Git, refreshing and reviewing a merge use local data. A paired
-phone can read branch names, worktree paths, commit details and changed file
-names for a known project. The desktop and phone can approve a local merge
-or a fast-forward pull after review. The confirmation must match the kind
-of review. The computer rechecks the destination and reviewed commits. A pull can contact the configured upstream over HTTPS
-or SSH or read an absolute local path. Git prompts and credential helpers
-are disabled. SSH can use existing authentication. These actions never push,
-switch branches or remove the source worktree. Git hooks are disabled and
-new merge commits are unsigned. Use Git directly for required hooks or signing.
-Instructions are a personal checklist. Asking a helper sends the instructions
-as a normal coding message with that helper’s permissions.
+When Chat prepares a new coding project, a named folder lookup scans local directory
+names under the home folder, up to five levels deep. It skips hidden directories and
+symbolic links while scanning. An explicit path or picked folder is checked directly.
+The lookup reads no project file contents. Requested web research uses the web search
+setting and skill. Scheduled research follows the same setting: while it is off, a task
+neither searches nor sends. A task that asks the AI gets no web search, no research
+helper and no Chrome window while it is off. A saved **Always allow** does not cover a
+command that reads a web page (`curl`, `wget` and similar, or any command with a web
+address in it) in such a task: it is asked about each time. The setting does not cover
+plugins and connected services, nor what a program or script the person always allowed
+does by itself. The query is built from recognized public topics, without sending the
+folder path or conversation to search engines. Sovra can also read public setup guides
+for that topic. The proposed path and results appear in chat history. Check the
+editable request before starting. The chosen helper receives the included chat context
+and web excerpts, which should be treated as untrusted references. Opening Git,
+refreshing and reviewing a merge use local data. A paired phone can read branch names,
+worktree paths, commit details and changed file names for a known project. The desktop
+and phone can approve a local merge or a fast-forward pull after review. The
+confirmation must match the kind of review. The computer rechecks the destination and
+reviewed commits. A pull can contact the configured upstream over HTTPS or SSH or read
+an absolute local path. Git prompts and credential helpers are disabled. SSH can use
+existing authentication. These actions never push, switch branches or remove the source
+worktree. Git hooks are disabled and new merge commits are unsigned. Use Git directly
+for required hooks or signing. Instructions are a personal checklist. Asking a helper
+sends the instructions as a normal coding message with that helper’s permissions.
 
 A paired phone can read the list of sessions (titles, full project and worktree paths, branches, file names and the
 start of each reply, how many messages wait for each, and the full words of the next

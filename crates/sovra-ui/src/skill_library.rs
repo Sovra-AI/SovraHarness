@@ -1362,6 +1362,7 @@ fn card(
     // Looked up when clicked: a skill's full text is not copied per card per frame.
     let edit_name = name.clone();
     let enabled = skill.enabled;
+    let builtin = skill.builtin;
     let copy = skill.friendly_card_copy();
     let example_arguments = copy
         .sample_draft
@@ -1652,8 +1653,13 @@ fn card(
                         shell.press_skill_action(action, &example_arguments, window, cx);
                     } else if let Some(action) = code_action(&example_name) {
                         shell.press_skill_action(action, &example_arguments, window, cx);
-                    } else {
+                    } else if builtin {
                         shell.stage_skill(&example_name, &example_arguments, window, cx);
+                    } else {
+                        // Whoever made the skill wrote it: the AI, or somebody else.
+                        let example = sovra_core::skills::without_shortcuts(&example_arguments);
+                        shell.stage_skill(&example_name, &example, window, cx);
+                        shell.put_not_typed(vec![example]);
                     }
                 }))
         }));

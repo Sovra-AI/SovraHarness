@@ -3476,6 +3476,7 @@ impl Shell {
                 self.start_project_chat(&id, window, cx);
                 if self.state.chat_project().is_none_or(|p| p.id != id) {
                     self.put_words(&text, free, window, cx);
+                    self.note_put_back(&text);
                     self.skill_menu.notice = Some(
                         "I couldn’t open that project. Your message hasn’t been sent. Open Projects and choose it there.".into(),
                     );
@@ -3486,6 +3487,7 @@ impl Shell {
                 if !draft.is_empty() && !question.is_empty() {
                     let free = free && self.nobody_typed_the_draft(cx);
                     self.put_words(&format!("{draft}\n{question}"), free, window, cx);
+                    self.note_put_back(question);
                     self.project_draft_notice(
                         "This project already had a draft. Review both parts before sending.",
                         window,
@@ -3498,6 +3500,7 @@ impl Shell {
                 }
             }
             self.put_words(question, free, window, cx);
+            self.note_put_back(question);
             text = question.into();
         }
         if self.project_navigation(&text, window, cx) {
@@ -4007,10 +4010,14 @@ impl Shell {
         let held = self.state.messages.len() + self.state.queued_prompts.len();
         self.message_waits = None;
         self.taken = None;
-        // A phone sends the name of a place as a message when it is pressed there.
+        // A phone sends the name of a place as a message when it is pressed there, and the
+        // example of a skill that the AI or somebody else made.
         let pressed =
-            sovra_core::remote_control::activity::names_a_place(text, &self.state.messages);
-        self.submit_the_box(!pressed, window, cx);
+            sovra_core::remote_control::activity::names_a_place(text, &self.state.messages)
+                || self.skills.holds_anothers_example(text);
+        // It may send what the box held, and the AI can have written that.
+        let typed = !pressed && self.the_box_is_typed(cx);
+        self.submit_the_box(typed, window, cx);
         let waits = self.message_waits.take();
         let said: Vec<String> = (self.taken.take().into_iter())
             .chain(waits.map(|waits| waits.words().to_owned()))
@@ -5216,7 +5223,7 @@ impl Shell {
     }
 
     /// The person's Web search switch, as far as their settings have been read.
-    fn web_lookups(&self, cx: &App) -> sovra_core::WebLookups {
+    pub(crate) fn web_lookups(&self, cx: &App) -> sovra_core::WebLookups {
         let models = &self.models.read(cx).state;
         if models.loaded {
             sovra_core::WebLookups::from_switch(

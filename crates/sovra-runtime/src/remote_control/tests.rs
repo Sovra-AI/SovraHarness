@@ -1910,7 +1910,10 @@ impl AllowDesk {
         command: &str,
         description: &str,
     ) -> JoinHandle<sovra_core::terminal::TerminalOutcome> {
-        let access = self.terminal.access().expect("terminal enabled");
+        let access = self
+            .terminal
+            .access("chat", false)
+            .expect("terminal enabled");
         let request = sovra_core::terminal::TerminalRequest {
             session_id: "chat-1".into(),
             call_id: "call_0".into(),

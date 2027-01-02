@@ -193,7 +193,8 @@ separately. See [local model setup](local-models.md) for presets and troubleshoo
 A local chat model alone does not disable web search, remote
 tools or group networking; see [network destinations](network.md#network-destinations).
 **Web search** under **Settings → Memory & tools** turns web lookups off for chat, Code and
-[scheduled tasks](schedules.md#when-web-search-is-off).
+[scheduled tasks](schedules.md#when-web-search-is-off). [Chrome](plugins.md#chrome) then opens
+only when you ask for it in a chat.
 
 ## Keep a company decision
 

@@ -559,19 +559,20 @@ messages to arbitrary outbound messaging tools. Read results explicitly label
 message content untrusted. The send actor distinguishes not-sent, unconfirmed,
 and refused outcomes; an ambiguous lost send is not blindly repeated.
 
-A trusted recipient can receive a limited number of sends per turn without
-review; UI-prepared drafts still require review. Confirmed scheduled jobs also
-send without a new review at execution time. The AI cannot
-write a task that names a skill its person keeps for themselves, nor run or resume one that
-begins with it, unless the person typed that skill's name in one of their last three
-messages of that chat. A message that a button, a task or a workflow sent, one from WhatsApp
-or Telegram, and one saved by an earlier version do not count. Tasks that come due are not
-asked again. Thus “every message requires a
-fresh confirmation” would be inaccurate. Trusting a chat and scheduling a send
-are security-relevant grants, especially when external message text enters
-model context. The recipient's service and devices also hold their own copies;
-local deletion cannot revoke a delivered message.
-Evidence: [messaging authorization and delivery](../crates/sovra-runtime/src/connections/messaging.rs).
+A trusted recipient can receive a limited number of sends per turn without review;
+UI-prepared drafts still require review. Confirmed scheduled jobs also send without a new
+review at execution time. The AI cannot write a task that names a skill its person keeps for
+themselves, nor run or resume one that begins with it, unless the person typed that skill's
+name in one of their last three messages of that chat. A message that a button, a task or a
+workflow sent, one from WhatsApp or Telegram, and one saved by an earlier version do not
+count. Words that a screen put in the message box, and the example of a skill Sovra did not
+make, do not count as typed unless the person changed them, and start no skill. Tasks that
+come due are not asked again. Thus “every message requires a fresh confirmation” would be
+inaccurate. Trusting a chat and scheduling a send are security-relevant grants, especially
+when external message text enters model context. The recipient's service and devices also
+hold their own copies; local deletion cannot revoke a delivered message. Evidence:
+[messaging authorization and
+delivery](../crates/sovra-runtime/src/connections/messaging.rs).
 
 **Group discovery.** Local multicast can be unavailable at startup or stop
 delivering announcements later. Switching to an explicit invite uses the
@@ -739,7 +740,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, chunked client-local media streaming via `DataQuery::Media` over E2E-encrypted Iroh QUIC (relays observe size/timing only; no LAN HTTP server), answering waiting terminal and messaging cards, only with a choice that card offers, and trying, running, stopping, turning on and off and answering workflows, and approving a plan for one. A paired phone can review a research plan, pause, start, replan or cancel it and save research preferences. It also includes reading and changing Knowledge: saved details, people, connected folders and what waits for a yes |
 | Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
-| Browse a website in Chrome | Request → separate Chrome profile → page text to the model; bounded viewport screenshots saved locally for chat and paired phones (never sent to the model) | No per-page confirmation; screenshots skipped on visible payment or filled password fields; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
+| Browse a website in Chrome | Request → separate Chrome profile → page text to the model; bounded viewport screenshots saved locally for chat and paired phones (never sent to the model) | No per-page confirmation; with **Web search** off it is given only in a chat, after the person's own typed words ask for the browser, and never to a task that runs by itself; screenshots skipped on visible payment or filled password fields; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
 | Open/build a website | Source → browser or native build tools | Browser requests and native build scripts have different permissions |
 | Run a workflow, or switch it on | Saved steps → the person's own files | File steps act without a card for each one, in any folder written in the workflow except Sovra's own and the ones that hold passwords, sign-ins or programs that start by themselves. A step may use an app under **Connections** as far as the person allowed that for workflows, and a run starts by a person's press or at the time set in a workflow that is on ([Workflows](#workflows)) |
 
@@ -1141,28 +1142,31 @@ asks it to open a conversation; no prompt is sent. A sign-in that waits on the h
 can be stopped by the person, which ends the helper's program, and one press waits
 at most five minutes. A phone cannot start a sign-in.
 
-When Chat prepares a new coding project, a named folder lookup scans local
-directory names under the home folder, up to five levels deep. It skips hidden
-directories and symbolic links while scanning. An explicit path or picked
-folder is checked directly. The lookup reads no project file contents. Requested
-web research uses the web search setting and skill. Scheduled research follows the same
-setting: while it is off, a task neither searches nor sends. The query is built from
-recognized public topics, without sending the folder path or conversation to
-search engines. Sovra can also read public setup guides for that topic.
-The proposed path and results appear in chat history. Check the editable
-request before starting. The chosen helper receives the included chat context
-and web excerpts, which should be treated as untrusted references.
-Opening Git, refreshing and reviewing a merge use local data. A paired
-phone can read branch names, worktree paths, commit details and changed file
-names for a known project. The desktop and phone can approve a local merge
-or a fast-forward pull after review. The confirmation must match the kind
-of review. The computer rechecks the destination and reviewed commits. A pull can contact the configured upstream over HTTPS
-or SSH or read an absolute local path. Git prompts and credential helpers
-are disabled. SSH can use existing authentication. These actions never push,
-switch branches or remove the source worktree. Git hooks are disabled and
-new merge commits are unsigned. Use Git directly for required hooks or signing.
-Instructions are a personal checklist. Asking a helper sends the instructions
-as a normal coding message with that helper’s permissions.
+When Chat prepares a new coding project, a named folder lookup scans local directory
+names under the home folder, up to five levels deep. It skips hidden directories and
+symbolic links while scanning. An explicit path or picked folder is checked directly.
+The lookup reads no project file contents. Requested web research uses the web search
+setting and skill. Scheduled research follows the same setting: while it is off, a task
+neither searches nor sends. A task that asks the AI gets no web search, no research
+helper and no Chrome window while it is off. A saved **Always allow** does not cover a
+command that reads a web page (`curl`, `wget` and similar, or any command with a web
+address in it) in such a task: it is asked about each time. The setting does not cover
+plugins and connected services, nor what a program or script the person always allowed
+does by itself. The query is built from recognized public topics, without sending the
+folder path or conversation to search engines. Sovra can also read public setup guides
+for that topic. The proposed path and results appear in chat history. Check the
+editable request before starting. The chosen helper receives the included chat context
+and web excerpts, which should be treated as untrusted references. Opening Git,
+refreshing and reviewing a merge use local data. A paired phone can read branch names,
+worktree paths, commit details and changed file names for a known project. The desktop
+and phone can approve a local merge or a fast-forward pull after review. The
+confirmation must match the kind of review. The computer rechecks the destination and
+reviewed commits. A pull can contact the configured upstream over HTTPS or SSH or read
+an absolute local path. Git prompts and credential helpers are disabled. SSH can use
+existing authentication. These actions never push, switch branches or remove the source
+worktree. Git hooks are disabled and new merge commits are unsigned. Use Git directly
+for required hooks or signing. Instructions are a personal checklist. Asking a helper
+sends the instructions as a normal coding message with that helper’s permissions.
 
 A paired phone can read the list of sessions (titles, full project and worktree paths, branches, file names and the
 start of each reply, how many messages wait for each, and the full words of the next
