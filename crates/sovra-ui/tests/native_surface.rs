@@ -303,6 +303,53 @@ fn asking_about_a_place_never_starts_what_it_is_called(cx: &mut TestAppContext) 
     assert_eq!(asked.as_deref(), Some("Tell me about pay-bills now"));
 }
 
+/// The same place in the list under the map, where its name is the button. A place without
+/// a position on the map has only this one.
+#[gpui_kit::test]
+fn the_name_of_a_place_in_the_list_never_starts_what_it_is_called(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(1200.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        Root::new(view, window, cx)
+    });
+    events
+        .send_blocking(Event::AgUiSurface {
+            session_id: sovra_core::WorkspaceState::new(0).session_id,
+            widget: AgUiWidget::Components {
+                surface_id: "places".into(),
+                version: 1,
+                components: vec![UiComponent::Places {
+                    places: vec![MapPlace {
+                        name: "/pay-bills now".into(),
+                        area: "Old Town".into(),
+                        description: "Open all day.".into(),
+                        latitude_micro: None,
+                        longitude_micro: None,
+                    }],
+                }],
+            },
+        })
+        .expect("surface event");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, "place-open-0-0-0", cx);
+        window.click("place-open-0-0-0", cx);
+    })
+    .expect("window");
+    let asked = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+        Command::RunPrompt { prompt, .. } => Some(prompt),
+        _ => None,
+    });
+    let asked = asked.expect("the person's message is sent");
+    assert!(
+        !asked.trim_start().starts_with('/'),
+        "the AI's name for a place was sent as a shortcut: {asked}"
+    );
+}
+
 fn fixture() -> Vec<UiComponent> {
     vec![
         UiComponent::Places {

@@ -22,6 +22,10 @@ use sovra_core::{
 use sovra_providers::{CompatibleProvider, CredentialStore, ModelRepository, SavedModels};
 use sovra_runtime::ModelsConfig;
 
+#[path = "chats/marks.rs"]
+mod marks;
+#[path = "chats/task_words.rs"]
+mod task_words;
 #[path = "chats/two_places.rs"]
 mod two_places;
 #[path = "chats/written_down.rs"]
@@ -56,6 +60,8 @@ struct Diary {
     saved: Mutex<BTreeMap<String, String>>,
     chats: Mutex<BTreeMap<String, ChatThread>>,
     admitted: Mutex<Vec<MemorySourceAdmission>>,
+    /// What was given to be remembered as the person's own words.
+    said: Mutex<Vec<NewEpisode>>,
 }
 
 fn unused<T>() -> Result<T, MemoryError> {
@@ -131,7 +137,8 @@ impl sovra_core::MemoryStore for Diary {
     async fn set_memory_enabled(&self, _: bool) -> Result<MemoryPolicy, MemoryError> {
         self.memory_policy().await
     }
-    async fn enqueue_memory(&self, _: MemoryInput) -> Result<EpisodeId, MemoryError> {
+    async fn enqueue_memory(&self, input: MemoryInput) -> Result<EpisodeId, MemoryError> {
+        self.said.lock().expect("not poisoned").push(input.episode);
         unused()
     }
     async fn claim_memory(
