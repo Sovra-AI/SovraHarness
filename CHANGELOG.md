@@ -13,6 +13,10 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.89.1] — 2027-01-02
+
+- **The log now records each request from a paired phone.** It notes the kind, the time taken and any error code, never the contents, to help find connection problems.
+
 ## [0.89.0] — 2027-01-02
 
 - **Easier navigation in long conversations.** Long chats now show an
@@ -7402,7 +7406,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.89.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.89.1...HEAD
+[0.89.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.89.0...v0.89.1
 [0.89.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.88.0...v0.89.0
 [0.88.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.87.0...v0.88.0
 [0.87.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.86.0...v0.87.0

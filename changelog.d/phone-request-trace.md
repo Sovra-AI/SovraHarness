@@ -1,1 +1,0 @@
-- **The log now records each request from a paired phone.** It notes the kind, the time taken and any error code, never the contents, to help find connection problems.
