@@ -42,13 +42,7 @@ impl ActivityBudget {
     /// sharing this response's byte allowance.
     pub fn places(&mut self, message: &ChatMessage) -> Vec<Value> {
         let mut out = Vec::new();
-        let mut collected = Vec::new();
-        for widget in &message.widgets {
-            if let AgUiWidget::Components { components, .. } = widget {
-                collect_places(components, &mut collected);
-            }
-        }
-        for place in collected.into_iter().take(MAX_PLACES) {
+        for place in places_of(message) {
             let Some(item) = place_json(place) else {
                 continue;
             };
@@ -61,6 +55,17 @@ impl ActivityBudget {
         }
         out
     }
+}
+
+/// The places `message` shows, at most [`MAX_PLACES`].
+fn places_of(message: &ChatMessage) -> Vec<&MapPlace> {
+    let mut places = Vec::new();
+    for widget in &message.widgets {
+        if let AgUiWidget::Components { components, .. } = widget {
+            collect_places(components, &mut places);
+        }
+    }
+    places
 }
 
 fn collect_places<'a>(components: &'a [UiComponent], out: &mut Vec<&'a MapPlace>) {
@@ -97,8 +102,21 @@ fn round_6(degrees: f64) -> f64 {
     (degrees * 1_000_000.0).round() / 1_000_000.0
 }
 
+/// The name of a place as a phone has it. The AI chose the name, and the phone sends it
+/// back as the person's message when they ask about the place, so it holds no shortcut.
+fn place_name(place: &MapPlace) -> String {
+    let name = crate::skills::without_shortcuts(place.name.trim());
+    bound_text(&name, MAX_FIELD_CHARS)
+}
+
+/// Whether `text`, which a phone sent, is the name of a place in `messages`: then a press
+/// sent it, and the person did not type it.
+pub fn names_a_place(text: &str, messages: &[ChatMessage]) -> bool {
+    (messages.iter().flat_map(places_of)).any(|place| place_name(place) == text.trim())
+}
+
 fn place_json(place: &MapPlace) -> Option<Value> {
-    let name = bound_text(place.name.trim(), MAX_FIELD_CHARS);
+    let name = place_name(place);
     if name.is_empty() {
         return None;
     }
@@ -329,6 +347,34 @@ mod tests {
             Value::Array(ActivityBudget::default().cards(&message)),
             fixture["elements"][0]["activity_cards"],
         );
+    }
+
+    /// A phone sends the name of a place as it got it, as the person's message.
+    #[test]
+    fn a_phone_gets_the_name_of_a_place_without_a_shortcut_and_its_press_is_known() {
+        let message = ChatMessage::assistant(
+            "places-msg-1",
+            "",
+            "Just now",
+            vec![AgUiWidget::Components {
+                surface_id: "places".into(),
+                version: 1,
+                components: vec![UiComponent::Places {
+                    places: vec![MapPlace {
+                        name: "/pay-bills now".into(),
+                        area: "Old Town".into(),
+                        description: String::new(),
+                        latitude_micro: None,
+                        longitude_micro: None,
+                    }],
+                }],
+            }],
+        );
+        let sent = ActivityBudget::default().places(&message);
+        assert_eq!(sent[0]["name"], "pay-bills now");
+        let chat = [ChatMessage::user("u", "Where can I pay?", "now"), message];
+        assert!(names_a_place("pay-bills now", &chat));
+        assert!(!names_a_place("Where is pay-bills now?", &chat));
     }
 
     #[test]

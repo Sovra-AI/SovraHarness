@@ -603,11 +603,31 @@ pub(crate) enum NoLender {
     Several,
 }
 
+/// Who asked for a turn that no other computer's AI answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AskedBy {
+    /// The person, in a chat of their own.
+    Person,
+    /// A task that runs by itself.
+    Task,
+    /// Somebody who wrote to the person on a linked service.
+    SomebodyElse,
+}
+
 impl NoLender {
     /// What the person can do about it, when it is about their groups.
-    pub(crate) fn hint(self) -> Option<&'static str> {
+    pub(crate) fn hint(self, asked: AskedBy) -> Option<&'static str> {
         match self {
-            Self::SwitchedOff | Self::NotCertain => None,
+            Self::SwitchedOff => None,
+            Self::NotCertain => match asked {
+                AskedBy::Person => None,
+                AskedBy::Task => Some(
+                    "A scheduled task can't borrow an AI from your groups, because it is not certain which group may read it. Connect an AI in Models, and the task can run.",
+                ),
+                AskedBy::SomebodyElse => Some(
+                    "A message from somebody else can't borrow an AI from your groups, because it is not certain which group may read it. Connect an AI in Models, and Sovra can answer it.",
+                ),
+            },
             Self::NotThisGroup => Some(
                 "The group this chat is for does not lend you an AI. Connect an AI in Models, or turn on “Borrow an AI when I don't have one” for that group.",
             ),
@@ -1508,16 +1528,12 @@ impl GroupRuntime {
     /// A way to hand a chat turn to a free computer, when this computer's owner turned
     /// that on. A chat for a group goes to that group's computers only. One that is
     /// Just me goes to the one group it was turned on for; with several nobody can say
-    /// which was meant, so it goes to none.
+    /// which was meant, so it goes to none. Where borrowing is off in every group, groups
+    /// have nothing to do with it, and the answer does not speak of them.
     pub(crate) async fn work_peer(
         &self,
         lender: Lender,
     ) -> Result<Arc<dyn sovra_core::group::WorkPeer>, NoLender> {
-        let group = match lender {
-            Lender::Nobody => return Err(NoLender::NotCertain),
-            Lender::Group(group) => Some(group),
-            Lender::OnlyOne => None,
-        };
         let mut lenders = Vec::new();
         for (id, groups) in self.knowledge.all_groups() {
             let inner = groups.inner.lock().await;
@@ -1527,15 +1543,16 @@ impl GroupRuntime {
                 lenders.push((id, groups));
             }
         }
-        if let Some(group) = group {
-            let others = lenders.len();
-            lenders.retain(|(id, _)| *id == group);
-            if lenders.is_empty() && others > 0 {
-                return Err(NoLender::NotThisGroup);
-            }
+        if lenders.is_empty() {
+            return Err(NoLender::SwitchedOff);
+        }
+        match lender {
+            Lender::Nobody => return Err(NoLender::NotCertain),
+            Lender::Group(group) => lenders.retain(|(id, _)| *id == group),
+            Lender::OnlyOne => {}
         }
         match lenders.len() {
-            0 => Err(NoLender::SwitchedOff),
+            0 => Err(NoLender::NotThisGroup),
             1 => {
                 let (_, groups) = lenders.remove(0);
                 Ok(Arc::new(GroupWork(groups)) as Arc<dyn sovra_core::group::WorkPeer>)

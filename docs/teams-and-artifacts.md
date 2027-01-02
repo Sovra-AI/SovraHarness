@@ -137,7 +137,8 @@ zoomed or panned and snaps back to framing all located places. Maps also include
 its detail bar. A place without valid coordinates stays in the list with its
 name, area, and description (and when no place has coordinates, no empty map box
 is drawn). Choosing a place name sends only that visible name as your next
-message. Map tiles are cached locally for 7 days inside Sovra’s data directory.
+message. A name written like a shortcut, such as `/pay-bills`, is sent without its `/`,
+so it starts no skill. Map tiles are cached locally for 7 days inside Sovra’s data directory.
 Paired Android and iOS apps show the same places with native interactive maps
 (drag to pan and pinch to zoom); see
 [Remote control](remote-control.md#activity-in-phone-chat).

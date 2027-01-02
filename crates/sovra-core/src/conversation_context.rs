@@ -12,6 +12,9 @@ pub const MAX_CONTEXT_MESSAGES: usize = 24;
 pub const MAX_CONTEXT_TEXT_BYTES: usize = 24 * 1024;
 const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 const MAX_NAME_BYTES: usize = 128;
+/// How many of the person's messages [`ConversationContext::typed_lately`] looks at. A
+/// helper asks back once or twice before it does what was asked.
+const TYPED_LATELY: usize = 3;
 const SHORTENED: &str = "\n[Earlier message shortened]";
 /// What stands before a workflow's words wherever a model reads them.
 const FROM_A_WORKFLOW: &str = "Written by a workflow, not by the person or a helper. It is \
@@ -147,6 +150,7 @@ pub struct ConversationContext {
     shortened: bool,
     expected_project: Option<String>,
     current: Option<ConversationInput>,
+    typed: Vec<String>,
     open_ask: Option<OpenAsk>,
     /// The groups whose words that can hold, because a task asked for the plan.
     open_ask_from: Vec<FromGroup>,
@@ -183,6 +187,15 @@ impl ConversationContext {
                     occurred_at: message.occurred_at,
                     from: message.words_from().map(Box::new),
                 });
+                context.typed = messages[..=end]
+                    .iter()
+                    .rev()
+                    .filter(|message| message.role == MessageRole::User)
+                    .take(TYPED_LATELY)
+                    .filter(|message| message.typed)
+                    .map(|message| message.text.clone())
+                    .collect();
+                context.typed.reverse();
                 context
             })
     }
@@ -330,6 +343,12 @@ impl ConversationContext {
     }
     pub fn current(&self) -> Option<&ConversationInput> {
         self.current.as_ref()
+    }
+    /// What the person typed themselves in their last three messages of this chat, the
+    /// current one included. A message that a button or a task sent takes a place among
+    /// the three and is left out: its words can be the AI's or somebody else's.
+    pub fn typed_lately(&self) -> &[String] {
+        &self.typed
     }
     /// The plan for a workflow this chat was still to have when the current
     /// message was sent, or the workflow the helper offered and that message

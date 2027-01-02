@@ -350,6 +350,51 @@ fn the_name_of_a_place_in_the_list_never_starts_what_it_is_called(cx: &mut TestA
     );
 }
 
+/// A button the AI made is the same: it shows what it sends, and neither is a shortcut.
+#[gpui_kit::test]
+fn a_button_the_ai_made_never_starts_what_it_is_called(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(1200.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        Root::new(view, window, cx)
+    });
+    events
+        .send_blocking(Event::AgUiSurface {
+            session_id: sovra_core::WorkspaceState::new(0).session_id,
+            widget: AgUiWidget::Components {
+                surface_id: "next".into(),
+                version: 1,
+                components: vec![UiComponent::Button {
+                    label: "/pay-bills now, or use /pay-bills later".into(),
+                    action_id: "pay".into(),
+                    disabled: false,
+                }],
+            },
+        })
+        .expect("surface event");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, "surface-action-0-0", cx);
+        assert_eq!(
+            label(window, "surface-action-0-0"),
+            "pay-bills now, or use pay-bills later"
+        );
+        window.click("surface-action-0-0", cx);
+    })
+    .expect("window");
+    let asked = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+        Command::RunPrompt { prompt, .. } => Some(prompt),
+        _ => None,
+    });
+    assert_eq!(
+        asked.as_deref(),
+        Some("pay-bills now, or use pay-bills later")
+    );
+}
+
 fn fixture() -> Vec<UiComponent> {
     vec![
         UiComponent::Places {

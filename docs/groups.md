@@ -170,12 +170,14 @@ it, the project cannot be shared live, and you can still send a one-time copy.
 **Several people in one group.** You can share a project with Anna and, separately,
 with Bob. What you write goes to both. What Anna writes is for you, and does not go on
 to Bob until you change that text yourself. Then it counts as yours, and all of that
-text goes. The name, the instructions, and the title and details of each task count one
-by one: when you move a task Anna reworded, Bob's copy moves too and keeps the words he
-already had. A task Bob never had, and that Anna wrote, is not sent to him. The share
-window says how many things stay out for that reason. If you then bring Bob's copy up
-to date here, the words Anna wrote stay as they are, and you find Bob's words for the
-same thing in **Groups → Shared**.
+text goes. What a helper writes in the project also counts as yours, so it goes to Bob
+too. While both have the project, a helper is not given what Anna wrote. What it wrote
+before you shared the project with Bob can hold her words, and goes to him. The name, the
+instructions, and the title and details of each task count one by one: when you move a
+task Anna reworded, Bob's copy moves too and keeps the words he already had. A task Bob
+never had, and that Anna wrote, is not sent to him. The share window says how many things
+stay out for that reason. If you then bring Bob's copy up to date here, the words Anna
+wrote stay as they are, and you find Bob's words for the same thing in **Groups → Shared**.
 
 **Archived and removed tasks.** When you archive a task the group already has, the
 group is told to put it away, in the words it already had. Otherwise everybody

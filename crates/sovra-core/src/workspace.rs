@@ -4,6 +4,7 @@
 
 mod chat_group;
 mod conversations;
+mod typed;
 mod unfinished;
 mod workflow_lines;
 pub use chat_group::TaskChat;
@@ -505,6 +506,10 @@ pub struct WorkspaceState {
     queued_from_phone: std::collections::BTreeSet<(String, String)>,
     /// A phone is what sends at this moment.
     phone_sends: bool,
+    /// As [`Self::queued_from_phone`], for words the person typed.
+    queued_typed: std::collections::BTreeSet<(String, String)>,
+    /// The person typed what is being sent now.
+    person_types: bool,
     pub file_drafts: std::collections::BTreeMap<String, crate::files::AttachmentDraft>,
     pub file_setup: Option<crate::files::FileSetup>,
     pub is_generating: bool,
@@ -682,6 +687,8 @@ impl WorkspaceState {
             chat_groups: crate::chat_group::ChatGroups::default(),
             queued_from_phone: std::collections::BTreeSet::new(),
             phone_sends: false,
+            queued_typed: std::collections::BTreeSet::new(),
+            person_types: false,
             file_drafts: std::collections::BTreeMap::new(),
             file_setup: None,
             is_generating: false,
@@ -812,6 +819,7 @@ impl WorkspaceState {
         self.queued_prompts.clear();
         self.chat_groups.withdraw_all();
         self.queued_from_phone.clear();
+        self.queued_typed.clear();
         self.file_drafts.clear();
         self.artifacts = crate::artifacts::ArtifactLibrary::default();
         self.projects = crate::projects::ProjectsState::default();
@@ -1536,6 +1544,7 @@ impl WorkspaceState {
             // it instead of replacing it, so both are sent, in order.
             if self.prompt_awaiting_setup.is_some() {
                 self.queue_prompt(prompt);
+                self.queue_typed(prompt);
                 return None;
             }
             self.append_user_turn(prompt);
@@ -1551,6 +1560,7 @@ impl WorkspaceState {
         }
         if self.is_generating {
             self.queue_prompt(prompt);
+            self.queue_typed(prompt);
             return None;
         }
         if self.has_active_llm {
@@ -1630,6 +1640,8 @@ impl WorkspaceState {
         self.note_a_stop();
         self.is_generating = false;
         self.queued_prompts.clear();
+        self.queued_typed
+            .retain(|(session_id, _)| session_id != &self.session_id);
         self.queued_schedule_runs
             .retain(|queued| queued.session_id != self.session_id);
         self.stopped_replies.insert(self.session_id.clone());
@@ -1658,6 +1670,7 @@ impl WorkspaceState {
         let mut message = ChatMessage::user(user_id, prompt, "Just now");
         message.occurred_at = Some(self.observed_at);
         message.from_phone = self.turn_is_from_phone(prompt);
+        message.typed = self.turn_is_typed(prompt);
         self.messages.push(message);
         // What a group had about the last question is over with the next one.
         self.chat_groups.withdraw(&self.session_id);

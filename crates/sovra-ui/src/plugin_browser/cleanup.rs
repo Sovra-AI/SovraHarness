@@ -90,6 +90,8 @@ pub(super) fn review(
                         .set_room(sovra_core::teams::TeamRoom::ordinary());
                     shell.select_tab(sovra_core::NavTab::Chat, cx);
                     shell.offer_words(&request, window, cx);
+                    // Whoever made the plugin wrote the guide.
+                    shell.put_not_typed(vec![guide.clone()]);
                     }
                 })),
         )

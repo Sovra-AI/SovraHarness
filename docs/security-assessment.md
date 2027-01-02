@@ -563,8 +563,10 @@ A trusted recipient can receive a limited number of sends per turn without
 review; UI-prepared drafts still require review. Confirmed scheduled jobs also
 send without a new review at execution time. The AI cannot
 write a task that names a skill its person keeps for themselves, nor run or resume one that
-begins with it, unless the person named that skill in the message being answered. Tasks that
-come due are not asked again. Thus “every message requires a
+begins with it, unless the person typed that skill's name in one of their last three
+messages of that chat. A message that a button, a task or a workflow sent, one from WhatsApp
+or Telegram, and one saved by an earlier version do not count. Tasks that come due are not
+asked again. Thus “every message requires a
 fresh confirmation” would be inaccurate. Trusting a chat and scheduling a send
 are security-relevant grants, especially when external message text enters
 model context. The recipient's service and devices also hold their own copies;

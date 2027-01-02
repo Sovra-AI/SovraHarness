@@ -581,6 +581,7 @@ fn what_a_run_asks_goes_on_only_for_the_group_it_was_written_for() {
     let context = sent(&state, "Move it to April");
     let typed = context.current().unwrap();
     assert_eq!(typed.from, None, "the person wrote this one");
+    assert!(state.messages[0].asked_by_task && !state.messages[0].typed);
     assert_eq!(words(&read_for(&context, Some(all_of(FAMILY)))), [asked]);
     for other in [None, Some(all_of(WORK))] {
         let kept = read_for(&context, other);
@@ -665,6 +666,12 @@ fn run_in_chat_asks_a_task_only_where_its_words_may_be() {
     assert_eq!(state.chat_group().unwrap().name, "Family");
     assert_eq!(asked(&state), Some(all_of(FAMILY)));
     assert_eq!(state.active_thread().unwrap().title, "Boiler");
+
+    // Also when Sovra was just told that the person types: they typed none of it.
+    let (mut state, id) = with_task(Some(all_of(FAMILY)));
+    state.typing(true);
+    state.trigger_schedule(&id).expect("it is sent");
+    assert!(!state.messages.last().unwrap().typed);
 
     // This computer left Family: Just me, and the words stay marked.
     let (mut state, id) = with_task(Some(all_of(FAMILY)));

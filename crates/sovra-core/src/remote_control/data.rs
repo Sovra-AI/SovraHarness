@@ -1736,6 +1736,7 @@ mod tests {
             group_seen_by: crate::chat_group::SeenBy::default(),
             from_phone: false,
             asked_by_task: false,
+            typed: false,
         });
         let thread = ChatThread {
             id: "chat-42".into(),

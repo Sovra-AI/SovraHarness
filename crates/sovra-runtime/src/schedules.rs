@@ -40,9 +40,9 @@ enum Message {
         /// The group whose words a task the AI makes here can hold.
         from_group: Option<Box<FromGroup>>,
         reply: Option<oneshot::Sender<Result<ScheduleReading, String>>>,
-        /// From a helper's tools, with the message it is answering. `None`: from the
-        /// person, on the Schedules page or a paired phone.
-        helper: Option<Arc<str>>,
+        /// From a helper's tools, with what the person typed lately in that chat.
+        /// `None`: from the person, on the Schedules page or a paired phone.
+        helper: Option<Arc<[String]>>,
     },
     RunFinished {
         session_id: String,
@@ -458,15 +458,16 @@ impl SchedulesRuntime {
     /// itself may only read the list: it cannot add, start, pause or resume
     /// tasks, so one task can never grow into many while nobody is looking.
     ///
-    /// `asked` is the message the turn answers, as the person wrote it: only a skill
-    /// named there may go into a task when the person keeps it for themselves.
+    /// `asked` is what the person typed lately in this chat
+    /// ([`sovra_core::ConversationContext::typed_lately`]): only a skill named there may
+    /// go into a task when the person keeps it for themselves.
     ///
     /// What the answer can hold is kept with a task it makes, and a task that `turn` may
     /// not read is left out of the list.
     pub(crate) fn tools_for(
         &self,
         session_id: &str,
-        asked: &str,
+        asked: &[String],
         turn: impl Into<TurnMark>,
     ) -> ScheduleTools {
         let turn = turn.into();
@@ -507,9 +508,9 @@ impl SchedulesRuntime {
         })
     }
 
-    fn tools(&self, asked: &str, turn: TurnMark) -> ScheduleTools {
+    fn tools(&self, asked: &[String], turn: TurnMark) -> ScheduleTools {
         let messages = self.messages.clone();
-        let asked: Arc<str> = asked.into();
+        let asked: Arc<[String]> = asked.into();
         ScheduleTools::from_fn(move |command| {
             let messages = messages.clone();
             let asked = Arc::clone(&asked);
@@ -853,11 +854,11 @@ impl Worker {
     }
 
     /// What only the person may do: switch a paused message task back on, and have a
-    /// task start a skill they keep for themselves. `asked` is their message.
+    /// task start a skill they keep for themselves. `asked` is what they typed lately.
     async fn helper_may(
         &mut self,
         command: &ScheduleCommand,
-        asked: &str,
+        asked: &[String],
     ) -> Result<(), ScheduleError> {
         if !self.loaded {
             self.load().await;
@@ -2250,7 +2251,7 @@ mod tests {
             &tokio::runtime::Handle::current(),
             surroundings(Arc::new(|| Some(LocalZone::utc())), search),
         );
-        assert!(!runtime.tools_for("a-chat", "Hi", None).is_listing_only());
+        assert!(!runtime.tools_for("a-chat", &[], None).is_listing_only());
 
         runtime.send(ScheduleCommand::Tick {
             now: Timestamp(HOUR),
@@ -2263,13 +2264,13 @@ mod tests {
             panic!("{dispatched:?}");
         };
         assert!(
-            runtime.tools_for(&session_id, "Hi", None).is_listing_only(),
+            runtime.tools_for(&session_id, &[], None).is_listing_only(),
             "a run nobody is watching may only read the list"
         );
-        assert!(!runtime.tools_for("a-chat", "Hi", None).is_listing_only());
+        assert!(!runtime.tools_for("a-chat", &[], None).is_listing_only());
 
         let refused = runtime
-            .tools_for("a-chat", "Switch it back on", None)
+            .tools_for("a-chat", &["Switch it back on".into()], None)
             .call(ScheduleCommand::Resume {
                 id: send.id.clone(),
             })
@@ -2312,17 +2313,17 @@ mod tests {
             prompt: prompt.into(),
             send: None,
         };
-        let for_family = runtime.tools_for("home", "", family);
+        let for_family = runtime.tools_for("home", &[], family);
         let made = for_family.call(make("zebra lantern")).await;
         assert!(made.expect("made").to_string().contains("zebra lantern"));
-        let for_nobody = runtime.tools_for("plain", "", None);
+        let for_nobody = runtime.tools_for("plain", &[], None);
         for_nobody.call(make("water plants")).await.expect("made");
         let kept = store.load().expect("book").schedules;
         assert_eq!(kept[0].from_group, family);
         assert_eq!(kept[1].from_group, None);
 
         for (turn, reads_it) in [(family, true), (work, false), (None, false)] {
-            let tools = runtime.tools_for("any", "", turn);
+            let tools = runtime.tools_for("any", &[], turn);
             let listed = tools.call(ScheduleCommand::Load).await.expect("listed");
             let listed = listed.to_string();
             assert!(listed.contains("water plants"), "{listed}");
@@ -2417,7 +2418,7 @@ mod tests {
         let resume = || ScheduleCommand::Resume {
             id: saved.id.clone(),
         };
-        let helper = runtime.tools_for("a-chat", ASKED, None);
+        let helper = runtime.tools_for("a-chat", &[ASKED.into()], None);
         for command in [create("/pay-bills now"), run(), resume()] {
             let refused = helper
                 .call(command.clone())
@@ -2450,8 +2451,9 @@ mod tests {
         let (prompt, _) = started().await;
         assert_eq!(prompt, "/pay-bills now");
         runtime.send(create("/pay-bills each morning"));
-        // The person named it: the AI may write that task for them.
-        let named = runtime.tools_for("a-chat", "Please run /pay-bills every evening", None);
+        // The person named it before the AI asked back: it may write that task for them.
+        let typed = ["Please run /pay-bills every evening".into(), "At 9".into()];
+        let named = runtime.tools_for("a-chat", &typed, None);
         named
             .call(create("/pay-bills each evening"))
             .await

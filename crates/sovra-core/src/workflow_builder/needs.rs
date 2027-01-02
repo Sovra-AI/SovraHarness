@@ -723,7 +723,9 @@ fn connections<'a>(
 }
 
 /// What the message that asks for a plan again says when an app is to be left out of it.
+/// The AI can have written the app's name, and this is sent as the person's message.
 pub fn without_it(app: &str) -> String {
+    let app = crate::skills::without_shortcuts(app);
     format!("{}do it without {app}.", super::CHANGE_THE_PLAN)
 }
 

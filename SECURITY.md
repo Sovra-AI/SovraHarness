@@ -322,10 +322,14 @@ and plugin-deadline checks:
 - Instructions to a model are not permission. A document, a saved fact, or a
   tool result can ask for the wrong action. Some trusted recipients and
   confirmed schedules send without a fresh confirmation, and a message that
-  has already been delivered cannot be pulled back from this computer. The AI cannot
-  write a task that names a skill its person keeps for themselves, nor run or resume one that
-  begins with it, unless the person named that skill in the message being answered. Tasks that
-  come due are not asked again. Removing
+  has already been delivered cannot be pulled back from this computer. The AI cannot write a
+  task that names a skill its person keeps for themselves, nor run or resume one that begins
+  with it, unless the person typed that skill's name in one of their last three messages of
+  that chat. A message that a button, a task or a workflow sent, one from WhatsApp or
+  Telegram, and one saved by an earlier version do not count. Words the AI wrote for a
+  button, a place or a choice are sent without the `/` of a shortcut, also from a paired
+  phone, so a press starts and names no skill. Tasks that come due are not asked again.
+  Removing
   a computer from a group does not erase history or keys already shared.
   Paired phones keep the access they were granted. GitHub sign-in requests
   repository and organization read access. A development screenshot shows what

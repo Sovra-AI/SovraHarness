@@ -51,15 +51,19 @@ impl WorkflowPane {
     /// What Sovra's helper is asked for, in the person's own words, and where
     /// in which workflow it goes.
     fn asks_for_a_step(&self, words: &str, cx: &App) -> String {
+        use sovra_core::skills::without_shortcuts;
         let place = match self.editor.read(cx).subject() {
             Some(EditorSubject::NewStep(slot)) => {
-                Some(self.board.read(cx).shown().place_words(slot))
+                // The AI can have named the workflow and its steps.
+                Some(without_shortcuts(
+                    &self.board.read(cx).shown().place_words(slot),
+                ))
             }
             Some(EditorSubject::Step(_) | EditorSubject::When | EditorSubject::Limits) | None => {
                 None
             }
         };
-        let title = &self.title;
+        let title = without_shortcuts(&self.title);
         let words = words.trim();
         match place {
             Some(place) => {

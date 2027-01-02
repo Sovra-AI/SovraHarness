@@ -1816,7 +1816,8 @@ async fn serve(
                     .unwrap_or(base);
                 let storage_tools = storage.tools().await;
                 let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
-                let schedule_tools = schedules.tools_for(&session_id, &prompt, mark.clone());
+                let schedule_tools =
+                    schedules.tools_for(&session_id, context.typed_lately(), mark.clone());
                 let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
                 let base = base.with_chat_media_provider(chat_media_provider.for_turn(mark));
                 if let Some(previous) = runs.remove(&session_id) {
@@ -2231,7 +2232,28 @@ async fn serve(
                             match helper {
                                 Ok(helper) => (Some(helper), None),
                                 Err(none) => {
-                                    let message = none.hint().map_or(message, str::to_owned);
+                                    let asked = if schedules.is_unattended(&session_id) {
+                                        groups::AskedBy::Task
+                                    } else if private_access {
+                                        groups::AskedBy::Person
+                                    } else {
+                                        groups::AskedBy::SomebodyElse
+                                    };
+                                    let hint = none.hint(asked);
+                                    // The chat window never sees what belongs to a linked
+                                    // chat, so Connections says it.
+                                    if let (groups::AskedBy::SomebodyElse, Some(hint)) =
+                                        (asked, hint)
+                                    {
+                                        let _ = events
+                                            .send(Event::Connections(
+                                                sovra_core::ConnectionEvent::Notice(format!(
+                                                    "Could not answer a message: {hint}"
+                                                )),
+                                            ))
+                                            .await;
+                                    }
+                                    let message = hint.map_or(message, str::to_owned);
                                     // A scheduled run with no AI did nothing; record it as
                                     // not finished before the completion below could count
                                     // it as a success.
@@ -2338,7 +2360,10 @@ async fn serve(
                     let saver = artifact_library.saver(&session_id, projects, mark.clone());
                     let screen_maker = screens.maker(mark.clone());
                     let terminal_access = terminal.access();
-                    let schedule_tools = schedules.tools_for(&session_id, &prompt, mark.clone());
+                    // Without the chat's context nobody can say who typed the message.
+                    let typed = (context.as_ref())
+                        .map_or(&[][..], sovra_core::ConversationContext::typed_lately);
+                    let schedule_tools = schedules.tools_for(&session_id, typed, mark.clone());
                     let observer = inputs.clone();
                     let chrome_control: Arc<dyn sovra_core::chrome_helper::ChromeControl> =
                         Arc::new(chrome::SessionChromeControl::new(

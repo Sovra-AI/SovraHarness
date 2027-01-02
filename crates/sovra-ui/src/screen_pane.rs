@@ -666,10 +666,11 @@ impl Shell {
             return None;
         }
         let t = design::tokens(cx);
+        // The screen wrote what it reports, and this is sent as the person's message.
         let request = format!(
             "{}{}",
             sovra_core::screens::FIX_REQUEST,
-            open.problems.join("; ")
+            sovra_core::skills::without_shortcuts(&open.problems.join("; "))
         );
         Some(
             h_flex()
