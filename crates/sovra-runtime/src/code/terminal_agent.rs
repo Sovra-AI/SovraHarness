@@ -112,6 +112,14 @@ impl Actor {
             })?
             .into_iter();
         let name = words.next().unwrap_or_default();
+        // Read each time the program starts. Off until the settings have been read.
+        let web_search = (self.services.web_search_enabled.as_ref())
+            .is_some_and(|on| on.load(std::sync::atomic::Ordering::Relaxed));
+        let web_off = if web_search {
+            &[]
+        } else {
+            engines::tui_web_off(id).unwrap_or_default()
+        };
         let reach = self.reach();
         let path = engine::search_path(reach.environment.as_ref(), reach.home.as_deref()).await;
         let wanted = name.clone();
@@ -137,7 +145,9 @@ impl Actor {
         let opened = console::Console::run(
             console::Program {
                 command: program,
-                args: words.map(OsString::from).collect(),
+                args: (web_off.iter().map(OsString::from))
+                    .chain(words.map(OsString::from))
+                    .collect(),
                 variables,
                 heading: None,
                 // The watcher reads how it ended from the terminal itself.

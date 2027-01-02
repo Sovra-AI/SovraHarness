@@ -313,7 +313,8 @@ To stop or limit fetching, add a `webfetch` rule to the project's `opencode.json
 **Always allow** on a card saves that site. The helper can also search the public web
 (`web_search`) and open a result with `webfetch` or `read_web_page`. Each search and
 each page is checked against your rules. The **Web search** switch turns both searches
-and page reads off.
+and page reads off for Sovra's own helper. Claude, Codex and the other programs have
+web tools of their own: see [Web search off in other programs](#web-search-off-in-other-programs).
 
 ## Choose who does the coding
 
@@ -462,6 +463,27 @@ What differs:
   helper what was said so far. Sovra's own helper keeps its own conversation and
   carries on from it when you choose it again, without what the other helper did in
   between; say what changed if it matters.
+
+### Web search off in other programs
+
+The **Web search** switch in Settings always covers Sovra's own helper. The other
+programs search the web with tools of their own, so look here at what the switch does:
+
+| Program | In its own screen | In Sovra's conversation |
+| --- | --- | --- |
+| Claude, Codex, Grok | Starts without its web search | Can still search the web |
+| OpenCode, Antigravity | Can still search the web | Can still search the web |
+
+With the switch off, **New session** says which of these holds for the program you
+chose. Good to know:
+
+- Sovra tells the program when it starts or when you press **Resume**. One that is
+  already running keeps what it had: press **End**, then **Resume**.
+- Commands the program runs, and plugins and services you added to it, can still
+  reach the internet. The program also needs its maker's service to work.
+- For OpenCode, set `webfetch` and `websearch` to `deny` in its own settings. Sovra
+  doesn't do it for you, because a project's settings can undo it. Antigravity has
+  no setting that Sovra knows to turn off its search.
 
 ### How it works
 
@@ -947,7 +969,8 @@ Code reads instruction files listed in `opencode.json(c)`, resolves `{env:NAME}`
 before each turn; configuration errors stop new work and appear in Code. A session
 model takes precedence over the project's configured model, which takes precedence
 over the chat default, and `snapshots: false` turns off project captures and edit
-backups. The **Web search** switch controls Code web searches and page reads.
+backups. The **Web search** switch controls web searches and page reads of Sovra's own
+helper ([other programs](#web-search-off-in-other-programs)).
 Background command results continue the current task automatically; **Stop** holds
 them for the next request.
 

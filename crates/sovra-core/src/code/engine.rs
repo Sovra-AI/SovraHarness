@@ -611,6 +611,10 @@ struct TuiRow {
     resume: &'static str,
     /// Carries on the newest conversation in the folder it is started in.
     carry_on: &'static [&'static str],
+    /// Starts it without its own web search and page reading; stands right after the
+    /// program's name. `None` where the program cannot be told, or where a project's
+    /// own settings could take it back.
+    web_off: Option<&'static [&'static str]>,
 }
 
 /// One row per engine that has a terminal interface Sovra can run.
@@ -622,6 +626,8 @@ const TUI: &[TuiRow] = &[
         prompt: None,
         resume: "--resume",
         carry_on: &["--continue"],
+        // One word: with a space, the option would take the request as another tool.
+        web_off: Some(&["--disallowedTools=WebSearch,WebFetch"]),
     },
     TuiRow {
         engine: "codex",
@@ -630,6 +636,7 @@ const TUI: &[TuiRow] = &[
         prompt: None,
         resume: "resume",
         carry_on: &["resume", "--last"],
+        web_off: Some(&["-c", "web_search=disabled"]),
     },
     TuiRow {
         engine: "grok",
@@ -638,6 +645,7 @@ const TUI: &[TuiRow] = &[
         prompt: None,
         resume: "-r",
         carry_on: &["--continue"],
+        web_off: Some(&["--disable-web-search"]),
     },
     TuiRow {
         engine: "opencode",
@@ -648,6 +656,8 @@ const TUI: &[TuiRow] = &[
         prompt: Some("--prompt"),
         resume: "--session",
         carry_on: &["--continue"],
+        // Only through settings, where a rule of the project that comes later wins.
+        web_off: None,
     },
     TuiRow {
         engine: "antigravity",
@@ -656,6 +666,8 @@ const TUI: &[TuiRow] = &[
         prompt: Some("-i"),
         resume: "--conversation",
         carry_on: &["--continue"],
+        // It has a rule for reading pages and none for its web search.
+        web_off: None,
     },
 ];
 
@@ -727,6 +739,33 @@ pub fn tui_continue(engine: &str, model: Option<&str>) -> Option<Vec<String>> {
     }
     command.extend(row.carry_on);
     Some(command.into_iter().map(str::to_owned).collect())
+}
+
+/// The words that start `engine`'s own terminal interface without its web search and
+/// page reading, for right after the program's name. `None` when Sovra cannot make sure
+/// of that, which [`web_off_note`] then says.
+pub fn tui_web_off(engine: &str) -> Option<&'static [&'static str]> {
+    TUI.iter().find(|row| row.engine == engine)?.web_off
+}
+
+/// What a person who switched **Web search** off is told about a program they choose
+/// for the coding. `None` for Sovra's own helper, which follows the switch.
+pub fn web_off_note(chosen: &str, own_screen: bool) -> Option<String> {
+    let name = engine(chosen)?.name;
+    Some(match (tui_web_off(chosen), own_screen) {
+        (Some(_), true) => format!(
+            "Web search is off in Settings, so {name} starts without its own web search. \
+             Commands it runs and tools you added to it can still reach the internet."
+        ),
+        (Some(_), false) => format!(
+            "Web search is off in Settings, but here {name} can still look things up online. \
+             In its own screen it starts without its web search."
+        ),
+        (None, _) => format!(
+            "Web search is off in Settings, but {name} can still look things up online. \
+             Sovra can't turn that off for you."
+        ),
+    })
 }
 
 /// The engine an official plugin sets up, by the plugin's repository.
@@ -1570,6 +1609,36 @@ mod tests {
                 assert!(tui_continue(row.engine, Some("--help")).is_none());
             }
         }
+    }
+
+    #[test]
+    fn every_program_says_whether_it_can_start_without_its_web_search() {
+        for row in TUI {
+            let name = engine(row.engine).expect("an engine").name;
+            let [screen, conversation] =
+                [true, false].map(|own| web_off_note(row.engine, own).expect("a sentence"));
+            let still = "can still look things up online";
+            assert!(conversation.contains(still), "{conversation}");
+            assert_eq!(screen.contains(still), tui_web_off(row.engine).is_none());
+            for words in [screen, conversation] {
+                assert!(
+                    words.contains(name) && words.contains("Settings"),
+                    "{words}"
+                );
+            }
+            // Each is one whole option, so that it takes nothing from what follows it.
+            for word in tui_web_off(row.engine).into_iter().flatten() {
+                assert!(!word.contains(char::is_whitespace), "{word}");
+            }
+        }
+        let told: Vec<&str> = TUI
+            .iter()
+            .filter(|row| row.web_off.is_some())
+            .map(|row| row.engine)
+            .collect();
+        assert_eq!(told, ["claude", "codex", "grok"]);
+        assert_eq!(web_off_note("nobody", true), None);
+        assert_eq!(tui_web_off("nobody"), None);
     }
 
     #[test]

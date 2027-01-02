@@ -425,3 +425,52 @@ async fn a_message_does_not_become_a_command_the_program_runs_unasked() {
     desk.nothing_hidden();
     stop(desk.client).await;
 }
+#[tokio::test]
+async fn with_web_search_off_a_program_starts_without_its_own() {
+    // (engine, the word that leaves its web tools out)
+    let told = [
+        ("claude", "--disallowedTools=WebSearch,WebFetch"),
+        ("codex", "web_search=disabled"),
+        ("grok", "--disable-web-search"),
+    ];
+    for (engine, word) in told {
+        let desk = Desk::open(false).await;
+        let program = desk.program("Write the API", engine).await;
+        let words = desk.read("started");
+        let lines: Vec<&str> = words.lines().collect();
+        assert!(lines.contains(&word), "{engine}: {words}");
+        // The request stays whole, and last.
+        assert!(
+            words.ends_with("\nWrite the API\nend of start\n"),
+            "{engine}: {words}"
+        );
+
+        // Carried on: the switch is read again each time the program starts.
+        let again = async || {
+            std::fs::remove_file(desk.programs.join("started")).unwrap();
+            send(
+                &desk.client,
+                CodeCommand::ConsoleClose {
+                    session_id: program.id.clone(),
+                    console: AGENT,
+                },
+            );
+            send(
+                &desk.client,
+                CodeCommand::ConsoleOpen {
+                    session_id: program.id.clone(),
+                    console: AGENT,
+                    cols: 80,
+                    rows: 24,
+                },
+            );
+            desk.written("started", "end of start").await
+        };
+        let words = again().await;
+        assert!(words.lines().any(|line| line == word), "{engine}: {words}");
+        desk.web_search(true).await;
+        let words = again().await;
+        assert!(!words.lines().any(|line| line == word), "{engine}: {words}");
+        stop(desk.client).await;
+    }
+}

@@ -580,6 +580,71 @@ fn a_message_stays_in_its_box_while_the_program_asked_for_the_person(cx: &mut Te
     assert_eq!(written(&desk, cx), "");
 }
 
+/// The saved settings arrive, with the Web search switch on or off.
+fn web_search(desk: &Desk, on: bool, cx: &mut TestAppContext) {
+    let mut preferences = sovra_core::models::ModelPreferences::default();
+    preferences.agent_settings.web_search_enabled = on;
+    desk.events
+        .send_blocking(Event::Models(sovra_core::models::ModelEvent::Loaded {
+            connections: Vec::new(),
+            preferences,
+        }))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn new_session_says_what_web_search_off_does_to_the_chosen_program(cx: &mut TestAppContext) {
+    const HINT: &str = "code-new-agent-web-hint";
+    for size in SIZES {
+        let at = format!("{size:?}");
+        let desk = desk(cx, size);
+        web_search(&desk, true, cx);
+        open_new_agent(&desk, cx);
+        desk.draw(cx, |window, cx| {
+            shown(window, "code-new-agent-who-claude", &at, cx);
+            window.click("code-new-agent-who-claude", cx);
+            window.render_frame(cx);
+            assert!(window.try_find(HINT).is_none(), "{at}: nothing to say");
+        });
+        web_search(&desk, false, cx);
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            shown(window, HINT, &at, cx);
+            let words = label(window, HINT);
+            assert!(
+                words.contains("starts without its own web search"),
+                "{words}"
+            );
+            // In Sovra's conversation it is not told, and the page says so.
+            shown(window, "code-new-agent-screen", &at, cx);
+            window.click("code-new-agent-screen", cx);
+            window.render_frame(cx);
+            shown(window, HINT, &at, cx);
+            let words = label(window, HINT);
+            assert!(words.contains("Claude can still look things up"), "{words}");
+            // Nor is a program that cannot be told.
+            shown(window, "code-new-agent-who-opencode", &at, cx);
+            window.click("code-new-agent-who-opencode", cx);
+            window.render_frame(cx);
+            shown(window, HINT, &at, cx);
+            let words = label(window, HINT);
+            assert!(
+                words.contains("OpenCode can still look things up"),
+                "{words}"
+            );
+            // Sovra's own helper follows the switch: there is nothing to warn about.
+            shown(window, "code-new-agent-who-sovra", &at, cx);
+            window.click("code-new-agent-who-sovra", cx);
+            window.render_frame(cx);
+            assert!(window.try_find(HINT).is_none(), "{at}");
+        });
+        close(&desk, cx);
+    }
+}
+
 // The smallest window at the largest text, and the model's field.
 
 #[gpui_kit::test]
