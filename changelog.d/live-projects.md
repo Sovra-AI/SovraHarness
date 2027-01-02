@@ -9,8 +9,10 @@
   offers a one-time copy that you read first. This also holds after you stop sharing.
 - **What one person wrote is not passed on to another.** If you share a project with
   Anna and, separately, with Bob, what Anna writes stays between the two of you until
-  you change that text yourself. Name, instructions, titles and details are sent one by one,
-  so renaming a project or moving a task sends nothing else along.
+  you change that text yourself. What a helper writes in the project counts as yours and
+  does go on to Bob, also when it read Anna's words first. Name, instructions, titles and
+  details are sent one by one, so renaming a project or moving a task sends nothing else
+  along.
 - **See what a live copy sends before it goes.** The share sheet lists the name,
   instructions and tasks that will be sent. Meetings with their notes and archived tasks
   are sent only if you tick them, and later changes keep to that choice.
