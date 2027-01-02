@@ -391,7 +391,10 @@ ordinary chat is **Just me**: no group's notes reach the AI, and no group is ask
   live goes out by itself. A chat in that project therefore reads only the notes that
   everyone it is shared with can see: those for the whole group, and, when it is shared
   with one circle or one person only, the notes of that circle or person too. A note
-  for Legal does not reach a board that is shared with all of Work.
+  for Legal does not reach a board that is shared with all of Work. The same goes for
+  what others wrote in the project itself: shared with Anna and, separately, with Bob,
+  the AI there is not given what Anna wrote, and says that something is left out. You see
+  all of it in the project, and when you type `Show project status`.
 - **"Family has something about this."** When a **Just me** chat asks something and
   a group's notes or documents already on this computer are clearly about it, Sovra
   says so above the message box. It looks only on this computer: nobody is asked,
@@ -402,14 +405,18 @@ ordinary chat is **Just me**: no group's notes reach the AI, and no group is ask
   and stops the offers in it.
 - **After a change.** Answers written with one group's notes are left out of what
   the AI is sent once the chat is for another group or **Just me**. You still see
-  them in the chat. Other chats do not look them up either.
+  them in the chat. Other chats do not look them up either. In a project that nobody
+  else sees now, its chats read all that you see there, also their answers from when it
+  was shared. Share it again, and they leave out answers that can hold what not everyone
+  there has seen.
 - **What the AI saves stays with the group too.** A document, a screen, a scheduled
   task or a workflow that the AI makes or changes in a chat that uses Family remembers
   that it was for Family. So does a reply you save yourself, and what a workflow or a
   scheduled task made there writes later. You see and open all of it as before. The AI
-  of any other chat leaves it out, and tells you that something was left out and that a
-  chat for that group can use it. What is remembered here stays on this computer and is
-  not sent to the group or to your phone.
+  of any other chat leaves it out, tells you that something was left out, and says what
+  you can do. Mostly that is a chat for that group. When this computer has left the
+  group, no chat can use it, and you can copy what you need into a message. What is
+  remembered here stays on this computer and is not sent to the group or to your phone.
 - **Code.** A coding session uses the one group that every project linked to its
   folder is shared with. It uses one group's notes at most, also when the folder's
   projects change later: start a new session to use the other group's. Agents that were
@@ -417,8 +424,12 @@ ordinary chat is **Just me**: no group's notes reach the AI, and no group is ask
 - **Everywhere else.** Messages from a paired phone, scheduled tasks, and your own
   linked WhatsApp and Telegram chats show no choice, so they use the one group their
   project is shared with, or none. Other people who write to you on a messaging service
-  get nothing. A scheduled task that the AI wrote in a chat for a group reads no group's
-  notes when it runs. A workflow's own steps do not look up group notes.
+  get nothing. A workflow's own steps do not look up group notes.
+- **Scheduled tasks** that the AI wrote in a chat for Family can hold Family's words. They
+  read no group's notes when they run by themselves, and what they ask is not remembered
+  as something you said. The chat of such a run is for Family: when you go on there for
+  another group, the AI is not sent the task's words. **Run in chat** opens a new chat for
+  Family, and never uses a chat for Work.
 
 Sovra started to keep this with answers, documents, screens, tasks, workflows and coding
 sessions when this was added. It cannot tell which older ones were written with a

@@ -69,7 +69,10 @@ The page shows active and paused tasks, how many are on, how many ran today,
 and how many finished in the last 30 days, plus recent results and a timeline
 for 24 hours, 7 days or 30 days. A prompt task has **Run in chat**, **Pause**
 or **Resume**, and **Delete**. **Run in chat** asks the AI in the open chat and
-does not send a message. On a one-time prompt it also pauses the task, so the
+does not send a message. When the open chat is for a group, or in a group's project, it
+opens a new chat instead. A task the AI wrote in a chat for a group always runs in a new
+chat for that group, or in a new **Just me** chat when this computer has left the group.
+The task says so above its buttons. On a one-time prompt it also pauses the task, so the
 saved time does not run as well unless you resume it. A timed message or a
 search note has no **Run in chat**. **Delete** asks you to click again. When
 you are in a group, a prompt task can use **Share with my group**; a task that
@@ -78,6 +81,11 @@ stop work already going out. One-shot tasks pause after they fire. One that
 already succeeded cannot be turned back on; make a new task. A delay you paused
 before it was due keeps that time when you resume it. A dated one-off resumed
 after its time runs soon.
+
+Nobody types what a task asks when it runs by itself, so Sovra does not remember those
+words as something you said. What you type in the chat of a run is remembered as usual.
+When the AI wrote the task in a chat for a group, the chat of its run is for that group
+too ([why](groups.md#use-a-group-in-a-chat)).
 
 If saving a change fails, the previously saved task stays in effect. A new task
 does not become active, and a requested run does not start, until the scheduler

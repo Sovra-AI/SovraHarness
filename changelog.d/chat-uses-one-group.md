@@ -13,8 +13,17 @@
   with can see.
 - **What the AI makes from a group's notes stays with that group.** Documents, screens,
   scheduled tasks and workflows that it writes in a chat for Family are left out of what
-  the AI reads in any other chat, which then tells you that something was left out. You
-  still see and open all of them yourself.
+  the AI reads in any other chat, which then tells you that something was left out and
+  what you can do. You still see and open all of them yourself.
+- **Run in chat keeps a task with its group.** A task the AI wrote in a chat for Family
+  runs in a new chat for Family, never in the chat for Work that happens to be open. Other
+  tasks run in a new chat when the open one is for a group. The Schedules page says so
+  before you press.
+- **A task that runs by itself is no longer remembered as something you said.** What you
+  type in the chat of its run still is.
+- **A project shared with several people one by one** does not give the AI what only one
+  of them wrote, because the AI's answers there reach the others. When you stop sharing a
+  project, its chats keep using their own earlier answers.
 - **A coding session uses one group's notes at most**, also after a restart. When its
   project is for another group later, the helper tells you that a new session can use
   that group's notes.

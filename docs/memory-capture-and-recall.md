@@ -44,6 +44,8 @@ sequenceDiagram
    remembering is enabled and the session has private access, it queues user
    evidence and retains a receipt for the source write. Private access includes
    the desktop and authenticated messaging-owner sessions; other senders are excluded.
+   What a scheduled task asks when it runs by itself is not user evidence, because nobody
+   typed it. Nor is a task that an AI wrote in a chat for a group, however it is started.
 2. The remembering worker saves the source and creates a durable processing job.
    Empty input is ignored; an already identified source is not queued twice.
    A full in-process queue (64 messages) applies backpressure. Queue acceptance
