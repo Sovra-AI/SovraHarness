@@ -1669,10 +1669,11 @@ mod tests {
     ) {
         const WORDS: &str = "opening hours of the library";
         for on in [true, false] {
-            let (client, commands, _events) = Client::loopback();
-            cx.update(|cx| crate::init(client, cx));
-            let (shell, window) = open(cx, viewport(1280., 820.));
             for by_button in [false, true] {
+                // Each in a chat of its own: what was asked before counts for a while.
+                let (client, commands, _events) = Client::loopback();
+                cx.update(|cx| crate::init(client, cx));
+                let (shell, window) = open(cx, viewport(1280., 820.));
                 cx.update_window(window.into(), |_, window, cx| {
                     let mut preferences = sovra_core::models::ModelPreferences::default();
                     preferences.agent_settings.web_search_enabled = on;
@@ -1684,7 +1685,6 @@ mod tests {
                     models.update(cx, |models, cx| models.apply(&loaded, cx));
                     if by_button {
                         shell.update(cx, |shell, cx| {
-                            shell.stop_generating(window, cx);
                             shell.press_skill_action(SkillAction::BrowseWeb, WORDS, window, cx);
                         });
                     } else {

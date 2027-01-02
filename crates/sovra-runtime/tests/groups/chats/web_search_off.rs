@@ -7,9 +7,16 @@ use super::two_places::{ai_that, offers, tool_results};
 use super::*;
 use sovra_core::chrome_helper::{ChromeAction, ChromeControl, ChromeFuture};
 use sovra_core::models::AgentSettings;
+#[cfg(unix)]
+use sovra_core::terminal::{CallStatus, TerminalCommand, TerminalDecision, TerminalEvent};
 use sovra_core::{RunOutcome, ScheduleCommand, ScheduleEvent, ScheduleRun, WorkspaceState};
 
+#[cfg(unix)]
+use sovra_runtime::TerminalConfig;
+
 const WHERE_TO_TURN_IT_ON: &str = "Settings under Memory & tools";
+#[cfg(unix)]
+const COMMAND: &str = "run_terminal_command";
 
 #[derive(Debug, Default)]
 struct PretendWindow(Mutex<Vec<ChromeAction>>);
@@ -99,6 +106,12 @@ impl Browsing {
 
     /// Runs a task by itself. Gives back how it ended and what was said in its chat.
     async fn task(&self, prompt: &str) -> (ScheduleRun, String) {
+        let id = self.begin(prompt).await;
+        self.ended(&id).await
+    }
+
+    /// Starts a task that runs by itself, and gives back which one it is.
+    async fn begin(&self, prompt: &str) -> String {
         let client = &self.computer.client;
         client
             .send(Command::Schedule(ScheduleCommand::Create {
@@ -119,6 +132,10 @@ impl Browsing {
                 session_id: None,
             }))
             .expect("accepted");
+        id
+    }
+
+    async fn ended(&self, id: &str) -> (ScheduleRun, String) {
         let mut said = String::new();
         let run = until(&self.computer, |event| match event {
             Event::AgentChunk { text, .. } => {
@@ -273,6 +290,64 @@ async fn in_a_chat_the_window_is_for_what_the_person_asked_to_open() {
     .await;
     let (done, offered) = this.browsed();
     assert!(done > 0 && offered, "they named Chrome");
+}
+
+/// The person always allows `curl` on this computer. While web search is off, a task that
+/// runs by itself asks before it reads a page with it. Otherwise it goes on as before.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_task_that_runs_by_itself_asks_before_a_command_reads_a_page() {
+    for (n, web_search) in [(186, false), (188, true)] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let settings_path = folder.path().join("terminal.json");
+        let saved = json!({
+            "version": 1,
+            "policy": {"enabled": true, "rules": [{"words": ["curl"]}]},
+        });
+        std::fs::write(&settings_path, saved.to_string()).expect("saved");
+        let terminal = TerminalConfig {
+            settings_path,
+            working_dir: folder.path().to_owned(),
+            login_shell: None,
+            search_path: std::env::var_os("PATH"),
+            use_login_env: false,
+        };
+        let reads = |request: &Request| {
+            (offers(request, COMMAND) && tool_results(request).is_empty()).then(|| {
+                // Nothing listens there, so nothing leaves this computer.
+                let page = json!({
+                    "command": "curl --max-time 2 http://127.0.0.1:1/",
+                    "description": "Read the page",
+                });
+                (COMMAND, page)
+            })
+        };
+        let this = Browsing::with(n, web_search, reads, |services| RuntimeServices {
+            terminal: Some(terminal),
+            ..services
+        })
+        .await;
+
+        let id = this.begin("Tell me a joke about cats").await;
+        let call = until(&this.computer, |event| match event {
+            Event::Terminal(TerminalEvent::Call(call)) => Some(call.clone()),
+            _ => None,
+        })
+        .await;
+        if web_search {
+            assert_eq!(call.status, CallStatus::Running, "{call:?}");
+        } else {
+            assert_eq!(call.status, CallStatus::AwaitingApproval, "{call:?}");
+            (this.computer.client)
+                .send(Command::Terminal(TerminalCommand::Decide {
+                    call_id: call.call_id,
+                    decision: TerminalDecision::Deny,
+                }))
+                .expect("accepted");
+        }
+        let (run, _) = this.ended(&id).await;
+        assert_eq!(run.outcome, Some(RunOutcome::Succeeded), "{run:?}");
+    }
 }
 
 /// With the switch on nothing changes, also not for tasks that use Chrome today.
