@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::time::Duration;
 
-use sovra_core::code::console::{AGENT, KeyModes, paste_bytes};
+use sovra_core::code::console::{AGENT, KeyModes, could_run_a_command, paste_bytes};
 use sovra_core::code::terminal_state::{self, Signals, TerminalState};
 use sovra_core::code::{Surface, engine as engines};
 
@@ -291,28 +291,29 @@ impl Actor {
 
     /// Types a message into the program and presses Enter, as the person would.
     pub(super) fn tell_terminal(&mut self, session_id: &str, message: &str) -> Result<(), String> {
-        // Several programs run what follows as a command, without asking. The message
-        // may come from a paired phone, which runs no commands on this computer.
-        if message.trim_start().starts_with('!') {
-            return Err(
-                "A message that starts with ! could run a command. Type it in the program's own terminal on the computer."
-                    .into(),
-            );
-        }
         let (open, run) = (self.consoles.get(&(session_id.to_owned(), AGENT)))
             .zip(self.terminal_runs.get(session_id))
             .ok_or("This program is not running. Press Resume to carry on with it.")?;
-        // It rang since the person last typed in it, so it may be asking whether it
-        // may do something: Enter would take the answer it has highlighted.
-        if run.bells_answered < open.heard().bells {
-            return Err(terminal_state::ANSWER_IT_FIRST.into());
-        }
+        let heard = open.heard();
         // Marked as a paste where the program asked for that, so a message of
         // several lines arrives as one message.
         let modes = KeyModes {
-            bracketed_paste: open.heard().bracketed_paste,
+            bracketed_paste: heard.bracketed_paste,
             ..KeyModes::default()
         };
+        // The message may come from a paired phone, which runs no commands on this
+        // computer.
+        if could_run_a_command(message, modes) {
+            return Err(
+                "A line that starts with ! could run a command. Type it in the program's own terminal on the computer."
+                    .into(),
+            );
+        }
+        // It rang since the person last typed in it, so it may be asking whether it
+        // may do something: Enter would take the answer it has highlighted.
+        if run.bells_answered < heard.bells {
+            return Err(terminal_state::ANSWER_IT_FIRST.into());
+        }
         open.input(&paste_bytes(message, modes))?;
         open.input_after("\r", ENTER_AFTER, &self.spawner);
         self.terminal_answered(session_id);
