@@ -20,9 +20,9 @@ mod sizes;
 #[path = "code_cockpit_phone.rs"]
 mod phone;
 
-/// The title row and the presence bar as the chosen drawing has them.
-#[path = "code_cockpit_title_presence.rs"]
-mod title_presence;
+/// The message box as one pill, the start pill and the page's one column.
+#[path = "code_cockpit_box_frame.rs"]
+mod box_frame;
 
 const RECIPES: &str = "/projects/recipes";
 const COPY: &str = "/projects/garden-photo-page";

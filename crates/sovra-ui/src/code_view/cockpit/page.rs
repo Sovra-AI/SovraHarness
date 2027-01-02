@@ -2,6 +2,13 @@
 //! seats span it; under them the session in front, its card and its
 //! conversation are one column that is read, with the rail beside it where the
 //! page is wide enough and under the card where it is not.
+//!
+//! The frame is the drawing's: every band of that column is capped at
+//! `cockpit.column_width` and stands `cockpit.gutter` in from both sides, so
+//! the card, the lines, the conversation and the message box share their
+//! edges. A hairline closes the band of the session in front; none stands
+//! between the conversation and the box. The message box is at the foot of
+//! the column, and so is the line that starts a session on the calm screen.
 
 use super::*;
 
@@ -83,36 +90,51 @@ impl CodeView {
         let hints = (self.cockpit.width >= design::WidthClass::Large && !low)
             .then(|| {
                 let card = shown.front.as_ref().map(|front| &front.card);
-                Self::cockpit_key_hints(card, cx)
+                Self::cockpit_key_hints(card, shown.seats.len(), cx)
             })
             .flatten();
         self.cockpit_reveal_hold(shown.hold.is_some(), window);
-        let banners = Self::cockpit_banners(&shown, &self.cockpit.hold_place, cx);
-        // What is read is capped and centred on a wide page.
+        let banners = self.cockpit_banners(&shown, &self.cockpit.hold_place, cx);
+        // A narrow page keeps more of its width for what is read.
+        let gutter = if self.cockpit.width == design::WidthClass::Compact {
+            t.space.medium
+        } else {
+            t.cockpit.gutter
+        };
+        // What is read is one column, capped and centred on a wide page: the
+        // band, the card, the lines, the conversation and the box share it.
         let column = |blocks: gpui_kit::Div| {
             div()
                 .w_full()
                 .min_w_0()
                 .flex()
                 .justify_center()
-                .px(t.space.medium)
+                .px(gutter)
                 .child(
                     blocks
                         .w_full()
                         .min_w_0()
-                        .max_w(t.layout.page_width)
-                        .gap(t.space.small),
+                        .max_w(t.cockpit.column_width)
+                        .gap(t.cockpit.gap),
                 )
         };
-        let mut left = v_flex().flex_1().min_w_0().pb(t.space.small);
+        let mut left = v_flex().flex_1().min_w_0();
         let mut beside = None;
         if let Some(front) = &shown.front {
             let band = self.cockpit_focus_band(front, &shown, cx);
             let card = self.cockpit_card(front, window, cx);
             let rail = self.cockpit_rail(front, docked, cx);
-            let talk = self.cockpit_talk(front, low, window, cx);
-            let message = self.cockpit_message(front, &shown.seats, window, cx);
-            let top = v_flex().child(band).child(card);
+            let talk = self.cockpit_talk(front, &shown, low, window, cx);
+            // Who is next is said by the line under the conversation's rows.
+            let message = self.cockpit_message(front, &shown.seats, None, window, cx);
+            let top = v_flex().child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.cockpit.inset)
+                    .child(band)
+                    .child(card),
+            );
             // The lines about what was just decided stand straight under the
             // card, as in the design. Where the rail has no room beside the
             // card it comes after them: a held answer's Cancel is there for
@@ -125,10 +147,10 @@ impl CodeView {
             };
             let top = column(top)
                 .flex_shrink_0()
-                .py(t.space.small)
+                .py(t.cockpit.band_pad)
                 .border_b_1()
                 .border_color(cx.theme().border);
-            let lower = column(lower).pt(t.space.small);
+            let lower = column(lower).pt(t.cockpit.gap);
             // In a low room the conversation is as tall as its rows and the
             // page scrolls; elsewhere it takes the room that is left.
             let lower = if low {
@@ -136,27 +158,44 @@ impl CodeView {
             } else {
                 lower.flex_1()
             };
+            // No line between the conversation and the box: only room.
             let message = message.map(|message| {
                 column(v_flex().child(message))
                     .flex_shrink_0()
                     .pt(t.space.small)
             });
             left = if low {
-                left.child(top).children(message).child(lower)
+                left.child(top)
+                    .children(message)
+                    .child(lower.pb(t.cockpit.band_pad))
             } else {
-                left.child(top).child(lower).children(message)
+                left.child(top)
+                    .child(lower)
+                    .children(message.map(|message| message.pb(t.cockpit.band_pad)))
             };
         } else if let Some(calm) = &shown.calm {
             let calm = Self::cockpit_calm(calm, cx);
             // The list takes the letters; the line that starts a session stands
             // beside it, never inside, so what is typed there stays typed.
             let calm = self.cockpit_keyed(v_flex().w_full().min_w_0().child(calm), true, cx);
+            // The line that starts a session is the same pill as a session's
+            // message box and stands where that one does: at the foot of the
+            // column. The calm screen takes the room over it; where it is
+            // taller than that room the page scrolls as one, pill last.
             let start = self.cockpit_start_box(&shown.seats, window, cx);
-            left = left.child(
-                column(v_flex().children(banners).child(calm).child(start))
-                    .flex_shrink_0()
-                    .pt(t.space.small),
-            );
+            let calm = column(v_flex().children(banners).child(calm)).pt(t.cockpit.gap);
+            left = left
+                .child(if low {
+                    calm.flex_shrink_0()
+                } else {
+                    calm.flex_1()
+                })
+                .child(
+                    column(v_flex().child(start))
+                        .flex_shrink_0()
+                        .pt(t.space.small)
+                        .pb(t.cockpit.band_pad),
+                );
         }
         v_flex()
             .id("code-cockpit")

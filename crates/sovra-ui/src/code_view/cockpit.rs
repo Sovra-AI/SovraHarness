@@ -320,19 +320,6 @@ impl CodeView {
         cx.notify();
     }
 
-    /// Whether the Cockpit is the page. The window's status line then reports
-    /// [`Self::cockpit_reports`] and never the open session, which is often
-    /// another: its numbers do not belong under this page.
-    pub(crate) fn showing_cockpit(&self) -> bool {
-        self.page == Page::Cockpit
-    }
-
-    /// The session the window's status line may report while the Cockpit is the
-    /// page: the one in front, and none on the screen of all sessions.
-    pub(crate) fn cockpit_reports(&self) -> Option<String> {
-        self.cockpit_front().filter(|_| self.showing_cockpit())
-    }
-
     /// Whether the Cockpit says for itself why typed words did not go: it
     /// does under its box, which every one of its screens with a project has.
     pub(super) fn cockpit_says_notices(&self) -> bool {
@@ -620,6 +607,8 @@ impl CodeView {
         if self.cockpit.shown && !on {
             // Leaving sends what is held: nobody is left to cancel it.
             self.cockpit_feed_among(Input::Leave, Among::Everywhere, window, cx);
+            // Each box says again what it says on every other page.
+            self.cockpit_box_words_back(window, cx);
         }
         self.cockpit.shown = on;
         if !on {
@@ -714,6 +703,23 @@ impl CodeView {
 /// The strong colour of a state, for its edge. A shape always says the same.
 fn tone(need: Option<Need>, state: AgentState, cx: &App) -> gpui_kit::Hsla {
     design::Standing::of(need, state).tone(cx).line
+}
+
+/// The mark of a state: a bell, a warning, a tick, a spinner or a plain dot.
+fn mark(need: Option<Need>, state: AgentState, cx: &App) -> AnyElement {
+    let shown = match need {
+        Some(Need::Request) => AgentState::NeedsYou,
+        Some(Need::Stuck | Need::CheckFailing) => AgentState::Stuck,
+        Some(Need::Ready) => AgentState::Finished,
+        // Answered here a moment ago: it does not wait, whatever the board says.
+        None => match state {
+            AgentState::Working => AgentState::Working,
+            AgentState::NeedsYou | AgentState::Stuck | AgentState::Finished | AgentState::Quiet => {
+                AgentState::Quiet
+            }
+        },
+    };
+    agents::state_icon(shown, cx)
 }
 
 #[cfg(test)]

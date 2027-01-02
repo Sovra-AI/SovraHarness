@@ -306,7 +306,7 @@ fn the_keys_row_stays_inside_the_page_where_it_first_shows(cx: &mut TestAppConte
             );
             assert!(
                 label(window, "code-cockpit-keys").starts_with(
-                    "Keys, with the keyboard on the card: A allow, D deny, J K next and previous"
+                    "Keys, with the keyboard on the card: A allow, D deny, J K next, previous"
                 ),
                 "{at:?}"
             );

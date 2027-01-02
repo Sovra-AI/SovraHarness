@@ -92,26 +92,30 @@ enum Key {
     BringIn,
 }
 
-/// A letter and what it does, as a wide page names it under itself.
-type Hint = (&'static str, &'static str);
+/// The keys of one hint, each a cap of its own, and what they do, as a wide
+/// page names them under itself: `J` `K` "next, previous".
+type Hint = (&'static [&'static str], &'static str);
 
 /// The letters that move between sessions: they work on every card that takes
 /// letters at all.
 const MOVES: [Hint; 4] = [
-    ("J K", "next and previous"),
-    ("R", "reply"),
-    ("N", "new session"),
-    ("Z", "cancel or go back"),
+    (&["J", "K"], "next, previous"),
+    (&["R"], "reply"),
+    (&["N"], "new session"),
+    (&["Z"], "cancel or go back"),
 ];
 
 /// The same on the screen with no session in front, where J and K go to what
 /// waits and R to the line that starts a session.
 const CALM: [Hint; 4] = [
-    ("J K", "show what waits"),
-    ("R", "write what to start"),
-    ("N", "new session"),
-    ("Z", "cancel or go back"),
+    (&["J", "K"], "show what waits"),
+    (&["R"], "write what to start"),
+    (&["N"], "new session"),
+    (&["Z"], "cancel or go back"),
 ];
+
+/// The numbers that pick an answer, each its own cap.
+static NUMBERS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /// The letters that do something on what is in front (`None` for the screen
 /// with no session in front), in the order they are used. Only those: a letter
@@ -120,18 +124,31 @@ const CALM: [Hint; 4] = [
 fn hints(card: Option<&Card>) -> Vec<Hint> {
     let answers: &[Hint] = match card {
         None => return CALM.to_vec(),
-        Some(Card::Approve { .. }) => &[("A", "allow"), ("D", "deny")],
-        Some(Card::Ask { simple: true, .. }) => &[("1-9", "pick an answer")],
+        Some(Card::Approve { .. }) => &[(&["A"], "allow"), (&["D"], "deny")],
+        Some(Card::Ask {
+            simple: true,
+            questions,
+            ..
+        }) => {
+            // As many numbers as the question has answers, and no more.
+            let answers = questions
+                .first()
+                .map_or(0, |question| question.options.len())
+                .min(NUMBERS.len());
+            let picks: Option<Hint> =
+                (answers > 0).then(|| (&NUMBERS[..answers], "pick an answer"));
+            return picks.into_iter().chain(MOVES).collect();
+        }
         // Its card holds a text box, so no letter is taken there.
         Some(Card::Ask { simple: false, .. }) => return Vec::new(),
         Some(Card::Ready {
             copy: CopyState::ToBringIn,
             ..
-        }) => &[("S", "save changes"), ("B", "bring into project")],
+        }) => &[(&["S"], "save changes"), (&["B"], "bring into project")],
         Some(Card::Ready {
             copy: CopyState::ProjectFolder | CopyState::BroughtIn,
             ..
-        }) => &[("S", "save changes")],
+        }) => &[(&["S"], "save changes")],
         Some(
             Card::Interrupted { .. }
             | Card::Stuck { .. }
@@ -142,6 +159,14 @@ fn hints(card: Option<&Card>) -> Vec<Hint> {
         ) => &[],
     };
     answers.iter().chain(&MOVES).copied().collect()
+}
+
+/// "7 sessions", at the far end of the bar.
+fn sessions_words(sessions: usize) -> String {
+    match sessions {
+        1 => "1 session".to_owned(),
+        sessions => format!("{sessions} sessions"),
+    }
 }
 
 impl CodeView {
@@ -343,9 +368,14 @@ impl CodeView {
         self.cockpit_decide(decision, window, cx);
     }
 
-    /// The letters that work on what is in front, named under a page wide
-    /// enough to spare the line. `None` where no letter works.
-    pub(super) fn cockpit_key_hints(card: Option<&Card>, cx: &App) -> Option<AnyElement> {
+    /// The bar of keys under a page wide enough to spare the line: the letters
+    /// that work on what is in front, each key a cap of its own, and how many
+    /// sessions the project has at its far end. `None` where no letter works.
+    pub(super) fn cockpit_key_hints(
+        card: Option<&Card>,
+        sessions: usize,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let t = design::tokens(cx);
         let hints = hints(card);
         if hints.is_empty() {
@@ -353,7 +383,7 @@ impl CodeView {
         }
         let says = hints
             .iter()
-            .map(|(key, does)| format!("{key} {does}"))
+            .map(|(keys, does)| format!("{} {does}", keys.join(" ")))
             .collect::<Vec<_>>()
             .join(", ");
         let on = if card.is_some() {
@@ -361,34 +391,47 @@ impl CodeView {
         } else {
             "the list of sessions"
         };
+        let count = sessions_words(sessions);
         Some(
             h_flex()
                 .id("code-cockpit-keys")
                 .test_support()
                 .role(Role::Note)
-                .aria_label(format!("Keys, with the keyboard on {on}: {says}"))
+                .aria_label(format!("Keys, with the keyboard on {on}: {says}. {count}."))
                 .w_full()
                 .min_w_0()
                 .flex_shrink_0()
                 .flex_wrap()
                 .items_center()
-                .gap_x(t.space.medium)
+                .gap_x(t.cockpit.band_pad)
                 .gap_y(t.space.hair)
-                .px(t.space.medium)
-                .py(t.space.hair)
+                .px(t.cockpit.band_pad)
+                // With a cap's own height this is the drawing's bar of 28.
+                .py(t.cockpit.gap_small)
                 .border_t_1()
                 .border_color(cx.theme().border)
                 .sovra_surface(Surface::Chrome, cx)
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .children(hints.into_iter().map(|(key, does)| {
+                .sovra_text(TextRole::Fine, cx)
+                .text_color(cx.theme().muted_foreground)
+                .children(hints.into_iter().map(|(keys, does)| {
                     h_flex()
                         .flex_shrink_0()
                         .items_center()
-                        .gap(t.space.hair)
-                        .child(design::key_cap(key, design::KeyOn::Bar, cx))
+                        .gap(t.cockpit.gap_small)
+                        .children(
+                            keys.iter()
+                                .map(|key| design::key_cap(*key, design::KeyOn::Bar, cx)),
+                        )
                         .child(does)
                 }))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .id("code-cockpit-keys-sessions")
+                        .test_support()
+                        .flex_shrink_0()
+                        .child(count),
+                )
                 .into_any_element(),
         )
     }

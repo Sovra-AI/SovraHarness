@@ -336,7 +336,10 @@ fn escape_returns_from_the_box_to_the_card(cx: &mut TestAppContext) {
             "the keyboard is back on the card"
         );
         assert_eq!(view.read(cx).cockpit.mode, BoxMode::Message);
-        assert_eq!(label(window, "code-cockpit-target"), "To #1 project folder");
+        assert_eq!(
+            label(window, "code-cockpit-target"),
+            "To #1 Fix the login page"
+        );
         assert_eq!(draft(&shell, "one", cx), "Use the", "what was typed stays");
         assert_eq!(said(&commands), Vec::new());
         // R goes back to the box, for a message.
@@ -388,8 +391,8 @@ fn the_keys_are_named_under_a_wide_page_only(cx: &mut TestAppContext) {
         frames(window, cx);
         assert_eq!(
             label(window, "code-cockpit-keys"),
-            "Keys, with the keyboard on the card: A allow, D deny, J K next and previous, \
-             R reply, N new session, Z cancel or go back"
+            "Keys, with the keyboard on the card: A allow, D deny, J K next, previous, \
+             R reply, N new session, Z cancel or go back. 2 sessions."
         );
     })
     .expect("the window is open");
@@ -418,15 +421,15 @@ fn only_the_keys_that_work_on_what_is_in_front_are_named(cx: &mut TestAppContext
         assert_eq!(
             label(window, "code-cockpit-keys"),
             "Keys, with the keyboard on the list of sessions: J K show what waits, \
-             R write what to start, N new session, Z cancel or go back"
+             R write what to start, N new session, Z cancel or go back. 2 sessions."
         );
         // A session at work has no answers either.
         happen(&shell, &[started("one", "Go")], cx);
         show(&shell, "one", window, cx);
         assert_eq!(
             label(window, "code-cockpit-keys"),
-            "Keys, with the keyboard on the card: J K next and previous, R reply, \
-             N new session, Z cancel or go back"
+            "Keys, with the keyboard on the card: J K next, previous, R reply, \
+             N new session, Z cancel or go back. 2 sessions."
         );
         // Finished with changes: S saves them.
         happen(&shell, &[ended("one", None), unsaved("one")], cx);
@@ -477,7 +480,12 @@ fn a_question_with_several_parts_names_no_keys(cx: &mut TestAppContext) {
         );
         show(&shell, "two", window, cx);
         let keys = label(window, "code-cockpit-keys");
-        assert!(keys.contains("the card: 1-9 pick an answer, J K"), "{keys}");
+        // Each answer's number is named, and no number without an answer.
+        assert!(
+            keys.contains("the card: 1 2 pick an answer, J K next, previous"),
+            "{keys}"
+        );
+        assert!(keys.ends_with("2 sessions."), "{keys}");
     })
     .expect("the window is open");
 }

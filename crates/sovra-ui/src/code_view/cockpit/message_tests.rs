@@ -83,7 +83,7 @@ fn a_message_goes_to_the_session_in_front_at_once(cx: &mut TestAppContext) {
         show(&shell, "one", window, cx);
         assert_eq!(
             label(window, "code-cockpit-target"),
-            "To #1 project folder",
+            "To #1 Fix the login page",
             "the box says who it is for"
         );
         write(&shell, "Use the staging server", window, cx);
@@ -239,7 +239,7 @@ fn a_draft_stays_with_its_session(cx: &mut TestAppContext) {
         reveal(window, "code-cockpit-kept-one", cx);
         assert_eq!(
             label(window, "code-cockpit-kept-one"),
-            "Draft kept for #1 project folder. Show that session"
+            "Draft kept for #1 Fix the login page. Show that session"
         );
         window.click("code-cockpit-kept-one", cx);
         frames(window, cx);

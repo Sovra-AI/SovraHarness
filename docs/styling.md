@@ -346,7 +346,6 @@ better on the page, in both themes (`design/cockpit_tests.rs`).
 | Tone pill | `design::tone_pill(id, standing, label, count, cx)`; to press: `tone_pill_button` | 105, 143-145, 785, 790-793 |
 | Key cap | `design::key_cap(key, KeyOn::{Button, Primary, Bar}, cx)` | 120-122, 370 |
 | Round plain button | `design::round_fill_button(id, icon, size, name, cx)` | 191-192 |
-| Card button | `design::card_button(id, label, key, cx)`; **Deny**: `danger_words_button`; **Stop**: `stop_button` | 112-122, 840-857, 872 |
 | Message pill | `design::message_pill(id, focused, cx)` with `message_chip` and `send_button` | 287-298, 920-924 |
 | Status line | `design::status_line(id, LineKind, lead, rest, cx)` | 232-237, 903-907 |
 
@@ -366,14 +365,6 @@ better on the page, in both themes (`design/cockpit_tests.rs`).
   a count in bold.
 - **Key cap.** 17 high and at least 17 wide, radius 5, 10.5px semibold. It is not part
   of a button's accessible name.
-- **Card button.** A `design::button` with the key that does the same at its end:
-  `KeyOn::Primary` in the filled one, `KeyOn::Button` in a plain one. Only a key that is
-  bound is shown (A, D, 1 to 9, S, B). `danger_words_button` is the plain ground with
-  its words in the theme's `danger`; `stop_button` is solid `chat.stop_background` with
-  white words. The card itself is the matte surface with a radius of 14
-  (`radius.input`), no outline, and the state's `line` as its own start edge
-  (`cockpit.edge`); inside it has 12 above and below (`cockpit.inset`), 16 at the start,
-  14 at the end (`cockpit.card_pad_end`) and 9 between its rows (`cockpit.card_gap`).
 - **Message pill.** Glass, at least 52 high, radius 26 (`chat.composer_radius`), the
   violet edge and glow with `focused`. The chip is 32 high, at most 300 wide and has 11
   to each side (`chat.message_padding`):
@@ -388,16 +379,6 @@ better on the page, in both themes (`design/cockpit_tests.rs`).
   `About(standing)` that state's shape and a 3-wide start edge in its colour, which
   stands in place of the hairline on that side. Buttons are added as children and stand
   at the end.
-
-The conversation (239-285, 875-901) is drawn from these in
-`code_view/cockpit/talk_rows.rs`: a reply under `AvatarSize::Reply` with a `Fine` caption
-over `TextRole::Reply` words; the person's message in the chat's own bubble
-(`chat.user_bubble`, radii 20/20/6/20) capped at `cockpit.bubble_width`; steps and notes
-start at the edge a reply's words start at (`chat.avatar` plus `cockpit.inset`), steps
-beside a 2-wide rail; another session is one `cockpit.talk_row` (28) line with
-`AvatarSize::Line`; the fold of a run of steps is `cockpit.fold_height` (26); a choice
-of the Everyone / Only switch is `cockpit.switch_height` (22) on the chosen button
-ground. Rows are `cockpit.gap_small` apart.
 
 The page's frame (138-139, 176-177, 232, 287-288, 351-352, 368-370) is
 `code_view/cockpit/page.rs`. Every band of what is read (the band of the session in
@@ -447,7 +428,6 @@ Sizes in `tokens.cockpit`, in the drawing's pixels:
 | `ring`, `ring_calm`, `ring_front`, `avatar_small` | 34, 40, 52, 20 | 788, 1013, 958, 890 |
 | `rail_width`, `rail_pad` | 392, 18 | 306, 308, 353 |
 | `calm_name_width` | 210 | 359 |
-| `calm_mark`, `calm_sign` | 56, 26 | 354, 1009 |
 | `bubble_width` | 560 | 257 |
 | `pill_height`, `mark` | 24, 8 | 105-106 |
 | `chip_height`, `chip_max_width`, `box_min_height` | 32, 300, 52 | 288, 290 |

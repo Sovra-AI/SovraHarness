@@ -431,10 +431,7 @@ session needs you**. The tab shows how many of the project's sessions wait for y
 - **The title row** names the project and its branch, then counts what waits: sessions
   that need an answer, that are stuck, whose checks fail, and that are ready. Pressing a
   count shows the first such session. With nothing waiting it says **All clear**.
-  Each count is a filled pill with its own shape before the words: a dot, a triangle
-  or a tick. **All sessions** (the E key) shows what every session is working on and
-  **New session** (the N key) starts one in this project; a narrow window keeps their
-  two signs.
+  **New session** starts one in this project.
 - **The presence bar** lists every session of the project in number order. A session's
   first line is the name of its work: the folder of its own copy, else the name the
   session has, and "project folder" only for a session that was never named. Under it
@@ -451,11 +448,7 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   and amber when it needs you, dashed and red when it is stuck, whole and green when it
   is ready, one violet arc while it works and grey dots when it is idle. A session that
   needs you, is stuck or is ready also has a small solid badge: a dot, an exclamation
-  mark or a tick. In a narrow window a session is that mark alone. The session in front
-  is a tab in the colour of the page, with a violet line along its top. On a wide page
-  the sessions share the bar evenly; where they do not all fit the row scrolls sideways
-  and the bar ends with **All 9** (with the number of sessions), which shows every
-  session in a list.
+  mark or a tick. In a narrow window a session is that mark alone.
 - A session run outside Sovra that needs you is named in a line under the title, with
   **Manage sessions**, which opens the Sessions page.
 - **The session in front** stands under the presence bar: who it is, how long it has
@@ -510,31 +503,16 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   shows as one line ("#3 Grok finished. Nothing here moves. It is 2 of 3 in line.") with
   **Show it**.
 - **The rail** beside the card lists the files the session edited, with the file the
-  waiting request is about first and filled in amber, with why in words. The heading
-  counts them, or says **none** over "Nothing changed yet." Under **Changes** it says
-  whether the session's changes are saved, and where the ones that are not saved are
-  ("Not saved yet: 4 files changed in checkout-validation."). For a session that
+  waiting request is about first and marked, says that Sovra does not read test
+  results yet, and says whether the session's changes are saved. For a session that
   works in its own copy it also says that the project itself has not changed yet, in
-  the words the Sessions page uses. A session that changed nothing, in a folder where
-  everything is saved, has no **Changes** part. Sovra does not read test results yet,
-  so the rail says nothing of checks. In a window with no room beside the card it is
+  the words the Sessions page uses. In a window with no room beside the card it is
   one line under the card ("Files edited 6 · Changes not saved yet") that opens in
   place when pressed; opened there, the list stops at six files and says how many
   more there are.
-- **The conversation** under the card is one chat of every session of the project, in
-  time order. The session in front is read in full: what it wrote stands under its
-  program's letters and its name, model and place; what you told it is a bubble at the
-  far side under "You to #1 checkout-validation"; each run of steps is one row on a
-  rail ("Took 11 steps · last: Ran npm test") that opens to one line per step; what
-  Sovra notes has a tick before it. Every other session is one line (its letters, its
-  name and what was said or done) and pressing the line shows that session. A time
-  stands beside a row only where one was recorded: rows of conversations saved
-  before Sovra kept times come first, under **Earlier, time not recorded**, and get
-  no time. **Everyone** and **Only #1**, at the right of the heading, switch between
-  that chat and the session in front alone; Everyone is what a project starts with.
-  Under the rows, **Next: #2 Codex** with what it asks and how long it has waited
-  shows that session when pressed, or the line says "After this, nothing else needs
-  you." What a command printed is never shown,
+- **The conversation** under the card is the session's own, as compact rows: what you
+  told it, what it wrote, and each run of steps as one row ("Took 11 steps · last: Ran
+  npm test") that opens to one line per step. What a command printed is never shown,
   and the request on the card is not repeated. Scrolled up, you are left where you
   read; at the end you see new lines. Each session keeps its own place. A long reply
   kept only in part ends with a button, **Open the full conversation to read all of
@@ -542,9 +520,8 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   **Try again** and **Open full conversation**; the card above still answers the
   session.
 - **With nothing in front** the page says **Nothing needs you**, how many sessions work
-  and how many are idle, and lists what every session is working on, one row each:
-  its program's letters in the ring of its state, the name of its work over who does
-  it, then what it is for over what it is doing. Pressing one shows it. The moment a session asks, it comes in front. **All sessions** shows the same list
+  and how many are idle, and lists what every session is working on; pressing one shows
+  it. The moment a session asks, it comes in front. **All sessions** shows the same list
   while something waits, with **Back to what needs you**. At the foot of the page is
   the same rounded box as a session's, with the chip **New session**: say what
   you want done and press Enter or the arrow, and a session starts in this project
