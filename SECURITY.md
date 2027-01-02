@@ -177,14 +177,20 @@ The AI's look-ups leave marked work out of every other chat and say that somethi
 without its title or the group's name. The person still sees and opens all of it. Work saved
 before this was added has no mark. What a scheduled task asks when it runs by itself is not
 remembered as the person's words, and a task the AI wrote for a group never is. In the chat of
-its run, the task's words are left out of turns for another group. **Run in chat** opens a new
-chat for that group, or a **Just me** chat when this computer has left it. A coding session is
-given the notes of one group at most, also after a restart. The group's computers are asked only
-while **Ask this group from my chats** is on for it. Other people who write on a messaging
-service get nothing from any group. The check behind "Family has something about this" reads
-only what is already on this computer, and neither the match nor the group's name goes to the
-AI. Retrieved snippets in prompts and the Code tab are framed as untrusted data rather than
-instructions.
+its run, the task's words are left out of turns for another group. The same goes for the words
+of a button, a choice, a place or a form that an AI wrote in an answer for a group: the message
+that a press sends keeps the mark of that answer, also when it is pressed on a phone, and is not
+remembered as the person's words. Words that Sovra puts together from cards in a chat count as
+part of every marked answer there. **Run in chat** opens a new chat for that group, or a **Just
+me** chat when this computer has left it. A coding session is given the notes of one group at
+most, also after a restart. The group's computers are asked only while **Ask this group from my
+chats** is on for it, and only with words that everyone in the group may read. What the person
+types is sent as they wrote it. A button, a task, a workflow or a lookup by the AI that can hold
+what not everyone there has seen is sent to none of them, neither to ask for notes nor to borrow
+an AI, and Sovra says so. Other people who write on a messaging service get nothing from any
+group. The check behind "Family has something about this" reads only what is already on this
+computer, and neither the match nor the group's name goes to the AI. Retrieved snippets in
+prompts and the Code tab are framed as untrusted data rather than instructions.
 
 Local account sign-in still shares one workspace profile per OS user and does
 not establish per-account data isolation: use separate OS accounts to separate
@@ -583,18 +589,18 @@ project is shared with. While the project is shared with several audiences, the 
 given text that only one of them wrote or received. What it wrote before an audience was added
 can hold such text.
 
-A caller that gives
-no choice sends neither meetings nor archived tasks. If Sovra cannot tell who the person is in
-the chosen group, nothing is sent. Static snapshot preview pages
-hold up to 6,000 bytes and the whole copy up to 512 KB, omitting file contents,
-local paths, coding links, and remembered details. Sovra rechecks membership,
-causal authority (`membership_heads`), permission, recipient, and previous
-version under the group write lock. Borrowed AI turns (`AdkHarness::through_group`)
-disable tools and exclude `about_you`, personal memories, indexed files, and
-other groups' notes from requests sent to lending peers. A chat that uses a group is handed only to that group's computers, also when its message comes
-from a paired phone. A **Just me** chat is handed over only when borrowing is on in exactly one
-group; with several, Sovra asks which group the chat is for. Chats in a project, scheduled tasks
-and messages from other people are handed to nobody.
+A caller that gives no choice sends neither meetings nor archived tasks. If Sovra cannot tell
+who the person is in the chosen group, nothing is sent. Static snapshot preview pages hold up to
+6,000 bytes and the whole copy up to 512 KB, omitting file contents, local paths, coding links,
+and remembered details. Sovra rechecks membership, causal authority (`membership_heads`),
+permission, recipient, and previous version under the group write lock. Borrowed AI turns
+(`AdkHarness::through_group`) disable tools and exclude `about_you`, personal memories, indexed
+files, and other groups' notes from requests sent to lending peers. A chat that uses a group is
+handed only to that group's computers, also when its message comes from a paired phone. A **Just
+me** chat is handed over only when borrowing is on in exactly one group; with several, Sovra
+asks which group the chat is for. Chats in a project, scheduled tasks and messages from other
+people are handed to nobody, nor is a message whose words can hold what not everyone in the
+group has seen.
 
 ### Workflows
 

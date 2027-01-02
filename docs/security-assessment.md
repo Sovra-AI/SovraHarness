@@ -613,13 +613,17 @@ Legal`, `Work · Direct`). Before a project chat reads a group's notes,
 turn for a group carries a `FromGroup` mark (the group, and who in it has seen all that was read
 for the answer). `TurnMark` keeps what a turn may read apart from that mark, and narrows the
 mark with each thing read. `may_read` leaves marked replies, documents, screens, scheduled tasks
-and workflows out of turns that are not for that group. A message that a marked task asked has
-the task's mark too (`asked_by_task`). Prompts of unattended runs and of marked tasks are not
-recorded as user evidence. The mark stays on this computer. Facts about folders that the person
-approves, files on disk, the terminal and connected services carry no mark. Replies and work
-saved before this was added cannot be recognised. Retrieved passages and memories inserted into
-prompts or the Code tab are framed as untrusted data rather than instructions. Removal still
-cannot erase plaintext already received or saved outside the group store. Evidence: [lane-key
+and workflows out of turns that are not for that group. A message that a marked task asked, or
+that a button, place, choice or form of a marked answer sent, has that mark too
+(`words_of_group`, decided in `crates/sovra-core/src/workspace/pressed.rs`) and is not recorded
+as user evidence. `Notes::may_ask` lets a question leave for a group's computers only when the
+mark of its words is for everyone in that group, and `Lender::for_words_of` does the same for a
+borrowed AI. Prompts of unattended runs and of marked tasks are not recorded as user evidence.
+The mark stays on this computer. Facts about folders that the person approves, files on disk,
+the terminal and connected services carry no mark. Replies and work saved before this was added
+cannot be recognised. Retrieved passages and memories inserted into prompts or the Code tab are
+framed as untrusted data rather than instructions. Removal still cannot erase plaintext already
+received or saved outside the group store. Evidence: [lane-key
 policy](../crates/sovra-core/src/group/lane_keys.rs), [SQLite and blob
 store](../crates/sovra-mesh/src/sqlite_store.rs), [borrowed AI
 isolation](../crates/sovra-adk/src/group_work.rs).
@@ -898,18 +902,18 @@ project is shared with. While the project is shared with several audiences, the 
 given text that only one of them wrote or received. What it wrote before an audience was added
 can hold such text.
 
-A caller that gives
-no choice sends neither meetings nor archived tasks. If Sovra cannot tell who the person is in
-the chosen group, nothing is sent. Static snapshot preview pages
-hold up to 6,000 bytes and the whole copy up to 512 KB, omitting file contents,
-local paths, coding links, and remembered details. Sovra rechecks membership,
-causal authority (`membership_heads`), permission, recipient, and previous
-version under the group write lock. Borrowed AI turns (`AdkHarness::through_group`)
-disable tools and exclude `about_you`, personal memories, indexed files, and
-other groups' notes from requests sent to lending peers. A chat that uses a group is handed only to that group's computers, also when its message comes
-from a paired phone. A **Just me** chat is handed over only when borrowing is on in exactly one
-group; with several, Sovra asks which group the chat is for. Chats in a project, scheduled tasks
-and messages from other people are handed to nobody.
+A caller that gives no choice sends neither meetings nor archived tasks. If Sovra cannot tell
+who the person is in the chosen group, nothing is sent. Static snapshot preview pages hold up to
+6,000 bytes and the whole copy up to 512 KB, omitting file contents, local paths, coding links,
+and remembered details. Sovra rechecks membership, causal authority (`membership_heads`),
+permission, recipient, and previous version under the group write lock. Borrowed AI turns
+(`AdkHarness::through_group`) disable tools and exclude `about_you`, personal memories, indexed
+files, and other groups' notes from requests sent to lending peers. A chat that uses a group is
+handed only to that group's computers, also when its message comes from a paired phone. A **Just
+me** chat is handed over only when borrowing is on in exactly one group; with several, Sovra
+asks which group the chat is for. Chats in a project, scheduled tasks and messages from other
+people are handed to nobody, nor is a message whose words can hold what not everyone in the
+group has seen.
 
 ### Interactive project terminal
 
