@@ -827,14 +827,14 @@ mod tests {
                     shell.fill_composer_draft("half a question", window, cx);
                 });
             });
-            let (boiler, new_chat, button) = row(&desk, "Boiler", cx);
-            let says = new_chat.expect("it says what happens");
-            assert!(says.contains("a new chat for Family"), "{says}");
-            assert_eq!(button, "Run schedule now in a new chat");
             assert!(
                 row(&desk, "Plants", cx).1.is_some(),
                 "not in Work's chat either"
             );
+            let (boiler, new_chat, button) = row(&desk, "Boiler", cx);
+            let says = new_chat.expect("it says what happens");
+            assert!(says.contains("a new chat for Family"), "{says}");
+            assert_eq!(button, "Run schedule now in a new chat");
             desk.act(cx, |window, _| {
                 let bounds = window.find(("schedule-new-chat", boiler)).bounds();
                 assert!(
