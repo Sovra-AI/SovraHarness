@@ -269,15 +269,16 @@ Tasks that ask the AI follow the switch too, and they do not wait. While it is o
   task can’t look anything up. Turn it on in Settings under Memory & tools." It runs
   again at its next time.
 - A task that may need something from the internet, such as the weather, runs without
-  it. Its answer starts with "Web search is off, so nothing was looked up on the
-  internet for this."
+  it. Its answer starts with "Web search is off, so this was answered without it."
 - A [terminal command](terminal.md) that reads a web page, such as `curl`, asks each
   time, also when you chose **Always allow** for it before. With nobody there to
   answer, it does not run.
 
 The switch does not cover plugins and services you connected yourself, such as
-GitHub or Google. Each has its own switch, and a task can use them. It also does not
-cover what a program or script does by itself once you chose **Always allow** for it.
+GitHub or Google. Each has its own switch, and a task can use them. One thing is
+covered: a task adds no web page or video to a [NotebookLM](connected-services.md#notebooklm)
+notebook, because Google would fetch it. The switch also does not cover what a program
+or script does by itself once you chose **Always allow** for it.
 
 ### When a message cannot go out
 

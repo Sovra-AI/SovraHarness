@@ -1853,7 +1853,12 @@ async fn serve(
                     .with_microsoft(microsoft_tools.as_ref())
                     .unwrap_or(base);
                 let notebooklm_tools = if connections.private_access(&session_id) {
-                    notebooklm.tools().await
+                    let pages = sovra_core::chrome_helper::PagesToFetch::now(
+                        web_search_enabled,
+                        schedules.is_unattended(&session_id),
+                        Some(&context),
+                    );
+                    notebooklm.tools(pages).await
                 } else {
                     None
                 };
@@ -2096,7 +2101,12 @@ async fn serve(
                         google: google.tools().await,
                         github: github.tools().await,
                         notebooklm: if connections.private_access(&session_id) {
-                            notebooklm.tools().await
+                            let pages = sovra_core::chrome_helper::PagesToFetch::now(
+                                web_search_enabled,
+                                schedules.is_unattended(&session_id),
+                                context.as_ref(),
+                            );
+                            notebooklm.tools(pages).await
                         } else {
                             None
                         },
@@ -2420,7 +2430,12 @@ async fn serve(
                     None
                 };
                 let notebooklm_tools = if private_access {
-                    notebooklm.tools().await
+                    let pages = sovra_core::chrome_helper::PagesToFetch::now(
+                        web_search_enabled,
+                        schedules.is_unattended(&session_id),
+                        context.as_ref(),
+                    );
+                    notebooklm.tools(pages).await
                 } else {
                     None
                 };
@@ -3256,7 +3271,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             _ if needs_web == sovra_core::TaskNeedsWeb::Perhaps => {
                 let (relay, relayed) = quiet_deadline::relay();
                 let run = run(&adk, &relay);
-                let first = sovra_core::NOTHING_WAS_LOOKED_UP;
+                let first = sovra_core::ANSWERED_WITHOUT_WEB_SEARCH;
                 Box::pin(held_words::after(first, run, &relayed, &events)).await
             }
             _ => run(&adk, &events).await,

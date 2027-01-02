@@ -153,8 +153,9 @@ pub fn next_look_at(item: &ScheduleItem, now: Timestamp, web: WebLookups) -> Opt
 
 /// Why a task that asks the AI to search or to open a page did not run.
 pub const TASK_NEEDS_WEB_SEARCH: &str = "Web search is off, so this task can’t look anything up. Turn it on in Settings under Memory & tools.";
-/// Said before the answer of a task that may have needed the internet.
-pub const NOTHING_WAS_LOOKED_UP: &str = "Web search is off, so nothing was looked up on the internet for this. You can turn it on in Settings under Memory & tools.\n\n";
+/// Said before the answer of a task that may have needed the internet. It does not say that
+/// nothing was looked up: the task can have asked a service the person connected.
+pub const ANSWERED_WITHOUT_WEB_SEARCH: &str = "Web search is off, so this was answered without it. You can turn it on in Settings under Memory & tools.\n\n";
 
 /// What a task that asks the AI by itself needs from the internet, going by its words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

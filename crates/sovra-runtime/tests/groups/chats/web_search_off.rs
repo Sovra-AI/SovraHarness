@@ -14,7 +14,7 @@ use sovra_core::{RunOutcome, ScheduleCommand, ScheduleEvent, ScheduleRun, Worksp
 #[cfg(unix)]
 use sovra_runtime::TerminalConfig;
 
-const WHERE_TO_TURN_IT_ON: &str = "Settings under Memory & tools";
+pub(super) const WHERE_TO_TURN_IT_ON: &str = "Settings under Memory & tools";
 #[cfg(unix)]
 const COMMAND: &str = "run_terminal_command";
 
@@ -28,16 +28,16 @@ impl ChromeControl for PretendWindow {
 }
 
 /// A computer whose AI opens a page whenever it is given the window.
-struct Browsing {
-    computer: Computer,
+pub(super) struct Browsing {
+    pub(super) computer: Computer,
     window: Arc<PretendWindow>,
-    heard: Arc<Mutex<Vec<String>>>,
+    pub(super) heard: Arc<Mutex<Vec<String>>>,
     _server: Server,
     _models: ModelsFolder,
 }
 
 impl Browsing {
-    async fn with(
+    pub(super) async fn with(
         n: u8,
         web_search: bool,
         act: impl Fn(&Request) -> Option<(&'static str, serde_json::Value)> + Send + Sync + 'static,
@@ -105,7 +105,7 @@ impl Browsing {
     }
 
     /// Runs a task by itself. Gives back how it ended and what was said in its chat.
-    async fn task(&self, prompt: &str) -> (ScheduleRun, String) {
+    pub(super) async fn task(&self, prompt: &str) -> (ScheduleRun, String) {
         let id = self.begin(prompt).await;
         self.ended(&id).await
     }

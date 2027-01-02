@@ -30,6 +30,8 @@ mod marks;
 mod named_before;
 #[path = "chats/no_own_ai.rs"]
 mod no_own_ai;
+#[path = "chats/notebook_pages.rs"]
+mod notebook_pages;
 #[path = "chats/round_three.rs"]
 mod round_three;
 #[path = "chats/task_words.rs"]
