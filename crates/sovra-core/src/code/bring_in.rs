@@ -13,7 +13,9 @@
 //! does the git work and the window draws the card.
 
 use super::board::{AgentBoard, AgentCard, AgentState, folder_name};
+use super::starting_point::{SAVE_AT_THE_COMPUTER, StartingPoint};
 use super::visible::visible;
+use super::{AgentStart, CodeCommand};
 
 /// Files named in one sentence before "and N more".
 const NAMED: usize = 5;
@@ -278,6 +280,33 @@ pub fn secret_question(title: &str, files: &[String]) -> String {
         },
         listed(files)
     )
+}
+
+/// Said on a paired phone that tries to put a file into the project's history in which
+/// Sovra saw something like a password or key.
+pub const PASSWORD_AT_THE_COMPUTER: &str = "Something in these files looks like a password or key. Look at them and finish this on the computer.";
+
+/// Why only the person at the computer may ask for `command`, in words for the phone
+/// that tried. `None`: a phone that controls the window may ask for it too.
+///
+/// What once went into a project's history is hard to take out. So a file with
+/// something like a password in it, and the first saved state of a folder, take a yes
+/// from someone who can look at the files.
+#[must_use]
+pub fn only_at_the_computer(command: &CodeCommand) -> Option<&'static str> {
+    match command {
+        CodeCommand::BringIn { include, .. } if !include.is_empty() => {
+            Some(PASSWORD_AT_THE_COMPUTER)
+        }
+        CodeCommand::SaveProjectChanges { secret, .. } if !secret.is_empty() => {
+            Some(PASSWORD_AT_THE_COMPUTER)
+        }
+        CodeCommand::StartAgent(AgentStart {
+            starting_point: StartingPoint::Save(_),
+            ..
+        }) => Some(SAVE_AT_THE_COMPUTER),
+        _ => None,
+    }
 }
 
 /// One file to a line, every path made safe to show, and how many more there are.

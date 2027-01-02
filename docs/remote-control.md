@@ -838,6 +838,14 @@ The settings scroll on their own: beside the conversation in a wide window, abov
 narrower one or while a file is open. Above it, both are reported as tall as their content,
 so below the settings' window the two overlap on paper.
 
+Letting a file in that looks like it holds a password or key takes the person at the
+computer. A phone that presses **Bring in anyway…**, its yes, **Save these changes** when
+the question names such a file, or an `Include <path> anyway` box gets `invalid_request`
+with `Something in these files looks like a password or key. Look at them and finish this
+on the computer.` **Save a starting point** is answered `Saving a starting point puts this
+folder's files into the project's history. Answer this on the computer.` Nothing is sent
+or saved, and a question that was open stays open on the computer.
+
 The chat model and the Code project's model are named choices, the same way the
 permission list is. On the chat message box, a button named `<name>. Change the chat model`
 (`No chat model yet. Change the chat model` when none is in use) opens a `RadioGroup`

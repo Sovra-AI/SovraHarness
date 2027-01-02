@@ -147,7 +147,7 @@ conversation) says why in plain words, with one button for the way forward.
   is still in the earlier step. The card names the files and nothing in the project
   changes. Ask the session to take it out, also from the steps it has saved, then
   bring the work in again. If it is not a real password, **Bring in anyway…** names
-  the files and brings the work in after your yes. A password that the project's
+  the files and brings the work in after your yes at the computer. A password that the project's
   history already holds in that file is not asked about again.
   [Some things are not checked](#what-the-password-check-does-not-see).
 - **The project folder has files kept only on this computer** (ones the project is
@@ -1209,7 +1209,10 @@ project**, asking the agent to fit its work to the project or to update its copy
 the phone with the same list of files first, and the computer saves nothing if the list
 is different; when a file name cannot be shown exactly, or a file holds something that
 looks like a password or key, saving is left to the computer. So is bringing in work with
-such a file: the phone names the files and says so.
+such a file: the phone names the files and says so. A phone that
+[controls the window](remote-control.md#code-on-a-phone) is told the same when it presses
+**Bring in anyway**, the yes before such a file is saved, a box that includes one in a
+starting point, or **Save a starting point**. The question stays open on the computer.
 The phone says how the last try went, for example that a bring-in stopped part way and
 was undone, so it can be tried again. Removing an agent's own copy, and choosing its
 model, thinking or helper, stay on the computer. What arrives while the app is
