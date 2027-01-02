@@ -572,13 +572,23 @@ titles and actions, and selected chats and saved work can quote notes.
 
 Sharing sends one reviewed text copy to the selected group, circle, or person. Sovra never takes
 the group on screen as the one to share with. With several groups, the share sheet has none
-chosen and sends nothing until the person chooses, unless the item is already for one group. A
-live copy (**Live Sync**) sends `ProjectSyncBody` changes instead: the project's name and
-instructions and the tasks on its first board. Meetings with their notes and archived tasks go
-only if the person ticked them for that exact group and audience. Notes, files, chats, coding
-links, reminders and other boards never go. The choice and the exact place (group, people and
-the project's name there) are saved with the project. Later changes go only to recorded places,
-and Sovra never looks for another group that holds a project of the same name.
+chosen and sends nothing until the person chooses, unless the item is already for one group.
+Training works the same way: with several groups the person chooses one by name before a run or
+a model can go out. A run keeps that group. After a restart nothing is sent until **Resume**,
+and then only to that group and only while this computer is in it. A run from an earlier version
+that does not say which group it was with goes on on this computer alone. Help, offers and
+finished models stay within the group of the run, and a group is not told which other models are
+here. Saved work and project folders marked as holding another group's words are left out of
+training with a group; work and models saved before these marks existed carry none. Commands
+about a group name that group. In more than one group, Sovra refuses a command that names none.
+A new version or a correction goes only to the people who have the original, and is refused when
+Sovra cannot tell who they are. A live copy (**Live Sync**) sends `ProjectSyncBody` changes
+instead: the project's name and instructions and the tasks on its first board. Meetings with
+their notes and archived tasks go only if the person ticked them for that exact group and
+audience. Notes, files, chats, coding links, reminders and other boards never go. The choice and
+the exact place (group, people and the project's name there) are saved with the project. Later
+changes go only to recorded places, and Sovra never looks for another group that holds a project
+of the same name.
 
 A project is for one group at most. The group is saved when the project is first shared live or
 added from a group, as a live or a one-time copy, and it stays when sharing ends. Sovra checks
@@ -590,8 +600,9 @@ changes that text. The name, the instructions and each title, details and notes 
 by one, and tasks Sovra makes from somebody's meeting notes count as that person's. Text that a
 helper writes in the project counts as written by the person, so it goes to every audience the
 project is shared with. While the project is shared with several audiences, the helper is not
-given text that only one of them wrote or received. What it wrote before an audience was added
-can hold such text.
+given text that only one of them wrote or received. The answer to a change the helper makes is
+built from that same reduced project. What it wrote before an audience was added can hold such
+text.
 
 A caller that gives no choice sends neither meetings nor archived tasks. If Sovra cannot tell
 who the person is in the chosen group, nothing is sent. Static snapshot preview pages hold up to
