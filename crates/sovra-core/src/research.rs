@@ -238,6 +238,11 @@ pub struct ResearchBoard {
     pub finished: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub run_id: String,
+    /// Advances even on a failed update, so the editor can safely offer a retry.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub plan_revision: u32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub plan_update_failed: bool,
     #[serde(default)]
     pub depth: ResearchDepth,
     #[serde(default)]
@@ -277,6 +282,8 @@ impl ResearchBoard {
             goals: Vec::new(),
             finished: false,
             run_id: String::new(),
+            plan_revision: 0,
+            plan_update_failed: false,
             depth: ResearchDepth::Detailed,
             team_size: ResearchTeamSize::Auto,
             helper_mode: ResearchHelperMode::Auto,
@@ -291,6 +298,38 @@ impl ResearchBoard {
             domains_count: 0,
             facts_count: 0,
         }
+    }
+
+    /// The preview and the workers must agree when a person edits the plan
+    /// without asking the planner for another draft.
+    #[must_use]
+    pub fn reviewed_goals(&self, config: &ResearchLaunchConfig) -> Vec<ResearchGoal> {
+        let mut goals = self.goals.clone();
+        for goal in &mut goals {
+            goal.skipped =
+                !config.enabled_goal_ids.is_empty() && !config.enabled_goal_ids.contains(&goal.id);
+        }
+        let keep_hints = self.helper_mode == config.helper_mode
+            && self.selected_helpers == config.selected_helpers;
+        let helpers = pick_helpers_for_goals(
+            goals.iter().filter(|g| !g.skipped).map(|g| {
+                let hint = if keep_hints {
+                    g.helper.as_ref().map(|helper| helper.id.as_str())
+                } else if g.kind == ResearchGoalKind::Deliverable {
+                    Some("angle:editor")
+                } else {
+                    None
+                };
+                (g.text.as_str(), hint)
+            }),
+            &self.available_helpers,
+            config.helper_mode,
+            &config.selected_helpers,
+        );
+        for (goal, helper) in goals.iter_mut().filter(|g| !g.skipped).zip(helpers) {
+            goal.helper = helper;
+        }
+        goals
     }
 
     /// Enters the highlighted Plan Review stage before any web searches run.
@@ -1439,11 +1478,10 @@ fn cleaned_overview(draft: &str, allowed_urls: &[&str]) -> Option<String> {
     }
     let paragraph = kept.join(" ");
     let paragraph = paragraph.trim();
-    if paragraph.is_empty() {
-        None
-    } else {
-        Some(truncate_chars(paragraph, 500))
-    }
+    // A character cutoff can split the last topic or its Markdown link.
+    // For an overlong draft, use the short finding from each question instead.
+    (!paragraph.is_empty() && paragraph.split_whitespace().nth(180).is_none())
+        .then(|| paragraph.to_owned())
 }
 
 fn push_sources(document: &mut String, sources: &[ResearchSource]) {
@@ -2047,6 +2085,24 @@ mod tests {
     }
 
     #[test]
+    fn short_overview_keeps_the_last_added_topic_and_its_complete_citation() {
+        let draft = format!(
+            "{}Check [warranty coverage](https://example.test/running-cost).",
+            "Compare seasonal efficiency and maintenance costs. ".repeat(10)
+        );
+        let document = assemble_research_document(ResearchReportInput {
+            question: "Compare heating options",
+            depth: ResearchDepth::Short,
+            findings: &sample_findings(),
+            deliverables: &[],
+            failed_goals: &[],
+            model_draft: &draft,
+        });
+        assert!(document.contains(&draft), "{document}");
+        assert!(cleaned_overview(&"long ".repeat(200), &[]).is_none());
+    }
+
+    #[test]
     fn a_short_report_omits_the_full_findings_and_does_not_invent_a_source() {
         let findings = sample_findings();
         let document = assemble_research_document(ResearchReportInput {
@@ -2127,6 +2183,8 @@ mod tests {
         .expect("backwards compatible board");
         assert_eq!(board.depth, ResearchDepth::Detailed);
         assert_eq!(board.team_size, ResearchTeamSize::Auto);
+        assert_eq!(board.plan_revision, 0);
+        assert!(!board.plan_update_failed);
         assert_eq!(board.sites_found, 0);
         board.goals[0].active_site = Some("energy.gov".into());
         board.goals[0].searches_run = 2;
@@ -2145,6 +2203,38 @@ mod tests {
             board.distinct_domains(),
             [("energy.gov".into(), true), ("iea.org".into(), true)]
         );
+    }
+
+    #[test]
+    fn review_applies_the_current_questions_and_helper_choices_together() {
+        let mut board = ResearchBoard::planning("Home heating");
+        board.available_helpers = builtin_research_angles()
+            .into_iter()
+            .map(|h| h.badge)
+            .collect();
+        board.goals = parse_research_plan("- Compare costs\n- Check the warranty")
+            .into_iter()
+            .map(ParsedResearchGoal::into_goal)
+            .collect();
+        board.goals[1].skipped = true;
+        board.goals[1].helper = Some(board.available_helpers[0].clone());
+        let mut config = ResearchLaunchConfig {
+            depth: board.depth,
+            team_size: ResearchTeamSize::Fixed(1),
+            helper_mode: ResearchHelperMode::Selected,
+            selected_helpers: vec!["angle:skeptic".into()],
+            enabled_goal_ids: vec![board.goals[1].id.clone()],
+            focus_note: String::new(),
+            countdown_secs: Some(60),
+            save_as_default: false,
+        };
+        let preview = board.reviewed_goals(&config);
+        assert!(preview[0].skipped);
+        assert!(!preview[1].skipped);
+        assert_eq!(preview[1].helper.as_ref().unwrap().id, "angle:skeptic");
+        assert!(board.goals[1].skipped, "preview leaves the original alone");
+        config.enabled_goal_ids.clear();
+        assert!(board.reviewed_goals(&config).iter().all(|g| !g.skipped));
     }
 
     #[test]

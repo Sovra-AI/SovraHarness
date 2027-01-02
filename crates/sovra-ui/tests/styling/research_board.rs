@@ -257,11 +257,23 @@ fn review_card_pauses_on_customize_and_sends_start_now_with_options(cx: &mut Tes
                 .try_find(("research-customize-drawer", 0usize))
                 .is_some()
         );
+        assert!(window.try_find(("research-helper-pick", 0usize)).is_none());
+        window.click(("research-options", 0usize), cx);
+        window.render_frame(cx);
         window.click(("research-helper-pick", 0usize), cx);
         window.render_frame(cx);
         window.click("research-helper-0-priya", cx);
         window.render_frame(cx);
+        assert!(
+            window
+                .find("research-step-0-0")
+                .label()
+                .unwrap()
+                .contains("Priya")
+        );
         window.click(("research-save-defaults", 0usize), cx);
+        window.render_frame(cx);
+        window.click("research-timer-0-60s", cx);
         window.render_frame(cx);
         window.click(("research-start-now", 0usize), cx);
     })
@@ -280,6 +292,7 @@ fn review_card_pauses_on_customize_and_sends_start_now_with_options(cx: &mut Tes
             run_id,
             config: ResearchLaunchConfig {
                 save_as_default: true,
+                countdown_secs: Some(60),
                 selected_helpers,
                 ..
             },
@@ -372,4 +385,111 @@ fn live_telemetry_and_board_toggle_render_at_minimum_wide_and_double_text(cx: &m
             design::set_interface_scale(sovra_core::models::InterfaceScale::default(), cx);
         });
     }
+}
+
+#[gpui_kit::test]
+fn edited_research_requires_review_before_either_start_button_can_run(cx: &mut TestAppContext) {
+    use sovra_core::{AgUiEvent, Command, LiveActivity, ResearchCommand, ResearchCountdown};
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1600.), px(1300.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        Root::new(shell, window, cx)
+    });
+    let mut board = ResearchBoard::planning("Home heating");
+    board.run_id = "review".into();
+    board.enter_review(
+        sovra_core::parse_research_plan("- Check efficiency\n- Compare costs")
+            .into_iter()
+            .map(sovra_core::ParsedResearchGoal::into_goal)
+            .collect(),
+        ResearchCountdown {
+            remaining_secs: 60,
+            total_secs: 60,
+            paused: false,
+        },
+    );
+    let show = |board: &ResearchBoard, cx: &mut TestAppContext| {
+        events
+            .send_blocking(Event::AgUi {
+                session_id: sovra_core::WorkspaceState::new(0).session_id,
+                event: AgUiEvent::ActivitySnapshot {
+                    message_id: "review-board".into(),
+                    activity: LiveActivity::Research(board.clone()),
+                },
+            })
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+    };
+    show(&board, cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("research-step-0-0", cx);
+        window.render_frame(cx);
+        window.click(("research-customize", 0usize), cx);
+        window.render_frame(cx);
+        window.input("Add maintenance costs", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("research-start-now", 0usize)).is_none());
+        assert!(window.try_find(("research-update-plan", 0usize)).is_some());
+        assert_eq!(
+            window.find("research-dock-start").label(),
+            Some("Update plan for review")
+        );
+        window.click("research-dock-start", cx);
+    })
+    .unwrap();
+    let mut updates = 0;
+    while let Ok(command) = commands.try_recv() {
+        if let Command::Research(action) = command {
+            match action {
+                ResearchCommand::RegeneratePlan { config, .. } => {
+                    assert_eq!(config.focus_note, "Add maintenance costs");
+                    assert_eq!(config.enabled_goal_ids, ["goal-1"]);
+                    updates += 1;
+                }
+                ResearchCommand::PauseCountdown { .. } => {}
+                other => panic!("unexpected action: {other:?}"),
+            }
+        }
+    }
+    assert_eq!(updates, 1);
+    board.plan_revision = 1;
+    board.focus_note = "Add maintenance costs".into();
+    board.goals[0].text = "Check annual maintenance costs".into();
+    board.goals[0].id = "goal-1-0".into();
+    board.goals[1].id = "goal-1-1".into();
+    board.countdown.as_mut().unwrap().paused = true;
+    show(&board, cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find(("research-customize-drawer", 0usize))
+                .is_none()
+        );
+        assert!(
+            window
+                .find("research-step-0-0")
+                .label()
+                .unwrap()
+                .contains("maintenance")
+        );
+        window.click(("research-start-now", 0usize), cx);
+    })
+    .unwrap();
+    let command = std::iter::from_fn(|| commands.try_recv().ok())
+        .find_map(|cmd| match cmd {
+            Command::Research(ResearchCommand::StartNow { config, .. }) => Some(config),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(command.enabled_goal_ids, ["goal-1-0", "goal-1-1"]);
+    assert_eq!(command.focus_note, "Add maintenance costs");
 }

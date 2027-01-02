@@ -560,6 +560,11 @@ impl ChatPresentation {
         // What a person does on a plan that can be answered has somewhere to be
         // kept from its first frame.
         for widget in state.messages.iter().flat_map(|message| &message.widgets) {
+            if let AgUiWidget::ResearchBoard(board) = widget
+                && let Some(ui) = self.research_ui.get_mut(&board.run_id)
+            {
+                ui.sync_review(board);
+            }
             if let AgUiWidget::WorkflowPlan(card) = widget
                 && state.workflow_plans.standing(&card.plan)
                     == Some(&sovra_core::workflow_builder::PlanStanding::Waiting)

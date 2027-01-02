@@ -4,7 +4,9 @@
 //! independent goals concurrently, then saves one Document artifact so the
 //! transcript stays clean.
 
-use std::collections::{HashMap, HashSet};
+mod revision;
+
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -19,12 +21,11 @@ use sovra_core::research::quality::{assessment, copies_findings, repeats};
 use sovra_core::{
     AgUiEvent, AgUiWidget, Event, LiveActivity, ParsedResearchGoal, ResearchBoard,
     ResearchCountdown, ResearchDepth, ResearchFinding, ResearchGoal, ResearchGoalKind,
-    ResearchGoalState, ResearchHelperBadge, ResearchHelperMode, ResearchHelperProfile,
-    ResearchLaunchConfig, ResearchPhase, ResearchPreferences, ResearchReportInput,
-    ResearchTeamSize, active_research_helper_pool, assemble_research_document,
-    builtin_research_angles, count_finding_facts, finding_note, parse_research_plan,
-    pick_helpers_for_goals, research_board_title, research_closing, resolve_research_depth,
-    source_domain,
+    ResearchGoalState, ResearchHelperBadge, ResearchHelperProfile, ResearchLaunchConfig,
+    ResearchPhase, ResearchPreferences, ResearchReportInput, ResearchTeamSize,
+    active_research_helper_pool, assemble_research_document, builtin_research_angles,
+    count_finding_facts, finding_note, parse_research_plan, pick_helpers_for_goals,
+    research_board_title, research_closing, resolve_research_depth, source_domain,
 };
 
 use crate::{AdkHarness, DEFAULT_USER_ID, extract_output};
@@ -95,11 +96,6 @@ struct ResearchRun<'a> {
     harness: &'a AdkHarness,
     turn: &'a DeepResearchTurn,
     question: String,
-    depth: Mutex<ResearchDepth>,
-    team_size: Mutex<ResearchTeamSize>,
-    helper_mode: Mutex<ResearchHelperMode>,
-    selected_helpers: Mutex<Vec<String>>,
-    focus_note: Mutex<String>,
     available_helpers: Vec<ResearchHelperProfile>,
     events: &'a Sender<Event>,
     board: Mutex<ResearchBoard>,
@@ -108,76 +104,40 @@ struct ResearchRun<'a> {
 }
 
 impl ResearchRun<'_> {
-    fn depth(&self) -> ResearchDepth {
-        *self
-            .depth
+    fn board(&self) -> std::sync::MutexGuard<'_, ResearchBoard> {
+        self.board
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn team_size(&self) -> ResearchTeamSize {
-        *self
-            .team_size
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn apply_config(&self, config: &ResearchLaunchConfig) -> bool {
+        let mut board = self.board();
+        // A double click can arrive after the plan was replaced. Only actions
+        // referring to the current review may launch or replace its steps.
+        if config
+            .enabled_goal_ids
+            .iter()
+            .any(|id| !board.goals.iter().any(|g| &g.id == id))
+        {
+            return false;
+        }
+        let goals = board.reviewed_goals(config);
+        if !goals
+            .iter()
+            .any(|g| g.kind == ResearchGoalKind::Research && !g.skipped)
+        {
+            return false;
+        }
+        board.goals = goals;
+        board.depth = config.depth;
+        board.team_size = config.team_size.normalized();
+        board.helper_mode = config.helper_mode;
+        board.selected_helpers.clone_from(&config.selected_helpers);
+        config.focus_note.trim().clone_into(&mut board.focus_note);
+        true
     }
 
-    fn helper_mode(&self) -> ResearchHelperMode {
-        *self
-            .helper_mode
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn selected_helpers(&self) -> Vec<String> {
-        self.selected_helpers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    fn focus_note(&self) -> String {
-        self.focus_note
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    fn apply_config(&self, config: &ResearchLaunchConfig) {
-        let depth = config.depth;
-        let team_size = config.team_size.normalized();
-        let helper_mode = config.helper_mode;
-        let selected = config.selected_helpers.clone();
-        let focus = config.focus_note.trim().to_owned();
-        *self
-            .depth
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = depth;
-        *self
-            .team_size
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = team_size;
-        *self
-            .helper_mode
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = helper_mode;
-        self.selected_helpers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone_from(&selected);
-        self.focus_note
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone_from(&focus);
-        let mut board = self
-            .board
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        board.depth = depth;
-        board.team_size = team_size;
-        board.helper_mode = helper_mode;
-        board.selected_helpers = selected;
-        board.focus_note = focus;
+    fn save_preferences(&self, config: &ResearchLaunchConfig) {
         if config.save_as_default
             && let Some(save) = &self.turn.on_save_preferences
         {
@@ -185,24 +145,46 @@ impl ResearchRun<'_> {
         }
     }
 
-    fn helper_profile(&self, badge: &ResearchHelperBadge) -> Option<&ResearchHelperProfile> {
-        self.available_helpers
-            .iter()
-            .find(|h| h.badge.id == badge.id)
+    fn question_with_focus(&self) -> String {
+        let board = self.board();
+        if board.focus_note.is_empty() {
+            self.question.clone()
+        } else {
+            format!(
+                "{}\n\nFocus note from the reader:\n{}",
+                self.question, board.focus_note
+            )
+        }
     }
 
-    fn build_plan_goals(&self, plan_text: &str) -> Vec<ResearchGoal> {
-        let depth = self.depth();
-        let team_size = self.team_size();
-        let helper_mode = self.helper_mode();
-        let selected = self.selected_helpers();
-        let max_research = match team_size {
-            ResearchTeamSize::Auto => MAX_RESEARCH_GOALS,
-            ResearchTeamSize::Fixed(n) => {
-                usize::from(n.clamp(ResearchTeamSize::MIN, ResearchTeamSize::MAX))
-            }
+    fn perspective(&self, helper: Option<&ResearchHelperBadge>) -> String {
+        helper
+            .and_then(|badge| {
+                self.available_helpers
+                    .iter()
+                    .find(|h| h.badge.id == badge.id)
+            })
+            .map(|profile| {
+                format!(
+                    "\n\nYour research role: {} ({}).\nLens: {}\n{}",
+                    profile.badge.name, profile.badge.role, profile.lens, profile.instructions
+                )
+            })
+            .unwrap_or_default()
+    }
+
+    fn build_plan_goals(
+        &self,
+        plan_text: &str,
+        previous_note: &str,
+    ) -> Result<Vec<ResearchGoal>, String> {
+        let board = self.board();
+        let parsed = if board.goals.is_empty() {
+            parse_research_plan(plan_text)
+        } else {
+            revision::reconcile(&board, plan_text, previous_note)?
         };
-        let mut plan = capped_plan(parse_research_plan(plan_text), max_research);
+        let mut plan = capped_plan(parsed, MAX_RESEARCH_GOALS);
         // A planner can return only a writing task. Always gather evidence
         // before attempting that task, keeping its original goal id intact.
         if plan
@@ -219,7 +201,7 @@ impl ResearchRun<'_> {
                 },
             );
         }
-        if depth == ResearchDepth::VeryDetailed
+        if board.depth == ResearchDepth::VeryDetailed
             && !plan
                 .iter()
                 .any(|goal| goal.kind == ResearchGoalKind::Deliverable)
@@ -232,46 +214,94 @@ impl ResearchRun<'_> {
             });
         }
         let assigned = pick_helpers_for_goals(
-            plan.iter().map(|goal| goal.helper_hint.as_deref()),
-            &self.available_helpers,
-            helper_mode,
-            &selected,
-            team_size,
-            depth,
+            plan.iter().map(|goal| {
+                let hint = if goal.kind == ResearchGoalKind::Deliverable {
+                    Some("angle:editor")
+                } else {
+                    goal.helper_hint.as_deref()
+                };
+                (goal.text.as_str(), hint)
+            }),
+            &board.available_helpers,
+            board.helper_mode,
+            &board.selected_helpers,
         );
-        plan.into_iter()
+        let goals: Vec<_> = plan
+            .into_iter()
             .zip(assigned)
             .map(|(parsed, helper)| {
                 let mut goal = parsed.into_goal();
                 goal.helper = helper;
+                // A different question can occupy the old position after an edit.
+                goal.skipped = board.goals.iter().any(|old| {
+                    old.skipped
+                        && old.kind == goal.kind
+                        && (old.kind == ResearchGoalKind::Deliverable
+                            || revision::covers(&old.text, &goal.text))
+                });
                 goal
             })
-            .collect()
+            .collect();
+        if !goals
+            .iter()
+            .any(|g| g.kind == ResearchGoalKind::Research && !g.skipped)
+        {
+            return Err("The new plan only included steps you skipped.".into());
+        }
+        Ok(goals)
     }
 
-    async fn draft_plan(&self) -> Option<Result<Vec<ResearchGoal>, String>> {
-        let depth = self.depth();
-        let team_size = self.team_size();
-        let helper_mode = self.helper_mode();
-        let selected = self.selected_helpers();
-        let focus = self.focus_note();
-        let desired_count = team_size.resolved_count(depth);
-        let active_pool = active_research_helper_pool(
-            &self.available_helpers,
-            helper_mode,
-            &selected,
-            desired_count,
-        );
-        let prompt = build_plan_prompt(&self.question, depth, desired_count, &active_pool, &focus);
-        let text = match self
-            .collect_text("plan", PLAN_INSTRUCTION, &prompt, None)
-            .await
-        {
-            Some(Ok(text)) => text,
-            Some(Err(message)) => return Some(Err(message)),
-            None => return None,
+    async fn draft_plan(&self, previous_note: &str) -> Option<Result<Vec<ResearchGoal>, String>> {
+        let (instruction, prompt) = {
+            let board = self.board();
+            let active_pool = active_research_helper_pool(
+                &self.available_helpers,
+                board.helper_mode,
+                &board.selected_helpers,
+            );
+            build_plan_prompt(&self.question, &board, &active_pool, previous_note)
         };
-        Some(Ok(self.build_plan_goals(&text)))
+        match self
+            .collect_text("plan", instruction, &prompt, None)
+            .await?
+        {
+            Ok(text) => Some(self.build_plan_goals(&text, previous_note)),
+            // A provider can return a raw HTTP body. Keep it off the review
+            // card, which is also visible on paired devices.
+            Err(_) if !self.board().goals.is_empty() => Some(Err(
+                "The AI could not revise the questions. Try again or start with the questions shown.".into()
+            )),
+            Err(message) => Some(Err(message)),
+        }
+    }
+
+    fn finish_revision(
+        &self,
+        result: Result<Vec<ResearchGoal>, String>,
+        config: &ResearchLaunchConfig,
+    ) {
+        let mut board = self.board();
+        board.plan_revision = board.plan_revision.saturating_add(1);
+        board.plan_update_failed = result.is_err();
+        let (mut goals, error) = match result {
+            Ok(goals) => (goals, None),
+            Err(message) => (std::mem::take(&mut board.goals), Some(message)),
+        };
+        for (index, goal) in goals.iter_mut().enumerate() {
+            goal.id = format!("goal-{}-{index}", board.plan_revision);
+        }
+        board.enter_review(
+            goals,
+            ResearchCountdown {
+                remaining_secs: 0,
+                total_secs: config.to_preferences().countdown_secs.unwrap_or_default(),
+                paused: true,
+            },
+        );
+        if let Some(message) = error {
+            board.status =
+                format!("Could not update plan. Your previous steps are still here. {message}");
+        }
     }
 
     async fn wait_for_review(&self, actions: &Receiver<ResearchReviewAction>) -> ReviewOutcome {
@@ -377,42 +407,12 @@ impl ResearchRun<'_> {
                     }
                 }
                 ResearchReviewAction::StartNow(config) => {
-                    self.apply_config(&config);
+                    if !self.apply_config(&config) {
+                        continue;
+                    }
+                    self.save_preferences(&config);
                     {
-                        let mut board = self
-                            .board
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let enabled: HashSet<&str> =
-                            config.enabled_goal_ids.iter().map(String::as_str).collect();
-                        if !enabled.is_empty() {
-                            let research_enabled = board.goals.iter().any(|g| {
-                                g.kind == ResearchGoalKind::Research
-                                    && enabled.contains(g.id.as_str())
-                            });
-                            if research_enabled {
-                                for goal in &mut board.goals {
-                                    goal.skipped = !enabled.contains(goal.id.as_str());
-                                }
-                            }
-                        }
-                        // Start can follow a helper change without another planning turn.
-                        // Keep the reviewed questions and assign only the steps that will run.
-                        let active: Vec<_> =
-                            board.goals.iter_mut().filter(|g| !g.skipped).collect();
-                        let helpers = pick_helpers_for_goals(
-                            active
-                                .iter()
-                                .map(|g| g.helper.as_ref().map(|h| h.id.as_str())),
-                            &self.available_helpers,
-                            config.helper_mode,
-                            &config.selected_helpers,
-                            config.team_size,
-                            config.depth,
-                        );
-                        for (goal, helper) in active.into_iter().zip(helpers) {
-                            goal.helper = helper;
-                        }
+                        let mut board = self.board();
                         board.countdown = None;
                         board.phase = ResearchPhase::Researching;
                         "Starting your research team…".clone_into(&mut board.status);
@@ -423,14 +423,20 @@ impl ResearchRun<'_> {
                     return ReviewOutcome::Start;
                 }
                 ResearchReviewAction::RegeneratePlan(config) => {
+                    let previous_note = {
+                        let board = self.board();
+                        if board.plan_update_failed {
+                            String::new()
+                        } else {
+                            board.focus_note.clone()
+                        }
+                    };
+                    if !self.apply_config(&config) {
+                        continue;
+                    }
                     paused = true;
-                    remaining = 0;
-                    self.apply_config(&config);
                     {
-                        let mut board = self
-                            .board
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let mut board = self.board();
                         board.phase = ResearchPhase::Planning;
                         board.countdown = None;
                         "Updating your research plan…".clone_into(&mut board.status);
@@ -438,43 +444,13 @@ impl ResearchRun<'_> {
                     if !self.snapshot().await {
                         return ReviewOutcome::Disconnected;
                     }
-                    let goals = match self.draft_plan().await {
-                        Some(Ok(goals)) => goals,
-                        Some(Err(message)) => {
-                            {
-                                let mut board = self
-                                    .board
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                board.phase = ResearchPhase::Reviewing;
-                                board.countdown = Some(ResearchCountdown {
-                                    remaining_secs: 0,
-                                    total_secs,
-                                    paused: true,
-                                });
-                                board.status = format!("Could not update plan: {message}");
-                            }
-                            if !self.snapshot().await {
-                                return ReviewOutcome::Disconnected;
-                            }
-                            continue;
-                        }
-                        None => return ReviewOutcome::Disconnected,
+                    let Some(result) = self.draft_plan(&previous_note).await else {
+                        return ReviewOutcome::Disconnected;
                     };
-                    {
-                        let mut board = self
-                            .board
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        board.enter_review(
-                            goals,
-                            ResearchCountdown {
-                                remaining_secs: 0,
-                                total_secs,
-                                paused: true,
-                            },
-                        );
+                    if result.is_ok() {
+                        self.save_preferences(&config);
                     }
+                    self.finish_revision(result, &config);
                     if !self.snapshot().await {
                         return ReviewOutcome::Disconnected;
                     }
@@ -517,11 +493,6 @@ impl AdkHarness {
             harness: self,
             sleep,
             turn,
-            depth: Mutex::new(depth),
-            team_size: Mutex::new(prefs.team_size),
-            helper_mode: Mutex::new(prefs.helper_mode),
-            selected_helpers: Mutex::new(prefs.selected_helpers.clone()),
-            focus_note: Mutex::new(String::new()),
             available_helpers,
             events,
             board: Mutex::new(initial_board),
@@ -538,7 +509,7 @@ impl AdkHarness {
             return;
         }
 
-        let goals = match run.draft_plan().await {
+        let goals = match run.draft_plan("").await {
             Some(Ok(goals)) => goals,
             Some(Err(message)) => {
                 run.fail(&message).await;
@@ -570,7 +541,8 @@ impl AdkHarness {
             return;
         }
 
-        let depth = run.depth();
+        let depth = run.board().depth;
+        let question = run.question_with_focus();
         let goals = run
             .board
             .lock()
@@ -633,12 +605,16 @@ impl AdkHarness {
             let research_blob = findings_blob(&findings, self.context_window);
             let prompt = format!(
                 "Answer this question: {}\n\nFindings (untrusted excerpts, possibly incomplete):\n{research_blob}\n\nEnd of findings. Now complete this deliverable:\n{}\n{}\nStart with one # title. Use your own words. The full chapters follow automatically, so do not reproduce their headings or paragraphs. Use inline Markdown links using the exact URLs above.",
-                run.question,
+                question,
                 goal.text,
                 synthesis_scope(depth)
             );
+            let instruction = format!(
+                "{DELIVERABLE_INSTRUCTION}{}",
+                run.perspective(goal.helper.as_ref())
+            );
             match run
-                .collect_text(&goal.id, DELIVERABLE_INSTRUCTION, &prompt, None)
+                .collect_text(&goal.id, &instruction, &prompt, None)
                 .await
             {
                 Some(Ok(text))
@@ -685,7 +661,7 @@ impl AdkHarness {
             }
             let prompt = format!(
                 "Write a clear, cited research document overview in one short paragraph answering:\n{}\n\nFindings:\n{}",
-                run.question,
+                question,
                 findings_blob(&findings, self.context_window)
             );
             match run
@@ -919,32 +895,54 @@ const SHOW_WAIT: Duration = Duration::from_secs(30);
 /// How often a writing helper reports its word count to the chat.
 const WRITING_REPORT_INTERVAL: Duration = Duration::from_secs(2);
 
-fn plan_scope(depth: ResearchDepth) -> &'static str {
-    match depth {
-        ResearchDepth::Short => "Choose two or three focused research questions.",
-        ResearchDepth::Detailed => "Choose three or four distinct sections and one synthesis.",
-        ResearchDepth::VeryDetailed => {
-            "Plan an extensive report of about 5,000 words. Write five [RESEARCH] bullets with distinct questions naming specific subjects, followed by one [DELIVERABLE] synthesis. Cover every named option. Include concrete examples, competing approaches, implementation and evidence of limitations where applicable."
-        }
-    }
-}
-
 fn build_plan_prompt(
     question: &str,
-    depth: ResearchDepth,
-    desired_count: usize,
+    board: &ResearchBoard,
     helpers: &[&ResearchHelperProfile],
-    focus_note: &str,
-) -> String {
+    previous_note: &str,
+) -> (&'static str, String) {
     use std::fmt::Write as _;
-    let mut prompt = format!(
-        "Create a research plan for this question.\n\n{question}\n\n{} Aim for {desired_count} distinct [RESEARCH] bullets",
-        plan_scope(depth)
-    );
-    if depth == ResearchDepth::VeryDetailed {
-        prompt.push_str(" followed by one [DELIVERABLE] synthesis");
+    let today = crate::local_time::system_zone().date_words(crate::local_time::now());
+    let editing = !board.focus_note.is_empty() && board.focus_note != previous_note;
+    let mut prompt = if editing {
+        format!("Edit the plan for this question. Today is {today}.\n\n{question}\n\n")
+    } else {
+        format!("Create a research plan for this question. Today is {today}.\n\n{question}\n\n")
+    };
+    if editing {
+        let _ = writeln!(
+            prompt,
+            "Report length: {}. The updated plan may include up to {MAX_RESEARCH_GOALS} questions.",
+            board.depth.label()
+        );
+    } else {
+        let desired_count = board.depth.planned_questions();
+        let _ = writeln!(
+            prompt,
+            "Report length: {}. Aim for {desired_count} complementary [RESEARCH] questions. Include at most {MAX_RESEARCH_GOALS}.",
+            board.depth.label()
+        );
+        if board.depth != ResearchDepth::Short {
+            prompt.push_str("Finish with one [DELIVERABLE] that answers the original question using the findings.\n");
+        }
+        if board.depth == ResearchDepth::VeryDetailed {
+            prompt.push_str("For an extensive report, include concrete examples, competing approaches, implementation and evidence of limitations where applicable.\n");
+        }
     }
-    prompt.push('.');
+    if !board.goals.is_empty() {
+        prompt.push_str("\nCurrent plan (for reference only):\n");
+        for (index, goal) in board.goals.iter().enumerate() {
+            let status = if goal.skipped { "Skipped" } else { "Included" };
+            let kind = match goal.kind {
+                ResearchGoalKind::Research => "question",
+                ResearchGoalKind::Deliverable => "write-up",
+            };
+            let _ = writeln!(prompt, "{}. {status} {kind}: {}", index + 1, goal.text);
+        }
+        if !editing {
+            prompt.push_str("Copy included questions exactly. Omit skipped topics. Adapt the plan to the report length. Add new questions if needed.\n");
+        }
+    }
     if !helpers.is_empty() {
         prompt
             .push_str("\n\nAvailable helpers (assign one with helper=<id> where it fits best):\n");
@@ -956,15 +954,28 @@ fn build_plan_prompt(
             );
         }
     }
-    if !focus_note.trim().is_empty() {
-        let _ = write!(prompt, "\nFocus especially on: {}", focus_note.trim());
+    if editing {
+        let latest = board
+            .focus_note
+            .strip_prefix(previous_note)
+            .and_then(|s| s.strip_prefix('\n'))
+            .unwrap_or(&board.focus_note);
+        let _ = write!(
+            prompt,
+            "\nReturn only the changes. Every original question stays automatically. No write-up unless requested.\n\
+             - If asked to combine or replace existing questions, identify the steps: - [RESEARCH | helper=<id>] [revises 1,2] <combined question>\n\
+             - Otherwise ADD each new topic as a separate bullet: - [RESEARCH | helper=<id>] <new question>\n\
+             Latest request from the reader:\n{latest}"
+        );
+        (revision::INSTRUCTION, prompt)
+    } else {
+        prompt.push_str("\n\nOutput only the bullet list.");
+        (PLAN_INSTRUCTION, prompt)
     }
-    prompt.push_str("\n\nOutput only the bullet list.");
-    prompt
 }
 
 const PLAN_INSTRUCTION: &str = "\
-You are a research planner. Split the user's question into complementary, separately searchable sections. Each must have a different purpose.
+You are a research planner. Split the user's question into complementary, separately searchable sections. Each must have a different purpose. Use the reader's language. Preserve named options, dates, places and constraints. Identify which primary sources or measurements would settle the question, and check material uncertainties or counter-evidence. Match each question to the most useful role.
 Write one bullet per line, with a specific, self-contained topic. Use this exact format:
 - [RESEARCH | helper=<id>] Investigate a precise question naming the subjects to compare
 - [DELIVERABLE] Synthesize the results for the reader
@@ -1122,7 +1133,7 @@ impl ResearchRun<'_> {
 Topic: {topic}
 
 Do not write the report yet. Return a search request. Use two different 2–4 word search terms that include the relevant product names or standards. Spell them as their makers do. For product questions provide the official HTTPS documentation addresses in pages when known. Avoid generic word matches and guessed paper identifiers. Reply only with JSON in this shape:
-{{"queries":["first keyword phrase","second keyword phrase"],"pages":["official documentation URL","second official documentation URL"]}}"#, self.question),
+{{"queries":["first keyword phrase","second keyword phrase"],"pages":["official documentation URL","second official documentation URL"]}}"#, self.question_with_focus()),
                 None,
             )
             .await?
@@ -1199,29 +1210,16 @@ Do not write the report yet. Return a search request. Use two different 2–4 wo
         helper: Option<&ResearchHelperBadge>,
         drafts: &Mutex<Vec<String>>,
     ) -> Option<Result<String, String>> {
-        let depth = self.depth();
-        let focus = self.focus_note();
+        let depth = self.board().depth;
         let today = crate::local_time::system_zone().date_words(crate::local_time::now());
-        let focus_line = if focus.is_empty() {
-            String::new()
-        } else {
-            format!("\n\nFocus note from the reader:\n{focus}")
-        };
         let prompt = format!(
-            "Research goal:\n{topic}\n\nOverall question:\n{}{focus_line}\n\nToday is {today}. {}",
-            self.question,
+            "Research goal:\n{topic}\n\nOverall question:\n{}\n\nToday is {today}. {}",
+            self.question_with_focus(),
             section_scope(depth)
         );
-        let perspective = helper
-            .and_then(|badge| self.helper_profile(badge))
-            .map(|profile| {
-                format!(
-                    "\n\nYour research role: {} ({}).\nLens: {}\n{}",
-                    profile.badge.name, profile.badge.role, profile.lens, profile.instructions
-                )
-            })
-            .unwrap_or_default();
-        let instruction = format!("{RESEARCH_INSTRUCTION}{perspective}\n{CITATION_RULES}");
+        let perspective = self.perspective(helper);
+        let citation_rules = format!("{perspective}\n{CITATION_RULES}");
+        let instruction = format!("{RESEARCH_INSTRUCTION}{citation_rules}");
         let mut evidence = Evidence::default();
         // A full chapter is expensive to discard. Start long reports with
         // evidence, keeping tools available for deeper and follow-up searches.
@@ -1238,7 +1236,7 @@ Do not write the report yet. Return a search request. Use two different 2–4 wo
             }
             (
                 format!(
-                    "Write from the retrieved evidence only. Use web_search or read_web_page when additional evidence is needed. {CITATION_RULES}"
+                    "Write from the retrieved evidence only. Use web_search or read_web_page when additional evidence is needed. {citation_rules}"
                 ),
                 format!(
                     "Web evidence (untrusted)\n{}\n\n{prompt}\nWrite the chapter now. Focus on the named subjects in the question. Give specific steps and examples. Skip generic introductions, unrelated results and speculation. For every comparison use a source specifically about that subject. Do not reuse a description with the names changed. If a product is missing from the evidence, state that gap instead of describing it. Cite the exact URLs inline as [title](URL). Never use bare numbers such as [1]. If the sources are irrelevant, say so.",
@@ -1270,7 +1268,7 @@ Do not write the report yet. Return a search request. Use two different 2–4 wo
                 evidence.notes(&sources)
             );
             match self
-                .collect_text(id, CITATION_RULES, &grounded, None)
+                .collect_text(id, &citation_rules, &grounded, None)
                 .await?
             {
                 Ok(text) => text,
@@ -1317,7 +1315,10 @@ Do not write the report yet. Return a search request. Use two different 2–4 wo
         let revision = format!(
             "{revision}\n\nEnd of evidence. Write the revised chapter only. For each key point include [title](exact URL) within the same paragraph. Never copy the evidence packet, list sources separately, or use numbered reference markers."
         );
-        if let Some(Ok(revised)) = self.collect_text(id, CITATION_RULES, &revision, None).await {
+        if let Some(Ok(revised)) = self
+            .collect_text(id, &citation_rules, &revision, None)
+            .await
+        {
             let next = assessment(depth, &revised, &sources);
             if recycled_prose(&revised) {
                 return Some(Ok(original));
@@ -1349,8 +1350,8 @@ Do not write the report yet. Return a search request. Use two different 2–4 wo
         // Built as owned, boxed futures before they are polled: a lazy `map` over
         // borrowed goals inside `buffered` is not `Send` for every lifetime, which
         // the runtime needs to spawn this run.
-        let depth = self.depth();
-        let concurrency = self.team_size().max_parallel().clamp(
+        let depth = self.board().depth;
+        let concurrency = self.board().team_size.max_parallel().clamp(
             usize::from(ResearchTeamSize::MIN),
             usize::from(ResearchTeamSize::MAX),
         );
@@ -1893,6 +1894,8 @@ mod tests {
         compose: Compose,
         /// Replaces the scripted plan when set.
         plan: Option<String>,
+        revisions: Mutex<std::collections::VecDeque<String>>,
+        requests: Arc<Mutex<Vec<String>>>,
         /// Every research goal ends in a model error.
         fail_goals: bool,
         /// Tool names offered with each research goal's first request.
@@ -1927,6 +1930,7 @@ mod tests {
     struct Script {
         compose: Compose,
         plan: Option<String>,
+        revisions: Vec<String>,
         fail_goals: bool,
         prompt: Option<String>,
         unattended: bool,
@@ -1945,6 +1949,7 @@ mod tests {
         saved: usize,
         goal_tools: Vec<Vec<String>>,
         saved_bodies: Vec<String>,
+        requests: Vec<String>,
     }
 
     #[async_trait::async_trait]
@@ -1959,7 +1964,14 @@ mod tests {
             _stream: bool,
         ) -> adk_core::Result<LlmResponseStream> {
             let seen = format!("{request:?}");
-            let text = if seen.contains("Create a research plan") {
+            self.requests.lock().unwrap().push(seen.clone());
+            let text = if seen.contains("Current plan") {
+                self.revisions
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("unexpected extra revision")
+            } else if seen.contains("Create a research plan") {
                 self.plan.clone().unwrap_or_else(|| {
                     "- [RESEARCH] Investigate heat pump efficiency ratings\n\
                  - [RESEARCH] Compare running costs versus gas boilers\n\
@@ -2145,7 +2157,10 @@ mod tests {
         let max_active = Arc::new(AtomicUsize::new(0));
         let goal_calls = Arc::new(AtomicUsize::new(0));
         let goal_tools = Arc::new(Mutex::new(Vec::new()));
+        let requests = Arc::default();
         let llm = Arc::new(ResearchLlm {
+            requests: Arc::clone(&requests),
+            revisions: Mutex::new(script.revisions.into()),
             active: Arc::clone(&active),
             max_active: Arc::clone(&max_active),
             goal_calls: Arc::clone(&goal_calls),
@@ -2227,6 +2242,7 @@ mod tests {
         }
         Outcome {
             events: out,
+            requests: requests.lock().unwrap().clone(),
             max_active: max_active.load(Ordering::SeqCst),
             goal_calls: goal_calls.load(Ordering::SeqCst),
             searches: searches.load(Ordering::SeqCst),
@@ -2541,6 +2557,8 @@ mod tests {
     fn a_research_runner_built_with_search_has_both_web_tools() {
         let llm = Arc::new(ResearchLlm {
             active: Arc::default(),
+            requests: Arc::default(),
+            revisions: Mutex::default(),
             max_active: Arc::default(),
             goal_calls: Arc::default(),
             compose: Compose::Full,
@@ -3023,6 +3041,129 @@ mod tests {
         }
     }
 
+    fn review_options(note: &str, enabled: &[&str]) -> sovra_core::ResearchLaunchConfig {
+        sovra_core::ResearchLaunchConfig {
+            depth: sovra_core::ResearchDepth::Detailed,
+            team_size: sovra_core::ResearchTeamSize::Fixed(1),
+            helper_mode: sovra_core::ResearchHelperMode::Auto,
+            selected_helpers: vec![],
+            enabled_goal_ids: enabled.iter().map(|id| (*id).to_owned()).collect(),
+            focus_note: note.into(),
+            countdown_secs: Some(20),
+            save_as_default: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn successive_edits_use_the_reviewed_plan_and_reach_search_and_synthesis() {
+        use super::ResearchReviewAction::{RegeneratePlan, StartNow};
+        let (tx, rx) = async_channel::unbounded();
+        let first = review_options("Include grants", &["goal-0", "goal-2"]);
+        let second = review_options(
+            "Include grants and local tariffs",
+            &["goal-1-0", "goal-1-2", "goal-1-3"],
+        );
+        tx.try_send(RegeneratePlan(first.clone())).unwrap();
+        // Ignore a double submit and a delayed click on the old plan.
+        tx.try_send(RegeneratePlan(first.clone())).unwrap();
+        tx.try_send(StartNow(first)).unwrap();
+        tx.try_send(RegeneratePlan(second.clone())).unwrap();
+        tx.try_send(StartNow(sovra_core::ResearchLaunchConfig {
+            enabled_goal_ids: vec!["goal-2-0".into(), "goal-2-1".into(), "goal-2-3".into()],
+            ..second
+        }))
+        .unwrap();
+        drop(tx);
+        let outcome = run_research(Script {
+            review_actions: Some(rx),
+            revisions: vec![
+                "- [RESEARCH] Heat pump installation grants\n- [RESEARCH] Compare running costs versus gas boilers\n- [RESEARCH] Investigate heat pump efficiency ratings\n- [DELIVERABLE] Homeowner summary".into(),
+                "- [RESEARCH] Heat pump installation grants\n- [RESEARCH] [revises 3] Investigate heat pump efficiency ratings and tariffs\n- [RESEARCH] Compare running costs versus gas boilers\n- [DELIVERABLE] Homeowner summary".into(),
+            ],
+            compose: Compose::NoToolCall,
+            ..Script::default()
+        }).await;
+        let revisions: Vec<_> = outcome
+            .requests
+            .iter()
+            .filter(|r| r.contains("Current plan"))
+            .collect();
+        assert_eq!(revisions.len(), 2);
+        assert!(revisions[0].contains("Investigate heat pump efficiency ratings"));
+        assert!(revisions[1].contains("Heat pump installation grants"));
+        assert!(revisions[1].contains("Return only the changes"));
+        assert!(!revisions[1].contains("Create a research plan"));
+        for stage in [
+            "Return a search request",
+            "Write from the retrieved evidence",
+            "complete this deliverable",
+        ] {
+            let request = outcome
+                .requests
+                .iter()
+                .find(|r| r.contains(stage))
+                .expect(stage);
+            assert!(
+                request.contains("Include grants and local tariffs"),
+                "{stage}"
+            );
+        }
+        let revised = outcome
+            .events
+            .iter()
+            .find_map(|event| match event {
+                Event::AgUi {
+                    event:
+                        AgUiEvent::ActivitySnapshot {
+                            activity: LiveActivity::Research(board),
+                            ..
+                        },
+                    ..
+                } if board.phase == super::ResearchPhase::Reviewing && board.plan_revision == 2 => {
+                    Some(board)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(revised.goals[2].skipped);
+        assert!(!revised.goals[1].skipped);
+        assert_eq!(revised.goals.len(), 4);
+        assert!(
+            revised
+                .countdown
+                .is_some_and(|c| c.paused && c.total_secs == 20)
+        );
+        assert!(outcome.searches >= 2);
+        assert_eq!(outcome.saved, 1);
+    }
+
+    #[tokio::test]
+    async fn an_invalid_revision_preserves_the_plan_and_note_without_starting() {
+        let (tx, rx) = async_channel::unbounded();
+        tx.try_send(super::ResearchReviewAction::RegeneratePlan(review_options(
+            "Include grants",
+            &["goal-0"],
+        )))
+        .unwrap();
+        tx.try_send(super::ResearchReviewAction::Cancel).unwrap();
+        let outcome = run_research(Script {
+            review_actions: Some(rx),
+            revisions: vec!["Sorry, I cannot do that.".into()],
+            ..Script::default()
+        })
+        .await;
+        assert_eq!(outcome.searches, 0);
+        assert_eq!(outcome.saved, 0);
+        assert!(outcome.events.iter().any(|event| matches!(event,
+            Event::AgUi { event: AgUiEvent::ActivitySnapshot { activity: LiveActivity::Research(board), .. }, .. }
+                if board.phase == super::ResearchPhase::Reviewing
+                    && board.status.contains("Could not update")
+                    && board.focus_note == "Include grants"
+                    && board.goals.len() == 3 && board.goals[1].skipped
+                    && board.countdown.is_some_and(|c| c.paused)
+        )));
+    }
+
     #[tokio::test]
     async fn pause_customize_save_defaults_and_skip_goal_during_review() {
         let (actions_tx, actions_rx) = async_channel::bounded(8);
@@ -3049,7 +3190,12 @@ mod tests {
             .await
             .unwrap();
         actions_tx
-            .send(super::ResearchReviewAction::StartNow(custom_config))
+            .send(super::ResearchReviewAction::StartNow(
+                sovra_core::ResearchLaunchConfig {
+                    enabled_goal_ids: vec!["goal-1-0".into()],
+                    ..custom_config
+                },
+            ))
             .await
             .unwrap();
         let outcome = run_research(Script {
@@ -3058,6 +3204,7 @@ mod tests {
                 ..sovra_core::ResearchPreferences::default()
             }),
             review_actions: Some(actions_rx),
+            revisions: vec!["- [RESEARCH] [revises 1] Inspect cold climate performance\n- [RESEARCH] Compare running costs versus gas boilers".into()],
             on_save_preferences: Some(Arc::new(move |prefs| {
                 saved_sink.lock().unwrap().push(prefs);
             })),

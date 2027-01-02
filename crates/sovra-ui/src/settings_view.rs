@@ -129,7 +129,7 @@ impl ModelsView {
                 }))
             }),
         );
-        let timers: [Option<u8>; 5] = [None, Some(5), Some(10), Some(20), Some(0)];
+        let timers = ResearchPreferences::COUNTDOWN_PRESETS;
         let timer_row = h_flex()
             .flex_wrap()
             .gap(t.space.compact)
@@ -152,7 +152,7 @@ impl ModelsView {
         settings_section(
             "settings-research-defaults",
             "Deep research defaults",
-            "Choose the starting report length, team size, and review countdown for deep research. You can still change any of these on the plan review card.",
+            "Sovra matches helpers to each question. You have 60 seconds by default to review the plan. Choose Always pause to start every search yourself.",
             cx,
         )
         .child(
@@ -165,7 +165,7 @@ impl ModelsView {
         .child(
             v_flex()
                 .gap(t.space.hair)
-                .child(div().sovra_text(TextRole::Caption, cx).child("Team size"))
+                .child(div().sovra_text(TextRole::Caption, cx).child("Questions to research at once"))
                 .child(sizes)
                 .child(caption(prefs.team_size.summary_hint(), cx)),
         )
@@ -654,7 +654,7 @@ impl ModelsView {
         }
         if matches_setting(
             query,
-            "chat deep research team size helpers angles countdown timer defaults auto start report length",
+            "chat deep research questions at once team size helpers angles countdown timer defaults auto start report length",
             &[],
         ) {
             results.push(self.render_research_defaults_section(cx).into_any_element());

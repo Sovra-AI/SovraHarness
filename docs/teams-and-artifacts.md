@@ -49,7 +49,11 @@ and are designed for someone with no technical experience.
    in the chat box) to interrupt a run.
 4. Choose **Save** on a reply or code block to keep it in Artifacts.
 
-Active helpers you configure on **Team** (except the team lead) can also be chosen alongside the built-in research angles during **Deep research** from the Plan review card's **Customize** panel.
+[Deep research](agent-loop.md#deep-research-in-chat) matches built-in helpers to
+the questions in your plan. To include active helpers from **Team** other
+than the team lead, choose **Edit plan → Research options → Choose helpers**.
+Select the helpers you want to use and check their assignments on the plan.
+Choose **Let Sovra choose** to return to automatic matching.
 
 Helpers use the model selected in Models. Up to three helpers answer at a time,
 then Alex decides whether another round is needed. If the connection drops before
