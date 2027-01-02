@@ -431,7 +431,10 @@ session needs you**. The tab shows how many of the project's sessions wait for y
 - **The title row** names the project and its branch, then counts what waits: sessions
   that need an answer, that are stuck, whose checks fail, and that are ready. Pressing a
   count shows the first such session. With nothing waiting it says **All clear**.
-  **New session** starts one in this project.
+  Each count is a filled pill with its own shape before the words: a dot, a triangle
+  or a tick. **All sessions** (the E key) shows what every session is working on and
+  **New session** (the N key) starts one in this project; a narrow window keeps their
+  two signs.
 - **The presence bar** lists every session of the project in number order. A session's
   first line is the name of its work: the folder of its own copy, else the name the
   session has, and "project folder" only for a session that was never named. Under it
@@ -448,7 +451,11 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   and amber when it needs you, dashed and red when it is stuck, whole and green when it
   is ready, one violet arc while it works and grey dots when it is idle. A session that
   needs you, is stuck or is ready also has a small solid badge: a dot, an exclamation
-  mark or a tick. In a narrow window a session is that mark alone.
+  mark or a tick. In a narrow window a session is that mark alone. The session in front
+  is a tab in the colour of the page, with a violet line along its top. On a wide page
+  the sessions share the bar evenly; where they do not all fit the row scrolls sideways
+  and the bar ends with **All 9** (with the number of sessions), which shows every
+  session in a list.
 - A session run outside Sovra that needs you is named in a line under the title, with
   **Manage sessions**, which opens the Sessions page.
 - **The session in front** stands under the presence bar: who it is, how long it has
