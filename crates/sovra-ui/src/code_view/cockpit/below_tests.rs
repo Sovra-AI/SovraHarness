@@ -72,9 +72,9 @@ fn the_rail_lists_the_files_and_marks_the_pending_one(cx: &mut TestAppContext) {
             pending.bottom() <= other.top(),
             "{pending:?} over {other:?}"
         );
-        assert_eq!(
-            label(window, "code-cockpit-checks"),
-            "Checks: Sovra does not read test results yet"
+        assert!(
+            window.try_find("code-cockpit-checks").is_none(),
+            "nothing is said of checks until Sovra reads what a test run reported"
         );
         // Beside the card, as in the design, in an ordinary window.
         let rail = window.find("code-cockpit-rail").bounds();
@@ -93,7 +93,7 @@ fn the_rail_lists_the_files_and_marks_the_pending_one(cx: &mut TestAppContext) {
         assert_eq!(label(window, "code-cockpit-files"), "Files edited: none");
         assert_eq!(
             label(window, "code-cockpit-no-files"),
-            "No files changed yet"
+            "Nothing changed yet."
         );
         assert!(window.try_find("code-cockpit-file-0").is_none());
     })
@@ -114,13 +114,13 @@ fn the_rail_says_whether_changes_are_saved(cx: &mut TestAppContext) {
         frames(window, cx);
         assert_eq!(
             label(window, "code-cockpit-changes"),
-            "Changes: Not saved yet: 2 files changed"
+            "Changes: Not saved yet: 2 files changed in the project folder."
         );
         happen(&shell, &[git("one", &[])], cx);
         frames(window, cx);
-        assert_eq!(
-            label(window, "code-cockpit-changes"),
-            "Changes: All changes saved"
+        assert!(
+            window.try_find("code-cockpit-changes").is_none(),
+            "a session that changed nothing, with every change saved, has nothing to say"
         );
     })
     .expect("the window is open");

@@ -4,10 +4,9 @@
 use super::*;
 
 /// The parts of the rail and of the conversation, in reading order.
-const PARTS: [&str; 6] = [
+const PARTS: [&str; 5] = [
     "code-cockpit-rail",
     "code-cockpit-files",
-    "code-cockpit-checks",
     "code-cockpit-changes",
     "code-cockpit-talk",
     "code-cockpit-conversation",
@@ -45,9 +44,11 @@ fn the_rail_and_the_conversation_fit_at_every_size(cx: &mut TestAppContext) {
                     reveal(window, "code-cockpit", part, cx);
                     inside(window, part, &format!("at {at:?}"));
                 }
+                // Sovra reads no test results yet, so nothing is said of checks.
+                assert!(window.try_find("code-cockpit-checks").is_none());
                 assert_eq!(
                     label(window, "code-cockpit-talk"),
-                    "Conversation · only #1 Claude"
+                    "Conversation · every session, in time order"
                 );
                 let talk = window.find("code-cockpit-conversation").bounds();
                 assert!(

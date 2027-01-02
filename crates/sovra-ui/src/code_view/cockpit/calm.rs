@@ -1,9 +1,14 @@
 //! The screen with no session in front: "Nothing needs you" with what everyone
 //! is working on, or **All sessions** when the person asked for the list while
-//! something waits.
+//! something waits. The heading with its round mark, then one row a session in
+//! four columns, as the chosen drawing has them.
+//!
+//! The line that starts a session is not drawn here. The page puts it after
+//! this block and pins it to its foot (`page.rs`, `cockpit_start_box`); this
+//! block is what scrolls over it.
 
 use super::*;
-use crate::code_view::agents::caption;
+use gpui_kit::FontWeight;
 use gpui_kit::component::button::ButtonVariants;
 use sovra_core::code::cockpit::{Calm, CalmKind};
 
@@ -37,10 +42,13 @@ impl CodeView {
         let t = design::tokens(cx);
         let calm = &shown.calm;
         let clear = calm.kind == CalmKind::AllClear;
-        let colour = if clear {
-            cx.theme().success
+        let muted = cx.theme().muted_foreground;
+        // A tick in a whole circle for all clear; a grid in a dashed one
+        // otherwise, so the two are told apart without their colour.
+        let (edge, ink) = if clear {
+            (cx.theme().success, cx.theme().success)
         } else {
-            t.text_secondary
+            (t.cockpit.control_edge, muted)
         };
         let round = h_flex()
             .flex_shrink_0()
@@ -49,9 +57,7 @@ impl CodeView {
             .justify_center()
             .rounded(t.radius.pill)
             .border_2()
-            .border_color(colour)
-            // A tick drawn whole for all clear; a dashed edge otherwise, so the
-            // two are told apart without their colour.
+            .border_color(edge)
             .when(!clear, gpui_kit::Styled::border_dashed)
             .child(
                 Icon::new(if clear {
@@ -59,19 +65,29 @@ impl CodeView {
                 } else {
                     IconName::LayoutGrid
                 })
-                .text_color(colour),
+                .size(t.cockpit.calm_sign)
+                .text_color(ink),
             );
+        let line = div()
+            .id("code-cockpit-calm-line")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(calm.line.clone())
+            .max_w_full()
+            .min_w_0()
+            .whitespace_normal()
+            .child(calm.line.clone());
         let head = h_flex()
             .w_full()
             .min_w_0()
             .items_center()
-            .gap(t.space.medium)
+            .gap(t.cockpit.rail_pad)
             .child(round)
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(t.space.hair)
+                    .gap(t.space.compact)
                     .child(
                         div()
                             .id("code-cockpit-calm-heading")
@@ -81,7 +97,7 @@ impl CodeView {
                             .w_full()
                             .min_w_0()
                             .whitespace_normal()
-                            .sovra_text(TextRole::Title, cx)
+                            .sovra_text(TextRole::PageTitle, cx)
                             .child(calm.heading),
                     )
                     .child(
@@ -90,21 +106,20 @@ impl CodeView {
                             .min_w_0()
                             .flex_wrap()
                             .items_center()
-                            .gap_x(t.space.small)
+                            .gap_x(t.space.compact)
                             .gap_y(t.space.hair)
-                            .child(
-                                caption(calm.line.clone(), cx)
-                                    .id("code-cockpit-calm-line")
-                                    .test_support()
-                                    .role(Role::Status)
-                                    .aria_label(calm.line.clone())
-                                    .w_auto()
-                                    .max_w_full(),
-                            )
+                            .sovra_text(TextRole::Body, cx)
+                            .text_color(t.text_secondary)
+                            .child(line)
+                            // A link in the sentence, as the drawing has it:
+                            // underlined, so it is not told by its colour alone.
                             .children((calm.kind == CalmKind::AllSessions).then(|| {
-                                design::button("code-cockpit-head", "Back to what needs you", cx)
-                                    .small()
+                                design::text_button("code-cockpit-head", "", cx)
+                                    .sovra_text(TextRole::Body, cx)
+                                    .text_color(cx.theme().link)
+                                    .accessibility_label("Back to what needs you")
                                     .tooltip("Show the session that has waited longest")
+                                    .child(div().underline().child("Back to what needs you"))
                                     .on_click(cx.listener(|view, _, window, cx| {
                                         view.cockpit_feed(Input::Head, window, cx);
                                     }))
@@ -125,27 +140,25 @@ impl CodeView {
                     ),
             );
         let list = (!shown.rows.is_empty()).then(|| {
+            // No width of its own: a row reaches past the words on both sides,
+            // as far as it is padded, so the words line up with the heading.
             v_flex()
                 .id("code-cockpit-calm-rows")
                 .test_support()
                 .role(Role::List)
                 .aria_label("What everyone is working on")
-                .w_full()
                 .min_w_0()
-                .gap(t.space.hair)
                 .child(
                     div()
+                        .pb(t.space.snug)
                         .sovra_text(TextRole::Caption, cx)
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(t.text_secondary)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(muted)
                         .child("What everyone is working on"),
                 )
-                .children(
-                    shown
-                        .rows
-                        .iter()
-                        .map(|(seat, goal)| Self::cockpit_calm_row(seat, goal.as_deref(), cx)),
-                )
+                .children(shown.rows.iter().enumerate().map(|(index, (seat, goal))| {
+                    Self::cockpit_calm_row(index, seat, goal.as_deref(), cx)
+                }))
         });
         v_flex()
             .id("code-cockpit-calm")
@@ -154,51 +167,82 @@ impl CodeView {
             .aria_label(format!("{}. {}", calm.heading, calm.line))
             .w_full()
             .min_w_0()
+            .max_w(t.cockpit.column_width)
+            .mx_auto()
             .flex_shrink_0()
-            .gap(t.space.medium)
-            .py(t.space.medium)
+            .gap(t.space.large)
+            .pt(t.space.large)
+            .pb(t.cockpit.gap)
             .child(head)
             .children(list)
+            // SLOT, start pill: nothing follows the list here. The pill that
+            // starts a session is the page's, after this block and pinned to the
+            // foot of the column, so this block scrolls and the pill stays.
             .into_any_element()
     }
 
-    /// One session: its ring, where it works and who it is, then what it is for
-    /// and what it is doing. Pressing it puts it in front.
-    fn cockpit_calm_row(seat: &Seat, goal: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
+    /// One session in four columns: its program's mark in the ring of its state,
+    /// the name of its work over who does it, then what it is for over what it
+    /// is doing. The fourth, how much it changed, waits for Sovra to count the
+    /// lines. A hairline parts it from the row before. Pressing it puts it in
+    /// front.
+    fn cockpit_calm_row(
+        index: usize,
+        seat: &Seat,
+        goal: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
-        let line = |text: String, role: TextRole, dim: bool, cx: &App| {
+        let muted = cx.theme().muted_foreground;
+        let one_line = |text: String, role: TextRole, cx: &App| {
             div()
                 .w_full()
                 .min_w_0()
                 .truncate()
                 .sovra_text(role, cx)
-                .when(dim, |line| line.text_color(t.text_secondary))
                 .child(text)
         };
         let who = v_flex()
             .min_w_0()
+            .max_w_full()
+            .flex_shrink(1.)
             .items_start()
-            // Names stand in a column where the page has room for one.
-            .flex_basis(t.cockpit.seat_min_width)
-            .flex_grow(1.)
-            .child(line(seat.title.clone(), TextRole::Item, false, cx))
-            .child(line(seat.who.clone(), TextRole::Caption, true, cx));
+            // Names stand in a column of one width, so what each session is
+            // doing starts at the same place down the list.
+            .w(t.cockpit.calm_name_width)
+            .child(
+                one_line(seat.title.clone(), TextRole::Detail, cx)
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(one_line(seat.who.clone(), TextRole::Caption, cx).text_color(muted));
         let what = v_flex()
             .min_w_0()
             .items_start()
-            .flex_basis(t.cockpit.seat_width)
+            // Where the page is too narrow for both, this goes under the name.
+            .flex_basis(t.cockpit.seat_min_width)
             .flex_grow(1.)
-            .children(goal.map(|goal| line(goal.to_owned(), TextRole::Caption, false, cx)))
-            .child(line(seat.doing.clone(), TextRole::Caption, true, cx));
+            .children(goal.map(|goal| {
+                one_line(goal.to_owned(), TextRole::Detail, cx).font_weight(FontWeight::MEDIUM)
+            }))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Note, cx)
+                    .text_color(t.text_secondary)
+                    .child(seat.doing.clone()),
+            );
         let body = h_flex()
             .w_full()
             .min_w_0()
             .items_center()
-            .gap(t.space.small)
+            .gap(t.cockpit.inset)
+            .text_color(cx.theme().foreground)
             .child(presence::ring(
                 "calm",
                 seat,
-                design::AvatarSize::Seat,
+                design::AvatarSize::Calm,
                 Surface::Canvas,
             ))
             .child(
@@ -206,22 +250,35 @@ impl CodeView {
                     .flex_1()
                     .min_w_0()
                     .flex_wrap()
-                    .items_start()
-                    .gap_x(t.space.medium)
+                    .items_center()
+                    .gap_x(t.cockpit.inset)
                     .child(who)
                     .child(what),
             );
         let id = seat.id.clone();
-        design::button(format!("code-cockpit-calm-row-{}", seat.id), "", cx)
-            .ghost()
-            .h_auto()
-            .w_full()
-            .p(t.space.compact)
-            .accessibility_label(says(seat, goal))
-            .child(body)
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.cockpit_show(Some(id.clone()), window, cx);
-            }))
+        let row = gpui_kit::Styled::rounded(
+            design::button(format!("code-cockpit-calm-row-{}", seat.id), "", cx),
+            t.cockpit.row_radius,
+        )
+        .ghost()
+        .h_auto()
+        .w_full()
+        .justify_start()
+        .py(t.cockpit.inset_seat)
+        .px(t.cockpit.gap)
+        .accessibility_label(says(seat, goal))
+        .child(body)
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.cockpit_show(Some(id.clone()), window, cx);
+        }));
+        // The hairline is the row's own top edge, and the row reaches as far
+        // past its words as it is padded.
+        div()
+            .mx(-t.cockpit.gap)
+            .when(index > 0, |row| {
+                row.border_t_1().border_color(cx.theme().border)
+            })
+            .child(row)
             .into_any_element()
     }
 }

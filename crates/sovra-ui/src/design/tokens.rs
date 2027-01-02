@@ -396,10 +396,18 @@ pub struct CockpitTokens {
     pub rail_pad: Rems,
     /// The round mark over the screen that has no session in front.
     pub calm_mark: Rems,
+    /// The tick or the grid in that mark.
+    pub calm_sign: Rems,
     /// The least the conversation under the card keeps of a short page.
     pub talk_min_height: Rems,
     /// The widest the person's own message gets in the conversation.
     pub bubble_width: Rems,
+    /// One line of another session in the conversation.
+    pub talk_row: Rems,
+    /// The line that opens a run of steps in the conversation.
+    pub fold_height: Rems,
+    /// One choice of the switch between every session and the one in front.
+    pub switch_height: Rems,
     /// A state pill and a count chip.
     pub pill_height: Rems,
     /// The chip in the message box that says who the message is for.
@@ -429,6 +437,16 @@ pub struct CockpitTokens {
     pub inset_row: Rems,
     /// Around a seat and between its mark and its words.
     pub inset_seat: Rems,
+    /// Between the rows of the decision card.
+    pub card_gap: Rems,
+    /// Inside the decision card, at its end side.
+    pub card_pad_end: Rems,
+    /// Between the goal and the line under it in the band.
+    pub fact_gap: Rems,
+    /// The lettered tile of a choice on the card.
+    pub tile: Rems,
+    /// Inside the place chip of the band, to its sides.
+    pub chip_pad: Rems,
     /// The letters in a program's mark, as a share of the mark's size.
     pub monogram_share: f32,
     /// How far in from the ring the disc with the letters starts, as a share.
@@ -661,9 +679,13 @@ fn build_tokens(cx: &App) -> SovraTokens {
             rail_width: rem(392.),
             rail_width_narrow: rem(272.),
             rail_pad: rem(18.),
-            calm_mark: rem(48.),
+            calm_mark: rem(56.),
+            calm_sign: rem(26.),
             talk_min_height: rem(160.),
             bubble_width: rem(560.),
+            talk_row: rem(28.),
+            fold_height: rem(26.),
+            switch_height: rem(22.),
             pill_height: rem(24.),
             chip_height: rem(32.),
             chip_max_width: rem(300.),
@@ -679,6 +701,11 @@ fn build_tokens(cx: &App) -> SovraTokens {
             inset: rem(12.),
             inset_row: rem(7.),
             inset_seat: rem(9.),
+            card_gap: rem(9.),
+            card_pad_end: rem(14.),
+            fact_gap: rem(3.),
+            tile: rem(24.),
+            chip_pad: rem(9.),
             monogram_share: 0.29,
             monogram_inset: 0.13,
             ring_share: 2.6 / 44.,

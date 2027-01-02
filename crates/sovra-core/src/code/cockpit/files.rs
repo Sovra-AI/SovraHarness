@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 
+use super::bands::PROJECT_FOLDER;
 use crate::code::SessionGit;
 use crate::code::board::{AgentAsk, AgentCard, claim_path};
 
@@ -105,9 +106,20 @@ pub fn trouble(git: Option<&SessionGit>) -> Option<String> {
 }
 
 /// Said under **Files edited** for a session that changed nothing.
-pub const NO_FILES: &str = "No files changed yet";
-/// Said under **Checks** until Sovra reads what a test run reported.
-pub const NO_CHECKS: &str = "Sovra does not read test results yet";
+pub const NO_FILES: &str = "Nothing changed yet.";
+/// Said beside **Files edited** in place of a count, for the same session.
+pub const NONE: &str = "none";
+
+/// What stands beside the **Files edited** heading: how many files, or "none".
+/// Lines added and removed are not summed here: Sovra counts them only for the
+/// step that waits, and a sum of those alone would say too little.
+#[must_use]
+pub fn files_count(files: usize) -> String {
+    match files {
+        0 => NONE.to_owned(),
+        files => files.to_string(),
+    }
+}
 
 /// Said for a session that finished in its own copy with work the project
 /// does not have. One sentence for the fact, wherever it is said: the Sessions
@@ -301,6 +313,28 @@ pub fn changes_line(git: Option<&SessionGit>) -> String {
     }
 }
 
+/// What **Changes** says in the rail, or `None` when there is nothing to say: a
+/// session that changed no file, in a folder where every change is saved. `line`
+/// is [`changes_line`], `save` is [`save`], `place` is the folder the session
+/// works in by name and `files` is how many files it edited. Changes that are not
+/// saved are said with where they are: "Not saved yet: 4 files changed in
+/// checkout-validation."
+#[must_use]
+pub fn changes_note(line: &str, save: Save, place: &str, files: usize) -> Option<String> {
+    match save {
+        Save::Nothing if files == 0 => None,
+        Save::Ready | Save::Clashing => {
+            let place = if place == PROJECT_FOLDER {
+                "the project folder"
+            } else {
+                place
+            };
+            Some(format!("{line} in {place}."))
+        }
+        Save::Nothing | Save::Checking | Save::NoCheckpoints => Some(line.to_owned()),
+    }
+}
+
 /// How a line about unsaved changes starts. A card that shows the line leaves
 /// its own count of changed files out: the line already gives one.
 pub const NOT_SAVED: &str = "Not saved yet";
@@ -323,3 +357,7 @@ fn short_save(commit: &str) -> String {
         format!("{name} {rest}")
     }
 }
+
+#[cfg(test)]
+#[path = "files_tests.rs"]
+mod tests;

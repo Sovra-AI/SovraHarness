@@ -5,7 +5,7 @@
 //! session is in front are each one line. With nothing in front the screen says
 //! that nothing needs the person, or lists every session.
 
-use super::bands::{doing, known, waited, waited_minutes, who};
+use super::bands::{PROJECT_FOLDER, doing, known, waited, waited_minutes, who};
 use super::{Cockpit, Item, Waiting, position};
 use crate::Timestamp;
 use crate::code::board::{AgentCard, AgentState};
@@ -19,6 +19,19 @@ pub const READS_MESSAGE: &str = "If you send it a message, it reads it when its 
 /// reason nothing is asked of the person.
 pub const WORKING_NOTE: &str =
     "It does not need you. If you send it a message, it reads it when its current step ends.";
+/// The note on the card of a session with nothing to do: "Write below to give
+/// Claude something to do in checkout-validation." `helper` is the program by
+/// name and `place` the folder it works in ([`super::Place::name`]).
+#[must_use]
+pub fn idle_note(helper: &str, place: &str) -> String {
+    let place = if place == PROJECT_FOLDER {
+        "the project folder"
+    } else {
+        place
+    };
+    format!("Write below to give {helper} something to do in {place}.")
+}
+
 /// Said in place of the next session when no other waits.
 pub const NOTHING_NEXT: &str = "After this, nothing else needs you.";
 

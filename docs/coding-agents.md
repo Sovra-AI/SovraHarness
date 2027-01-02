@@ -431,7 +431,10 @@ session needs you**. The tab shows how many of the project's sessions wait for y
 - **The title row** names the project and its branch, then counts what waits: sessions
   that need an answer, that are stuck, whose checks fail, and that are ready. Pressing a
   count shows the first such session. With nothing waiting it says **All clear**.
-  **New session** starts one in this project.
+  Each count is a filled pill with its own shape before the words: a dot, a triangle
+  or a tick. **All sessions** (the E key) shows what every session is working on and
+  **New session** (the N key) starts one in this project; a narrow window keeps their
+  two signs.
 - **The presence bar** lists every session of the project in number order. A session's
   first line is the name of its work: the folder of its own copy, else the name the
   session has, and "project folder" only for a session that was never named. Under it
@@ -448,7 +451,11 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   and amber when it needs you, dashed and red when it is stuck, whole and green when it
   is ready, one violet arc while it works and grey dots when it is idle. A session that
   needs you, is stuck or is ready also has a small solid badge: a dot, an exclamation
-  mark or a tick. In a narrow window a session is that mark alone.
+  mark or a tick. In a narrow window a session is that mark alone. The session in front
+  is a tab in the colour of the page, with a violet line along its top. On a wide page
+  the sessions share the bar evenly; where they do not all fit the row scrolls sideways
+  and the bar ends with **All 9** (with the number of sessions), which shows every
+  session in a list.
 - A session run outside Sovra that needs you is named in a line under the title, with
   **Manage sessions**, which opens the Sessions page.
 - **The session in front** stands under the presence bar: who it is, how long it has
@@ -466,9 +473,12 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   says why and what to do. **Tell it what to do instead**, **Type your own answer** and
   **Give a hint** make the message box under the card ready for your words and put
   the keyboard there.
-- **The message box** is under the conversation and says who it is for ("To #1
-  project folder"). Enter or **Send to #1 Claude** sends what you typed to the
-  session in front at once; a message is never held. A command such as `/goal`
+- **The message box** is one rounded box at the foot of the page. A chip inside it
+  says who the words are for ("To #1 checkout-validation": the session's number and
+  the name of its work), the empty box says "Reply to #1 Claude", and the round arrow
+  at its end sends. Long words make the box taller; on a narrow page the words go
+  under the chip. Enter or the arrow sends what you typed to the session in front at
+  once; a message is never held. A command such as `/goal`
   works as it does in the conversation. A message never moves the screen unless it
   dealt with what the session waited for: a hint to a stuck session shows the next
   one that waits, with the keyboard still in the box, and a message to a session
@@ -476,18 +486,23 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   to do instead** or **Type your own answer** the box says so, and what you send
   from it is an answer, so it is held 5 seconds like every answer; **Cancel** puts
   your words back in the box, still as that answer, so you can fix them and press
-  Enter again. **Write a message** beside that line, or Esc, makes it an ordinary
-  message again. Each session keeps its own draft: move to another session and a
-  chip, **Draft kept for #1**, brings you back to it; words you typed to start a
-  session show as **Draft kept for a new session**. **Send** is dimmed until the
-  box holds something, and when what you typed could not be sent the reason is
-  said under the box. The paperclip opens the full conversation, where files are
-  attached.
+  Enter again. While so the chip is amber and says what the words are ("Instead of
+  this step, for #1"); the round **x** beside it (**Write a message**), or Esc, makes
+  it an ordinary message again. Each session keeps its own draft: move to another
+  session and **Draft kept for #1 checkout-validation**, at the far end of the row
+  over the box, brings you back to it; words you typed to start a session show there
+  as **Draft kept for a new session**. The same row says how many messages the
+  session has not read yet ("1 message waiting: Claude reads it when its current
+  step ends"). The arrow is quiet until the box holds something, and when what you
+  typed could not be sent the reason is said under the box. The paperclip in the box
+  opens the full conversation, where files are attached.
 - **A held answer** is one line under the card: "Allow once for #1 Claude · sends in
   4 s. Now showing #2 Codex." **Cancel** (or Esc) takes it back and returns to that
   session; **Send now** sends it without waiting. Once sent, the line says so and
   **Back to #1** shows that session again; the line stays until you put it away or
-  move to another session. If the request was answered somewhere else in the
+  move to another session. **Cancel** and **Back to #1** show their key, Z. A
+  request that arrives while another session is in front is a line of the same kind
+  with its state's colour down its side. If the request was answered somewhere else in the
   meantime, nothing is sent and the line says why. In a narrow window the line
   stands between the card and the files, and the page scrolls by itself so that
   **Cancel** is on screen the moment an answer is held.
@@ -495,16 +510,31 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   shows as one line ("#3 Grok finished. Nothing here moves. It is 2 of 3 in line.") with
   **Show it**.
 - **The rail** beside the card lists the files the session edited, with the file the
-  waiting request is about first and marked, says that Sovra does not read test
-  results yet, and says whether the session's changes are saved. For a session that
+  waiting request is about first and filled in amber, with why in words. The heading
+  counts them, or says **none** over "Nothing changed yet." Under **Changes** it says
+  whether the session's changes are saved, and where the ones that are not saved are
+  ("Not saved yet: 4 files changed in checkout-validation."). For a session that
   works in its own copy it also says that the project itself has not changed yet, in
-  the words the Sessions page uses. In a window with no room beside the card it is
+  the words the Sessions page uses. A session that changed nothing, in a folder where
+  everything is saved, has no **Changes** part. Sovra does not read test results yet,
+  so the rail says nothing of checks. In a window with no room beside the card it is
   one line under the card ("Files edited 6 · Changes not saved yet") that opens in
   place when pressed; opened there, the list stops at six files and says how many
   more there are.
-- **The conversation** under the card is the session's own, as compact rows: what you
-  told it, what it wrote, and each run of steps as one row ("Took 11 steps · last: Ran
-  npm test") that opens to one line per step. What a command printed is never shown,
+- **The conversation** under the card is one chat of every session of the project, in
+  time order. The session in front is read in full: what it wrote stands under its
+  program's letters and its name, model and place; what you told it is a bubble at the
+  far side under "You to #1 checkout-validation"; each run of steps is one row on a
+  rail ("Took 11 steps · last: Ran npm test") that opens to one line per step; what
+  Sovra notes has a tick before it. Every other session is one line (its letters, its
+  name and what was said or done) and pressing the line shows that session. A time
+  stands beside a row only where one was recorded: rows of conversations saved
+  before Sovra kept times come first, under **Earlier, time not recorded**, and get
+  no time. **Everyone** and **Only #1**, at the right of the heading, switch between
+  that chat and the session in front alone; Everyone is what a project starts with.
+  Under the rows, **Next: #2 Codex** with what it asks and how long it has waited
+  shows that session when pressed, or the line says "After this, nothing else needs
+  you." What a command printed is never shown,
   and the request on the card is not repeated. Scrolled up, you are left where you
   read; at the end you see new lines. Each session keeps its own place. A long reply
   kept only in part ends with a button, **Open the full conversation to read all of
@@ -512,10 +542,12 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   **Try again** and **Open full conversation**; the card above still answers the
   session.
 - **With nothing in front** the page says **Nothing needs you**, how many sessions work
-  and how many are idle, and lists what every session is working on; pressing one shows
-  it. The moment a session asks, it comes in front. **All sessions** shows the same list
-  while something waits, with **Back to what needs you**. Under it is a line: say what
-  you want done and press Enter or **Start**, and a session starts in this project
+  and how many are idle, and lists what every session is working on, one row each:
+  its program's letters in the ring of its state, the name of its work over who does
+  it, then what it is for over what it is doing. Pressing one shows it. The moment a session asks, it comes in front. **All sessions** shows the same list
+  while something waits, with **Back to what needs you**. At the foot of the page is
+  the same rounded box as a session's, with the chip **New session**: say what
+  you want done and press Enter or the arrow, and a session starts in this project
   with the choices **New session** would make by itself for a fresh request, while
   the Cockpit stays: the helper that did the project's last session does the work
   (Sovra's own when that one is not on this computer), it is named after your

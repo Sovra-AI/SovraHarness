@@ -388,3 +388,15 @@ fn next_up_says_when_nothing_else_needs_the_person() {
     feed(&mut calm, &desk, Input::Show(None), 1_000);
     assert_eq!(next_up(&calm, &cards, &|_| None, Timestamp(1_000)), None);
 }
+
+#[test]
+fn the_idle_note_names_the_program_and_where_it_works() {
+    assert_eq!(
+        idle_note("Claude", "checkout-validation"),
+        "Write below to give Claude something to do in checkout-validation."
+    );
+    assert_eq!(
+        idle_note("Sovra", PROJECT_FOLDER),
+        "Write below to give Sovra something to do in the project folder."
+    );
+}

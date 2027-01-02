@@ -26,12 +26,13 @@ pub use bands::{
 };
 pub use card::{Card, CopyState, card, instead_commands, save_message};
 pub use files::{
-    EditedFile, NOT_SAVED, Save, changes_line, copy_line, edited, more_words, save, touches,
-    trouble,
+    EditedFile, NOT_SAVED, Save, changes_line, changes_note, copy_line, edited, files_count,
+    more_words, save, touches, trouble,
 };
 pub use lines::{
     Calm, CalmKind, Line, NOTHING_NEXT, NextUp, READS_MESSAGE, WORKING_NOTE, arrival_line,
-    arrival_parts, back_label, calm, hold_line, hold_parts, next_up, sent_parts, waiting_words,
+    arrival_parts, back_label, calm, hold_line, hold_parts, idle_note, next_up, sent_parts,
+    waiting_words,
 };
 pub use state::{Answered, Arrival, Busy, Cockpit, Effect, Hold, Input, Origin};
 pub use talk::{
