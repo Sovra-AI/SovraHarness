@@ -922,24 +922,34 @@ A new version or a correction goes only to the people who have the original, and
 Sovra cannot tell who they are. A live copy (**Live Sync**) sends `ProjectSyncBody` changes
 instead: the project's name and instructions and the tasks on its first board. Meetings with
 their notes and archived tasks go only if the person ticked them for that exact group and
-audience. Notes, files, chats, coding links, reminders and other boards never go. The choice and
-the exact place (group, people and the project's name there) are saved with the project. Later
-changes go only to recorded places, and Sovra never looks for another group that holds a project
-of the same name.
+audience. Notes, files, chats, saved work, coding links, reminders and other boards never go.
+The choice and the exact place (group, people and the project's name there) are saved with the
+project. Later changes go only to recorded places, and Sovra never looks for another group that
+holds a project of the same name.
 
 A project is for one group at most. The group is saved when the project is first shared live or
 added from a group, as a live or a one-time copy, and it stays when sharing ends. Sovra checks
 this before anything is sent. It refuses a second group, a copy whose group is not known, and a
 project that was saved with two groups. Another group can still be sent a one-time copy, because
 the person reads that exact text first; it can contain what people in the first group wrote.
-Inside one group, text received from one audience is not sent to another until the person
-changes that text. The name, the instructions and each title, details and notes are tracked one
-by one, and tasks Sovra makes from somebody's meeting notes count as that person's. Text that a
-helper writes in the project counts as written by the person, so it goes to every audience the
-project is shared with. While the project is shared with several audiences, the helper is not
-given text that only one of them wrote or received. The answer to a change the helper makes is
-built from that same reduced project. What it wrote before an audience was added can hold such
-text.
+Chats and saved work written with what the chosen people may not have seen stand apart with the
+reason and start unticked. The runtime sends them only when they were ticked for those people,
+and prepares nothing if a ticked chat has come to hold such words since. Inside one group, text
+received from one audience is not sent to another until the person changes that text. The name,
+the instructions and each title, details and notes are tracked one by one, and tasks Sovra makes
+from somebody's meeting notes count as that person's. Text that a helper writes in the project
+counts as written by the person, so it goes to every audience the project is shared with. While
+the project is shared with several audiences, the helper is not given text that only one of them
+wrote or received. The answer to a change the helper makes is built from that same reduced
+project. What it wrote before an audience was added can hold such text.
+
+Sharing by hand stays the person's decision. When an answer, saved work, a
+schedule or a project's snapshot can hold words that the chosen people may not
+have seen, the share sheet says so above the button, and the button says that it
+shares anyway. An action that shares in one press opens that sheet first. Sovra
+cannot say this for answers and saved work from before these marks existed, for
+a copy saved from **Groups → Shared**, or for saved details, files, skills and
+helpers, which carry no mark.
 
 A caller that gives no choice sends neither meetings nor archived tasks. If Sovra cannot tell
 who the person is in the chosen group, nothing is sent. Static snapshot preview pages hold up to
