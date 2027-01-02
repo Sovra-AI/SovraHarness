@@ -156,7 +156,8 @@ the reading position during further updates, and resumes at the bottom or via
 native list's layout/scroll state rather than estimated text heights or timers.
 
 Whenever the conversation scrolls, it shows an always-visible vertical scrollbar
-(`ScrollbarMode::Always`) and a floating glass navigation pill (`Role::Toolbar`,
+(`ScrollbarMode::Always`) using the list’s own viewport for pointer input
+and a floating glass navigation pill (`Role::Toolbar`,
 `chat-nav-pill`) anchored at the bottom-trailing edge (`t.space.small` from the
 bottom, reduced to `t.space.hair` in short windows, and `t.space.large` from
 the trailing edge). The pill holds **Jump to top**

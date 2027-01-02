@@ -246,3 +246,30 @@ fn chat_navigation_pill_and_shortcuts_work_across_sizes_and_themes(cx: &mut Test
         }
     }
 }
+
+/// The track must receive native pointer events over the transcript.
+#[gpui_kit::test]
+fn dragging_the_scrollbar_moves_the_conversation(cx: &mut TestAppContext) {
+    use gpui_kit::{MouseButton, point, test::TestEventExt as _};
+
+    let chat = Chat::open(cx, SIZES[2], ThemeMode::Dark);
+    chat.with(cx, |window, cx| window.click(TOP, cx));
+    chat.with(cx, |window, cx| {
+        let pane = window.find(CHAT).bounds();
+        let x = pane.right() - px(6.);
+        let from = point(x, pane.top() + px(14.));
+        let to = point(x, pane.bottom() - px(14.));
+        window.pointer_move(from, None, cx);
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+    });
+    chat.with(cx, |window, _| {
+        assert!(
+            !window
+                .try_find(("user-text", 0usize))
+                .is_some_and(|row| row.visible())
+        );
+        assert!(window.find(("assistant-answer", MESSAGES - 1)).visible());
+    });
+}

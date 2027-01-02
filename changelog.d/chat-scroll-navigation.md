@@ -1,5 +1,5 @@
 - **Easier navigation in long conversations.** Long chats now show an
-  always-visible scrollbar and a floating bottom-corner navigation pill with
+  scrollbar you can drag along the edge and a floating navigation bar with
   **Jump to top**, **Previous message**, a message position counter (when the
   window is tall enough), and **Next message**. **Jump to latest** appears
   beside the pill when you scroll up so the pill buttons never shift under the

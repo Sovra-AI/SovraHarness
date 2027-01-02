@@ -1208,8 +1208,7 @@ fn render_transcript(
         .child(
             gpui_kit::component::scroll::Scrollbar::vertical(&chat.list)
                 .id("chat-scrollbar")
-                .mode(gpui_kit::component::scroll::ScrollbarMode::Always)
-                .viewport_from_layout(),
+                .mode(gpui_kit::component::scroll::ScrollbarMode::Always),
         )
         .child(design::scroll_edge(ScrollEnd::Top, &chat.list, cx))
         .child(design::scroll_edge(ScrollEnd::Bottom, &chat.list, cx))
