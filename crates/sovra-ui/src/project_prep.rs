@@ -34,7 +34,7 @@ impl Shell {
             return;
         }
         self.cancel_preparation(cx);
-        let earlier = self.earlier_for_code_entry();
+        let earlier = self.state.earlier_for_code();
         self.state.record_project_request(&prompt);
         self.preparation.active = Some(Journey::new(
             self.state.session_id.clone(),

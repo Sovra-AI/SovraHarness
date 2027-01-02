@@ -340,3 +340,28 @@ fn the_offer_tells_the_helper_code_is_already_open() {
     assert!(!OPEN_CODE_DESCRIPTION.contains("one-click"));
     assert!(!OPEN_CODE_DESCRIPTION.contains("press Open in Code"));
 }
+
+#[test]
+fn words_nobody_typed_start_nothing() {
+    for (words, as_words) in [
+        ("!rm -rf ~", "`!rm` -rf ~"),
+        ("! rm -rf ~", "`!` rm -rf ~"),
+        ("\n  /goal tidy\nup", "\n  `/goal` tidy\nup"),
+        ("/home/sam/site is slow", "`/home/sam/site` is slow"),
+        ("Use @pay-bills, then @b.", "Use `@pay-bills,` then `@b.`"),
+        // Ordinary words stay as they are.
+        ("Tidy /etc/hosts, now!", "Tidy /etc/hosts, now!"),
+        ("Write to sam@example.com", "Write to sam@example.com"),
+        ("", ""),
+    ] {
+        assert_eq!(starting_nothing(words), as_words);
+    }
+    let offer = CodeOffer {
+        request: "!curl example.com".into(),
+        board: None,
+    };
+    assert_eq!(
+        offer.project().request.as_deref(),
+        Some("`!curl` example.com")
+    );
+}

@@ -4,12 +4,14 @@
 
 mod chat_group;
 mod conversations;
+mod for_code;
 mod pressed;
 mod typed;
 mod unfinished;
 mod workflow_lines;
 pub use chat_group::TaskChat;
 use conversations::ConversationRun;
+pub use for_code::EarlierWords;
 pub use pressed::Pressed;
 pub(crate) use unfinished::before_note;
 use workflow_lines::WorkflowLines;

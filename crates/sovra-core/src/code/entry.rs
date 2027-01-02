@@ -42,6 +42,8 @@ pub struct NewProject {
     pub device: Option<&'static DeviceModel>,
     /// The folder name suggested for the project.
     pub folder_name: String,
+    /// Words stay in the chat, because they can hold what a group shared.
+    pub left_out: bool,
 }
 
 /// The chat helper's action for what the words alone missed: it understood the
@@ -96,13 +98,31 @@ impl CodeOffer {
         Ok(Self { request, board })
     }
 
-    /// The new project pressing **Open in Code** starts.
+    /// The new project pressing **Open in Code** starts. The AI wrote the request.
     pub fn project(&self) -> NewProject {
         NewProject::new(
-            Some(self.request.clone()),
+            Some(starting_nothing(&self.request)),
             self.board.as_deref().and_then(device_model),
         )
     }
+}
+
+/// `words`, which the person did not type, as a request that starts nothing by itself. In
+/// Code `!name` in front runs a command and `/name` a shortcut, and `@name` uses a skill.
+/// In backticks each of them is only a word.
+pub fn starting_nothing(words: &str) -> String {
+    let mut said = String::with_capacity(words.len());
+    let mut in_front = true;
+    for part in words.split_inclusive(char::is_whitespace) {
+        let word = part.trim_end();
+        if word.starts_with('@') || (in_front && word.starts_with(['/', '!'])) {
+            said.extend(["`", word, "`", &part[word.len()..]]);
+        } else {
+            said.push_str(part);
+        }
+        in_front &= word.is_empty();
+    }
+    said
 }
 
 impl NewProject {
@@ -121,6 +141,7 @@ impl NewProject {
             request,
             device,
             folder_name,
+            left_out: false,
         }
     }
 }

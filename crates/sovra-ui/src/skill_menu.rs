@@ -21,6 +21,23 @@ use crate::shell::Shell;
 /// How long a set-up waits for its plugin to be added before giving up.
 const HELPER_SETUP_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// Said when a Code shortcut was given words that can be a group's. They stay in the box.
+const NOT_FOR_CODE: &str = "These words can hold what a group shared, so they were not sent \
+    to Code. Write what you want there in your own words.";
+
+/// Whether `action` puts the words after the shortcut in front of a coding helper.
+fn takes_words_to_code(action: SkillAction) -> bool {
+    matches!(
+        action,
+        SkillAction::Code
+            | SkillAction::CodeGoal
+            | SkillAction::CodeInit
+            | SkillAction::CodeReview
+            | SkillAction::CodeNewAgent
+            | SkillAction::CodeTellAgents
+    )
+}
+
 /// The official plugin that sets up a coding helper, the chat command of its set-up
 /// skill, and the request that starts it.
 fn helper_setup(
@@ -468,6 +485,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let for_code;
+        let arguments = if takes_words_to_code(action) {
+            let typed = self.is_typed(arguments);
+            let Some(words) = self.state.words_for_code(arguments, typed) else {
+                self.skill_menu.notice = Some(NOT_FOR_CODE.into());
+                cx.notify();
+                return;
+            };
+            for_code = words;
+            &for_code
+        } else {
+            arguments
+        };
         // Resolve project actions before changing the draft. Cancelling a
         // location review must leave the original shortcut available to edit.
         if self.state.showing_chat() && self.state.chat_project().is_some() {
@@ -609,7 +639,7 @@ impl Shell {
                     self.open_empty_code(cx);
                 } else {
                     // "/code start a project on it" after talk of a Pi is for that Pi.
-                    let earlier = self.earlier_for_code_entry();
+                    let earlier = self.state.earlier_for_code().messages;
                     let earlier: Vec<&str> = earlier.iter().map(String::as_str).collect();
                     let project = sovra_core::code::entry::shortcut_project(&request, &earlier);
                     let chat_pi = self.chat_pi_reference();
@@ -1237,6 +1267,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
 
 #[cfg(test)]
 mod tests {
+    mod chat_to_code;
     mod project;
     mod project_skills;
 

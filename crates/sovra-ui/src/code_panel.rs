@@ -26,23 +26,6 @@ impl Shell {
     }
 }
 
-/// The request that produced the code the panel shows: the person's last
-/// message before the reply holding that code, not simply their newest message
-/// (they may have asked something else since).
-fn request_for_shown_code(messages: &[sovra_core::ChatMessage]) -> Option<&str> {
-    let holder = messages.iter().rposition(|message| {
-        message
-            .widgets
-            .iter()
-            .any(|widget| matches!(widget, AgUiWidget::CodeWriting { .. }))
-    })?;
-    messages[..holder]
-        .iter()
-        .rev()
-        .find(|message| message.role == sovra_core::MessageRole::User)
-        .map(|message| message.text.as_str())
-}
-
 pub(crate) fn render(
     state: &WorkspaceState,
     cx: &mut Context<Shell>,
@@ -73,18 +56,14 @@ pub(crate) fn render(
     };
     let mut actions = h_flex().flex_shrink_0().flex_wrap().gap(t.space.small);
     // Working in a real project folder: the same request continues in Code with one click.
-    let has_request =
-        request_for_shown_code(&state.messages).is_some_and(|request| !request.trim().is_empty());
-    if has_request && !state.is_generating {
+    if state.request_of_shown_code().is_some() && !state.is_generating {
         actions = actions.child(
             design::button("code-continue-in-code", "Continue in Code", cx)
                 .tooltip("Open a project folder and keep working on this with the coding helper.")
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     // Read when clicked, so nothing is copied on every frame.
-                    if let Some(request) =
-                        request_for_shown_code(&shell.state.messages).map(str::to_owned)
-                    {
-                        shell.route_to_code(request, cx);
+                    if let Some(project) = shell.state.project_of_shown_code() {
+                        shell.route_project(project, None, cx);
                     }
                 })),
         );
@@ -180,30 +159,4 @@ pub(crate) fn render(
         .child(div().flex_shrink_0().sovra_text(TextRole::Caption, cx)
             .child("Source preview (up to 32,768 characters). Websites run in your browser on this computer."))
         .into_any_element())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::request_for_shown_code;
-    use sovra_core::{AgUiWidget, ChatMessage};
-
-    #[test]
-    fn continue_in_code_carries_the_request_that_made_the_code() {
-        let code = AgUiWidget::CodeWriting {
-            language: "python".into(),
-            content: "print('snake')".into(),
-            artifact_id: None,
-        };
-        let messages = vec![
-            ChatMessage::user("u1", "Write me a snake game", "now"),
-            ChatMessage::assistant("a1", "Here it is.", "now", vec![code]),
-            ChatMessage::user("u2", "What does line 12 do?", "now"),
-            ChatMessage::assistant("a2", "It moves the snake.", "now", Vec::new()),
-        ];
-        assert_eq!(
-            request_for_shown_code(&messages),
-            Some("Write me a snake game")
-        );
-        assert_eq!(request_for_shown_code(&messages[2..]), None);
-    }
 }
