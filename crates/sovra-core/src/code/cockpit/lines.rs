@@ -5,7 +5,7 @@
 //! session is in front are each one line. With nothing in front the screen says
 //! that nothing needs the person, or lists every session.
 
-use super::bands::{doing, waited, waited_minutes, who};
+use super::bands::{doing, known, waited, waited_minutes, who};
 use super::{Cockpit, Item, Waiting, position};
 use crate::Timestamp;
 use crate::code::board::{AgentCard, AgentState};
@@ -149,8 +149,11 @@ pub enum NextUp {
     /// waiting 1 min". Pressing it shows that session.
     Session {
         item: Item,
-        /// `#2 Codex`.
+        /// `#2 Codex`: its number and the program.
         name: String,
+        /// What it runs on, when that is known: after the name, as the heading
+        /// of the session in front has it.
+        model: Option<String>,
         /// Its line, as its seat says it ([`doing`]).
         doing: String,
         /// Whole minutes it has been kept waiting, when that was measured and
@@ -162,6 +165,19 @@ pub enum NextUp {
 }
 
 impl NextUp {
+    /// Who is next, whole: "#2 Codex · GPT-5", or "#2 Codex" when what it
+    /// runs on is not known. `None` when nobody is.
+    #[must_use]
+    pub fn who(&self) -> Option<String> {
+        match self {
+            Self::Session { name, model, .. } => Some(match model {
+                Some(model) => format!("{name} · {model}"),
+                None => name.clone(),
+            }),
+            Self::Nothing => None,
+        }
+    }
+
     /// The words after the name: "Asks to run npm test · waiting 1 min".
     #[must_use]
     pub fn words(&self) -> String {
@@ -177,9 +193,15 @@ impl NextUp {
 
 /// Who is next once the session in front is dealt with: the first that waits
 /// and is not the one in front, in the same order **Next** goes. `None` with no
-/// session in front, where the screen already lists every session.
+/// session in front, where the screen already lists every session. `model`
+/// names what a session runs on when that is known, as for the seats.
 #[must_use]
-pub fn next_up(cockpit: &Cockpit, cards: &[&AgentCard], now: Timestamp) -> Option<NextUp> {
+pub fn next_up(
+    cockpit: &Cockpit,
+    cards: &[&AgentCard],
+    model: &dyn Fn(&AgentCard) -> Option<String>,
+    now: Timestamp,
+) -> Option<NextUp> {
     let front = cockpit.front.as_ref()?;
     let queue = cockpit.queue(cards);
     let next = queue
@@ -190,6 +212,7 @@ pub fn next_up(cockpit: &Cockpit, cards: &[&AgentCard], now: Timestamp) -> Optio
         Some((waiting, card)) => NextUp::Session {
             item: waiting.item.clone(),
             name: who(card, None),
+            model: known(model(card)),
             doing: doing(card, Some(waiting.need)),
             minutes: waited_minutes(card, waiting.need, now),
         },

@@ -19,8 +19,8 @@ pub const READY_FOR_A_TASK: &str = "Ready for a task";
 /// The first words of a step Sovra's own helper asks for, as its summary
 /// writes them (`tools::ToolAction::summary`): after one of these the line
 /// reads "Asks to run …". Anything else is said after "Asks:".
-const ASKED_VERBS: [&str; 8] = [
-    "Run", "Edit", "Write", "Read", "Patch", "List", "Find", "Search",
+const ASKED_VERBS: [&str; 11] = [
+    "Run", "Edit", "Write", "Read", "Patch", "List", "Find", "Search", "Fetch", "Load", "Update",
 ];
 
 const MS_PER_MINUTE: i64 = 60_000;
@@ -216,7 +216,7 @@ fn asks_to(line: &str) -> String {
 }
 
 /// `model` when it says something.
-fn known(model: Option<String>) -> Option<String> {
+pub(super) fn known(model: Option<String>) -> Option<String> {
     model
         .map(|model| model.trim().to_owned())
         .filter(|model| !model.is_empty())

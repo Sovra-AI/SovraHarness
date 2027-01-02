@@ -308,6 +308,15 @@ fn only_is_named_by_the_number_of_the_session_in_front() {
     let seats = seats_of(&state);
     assert_eq!(only_label(&seats[1]), "Only #2");
     assert_eq!(only_words(&seats[1]), "only #2 Sovra");
+    // With what it runs on known, the words are its whole name.
+    let named = super::super::seats(
+        &state.board.by_number(),
+        &[],
+        &|_| Some("Sonnet".into()),
+        None,
+    );
+    assert_eq!(only_words(&named[1]), "only #2 Sovra · Sonnet");
+    assert_eq!(only_label(&named[1]), "Only #2");
     assert_eq!(EVERYONE, "Everyone");
     assert_eq!(EVERY_SESSION, "every session, in time order");
     assert_eq!(

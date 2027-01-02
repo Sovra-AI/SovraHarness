@@ -732,6 +732,20 @@ fn the_doing_line_says_asks_stuck_or_finished() {
         doing(cards[4], Some(Need::Request)),
         "Asks: Runner.cleanup()"
     );
+    // Every step Sovra words with a verb first reads as a sentence.
+    for (summary, line) in [
+        (
+            "Fetch https://example.com",
+            "Asks to fetch https://example.com",
+        ),
+        ("Load the review skill", "Asks to load the review skill"),
+        ("Update todos (3)", "Asks to update todos (3)"),
+        ("Patch 2 files", "Asks to patch 2 files"),
+    ] {
+        desk.see(&step("e", "1", summary, None));
+        let cards = desk.board.by_number();
+        assert_eq!(doing(cards[4], Some(Need::Request)), line);
+    }
 }
 
 /// Finished work says how much it changed; whether tests pass is not known

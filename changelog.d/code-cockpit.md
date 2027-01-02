@@ -139,7 +139,8 @@
 - **The Cockpit's seats say more in fewer words.** A seat is titled with the name of
   its work (its own copy's folder, else the session's name) instead of "project
   folder" on every seat, and its line says which kind it is: "Asks to run npm test",
-  "Stuck: …", "Finished: 3 files changed", or "Ready for a task". A session that does
+  "Asks to fetch https://…", "Stuck: …", "Finished: 3 files changed", or "Ready for
+  a task". A session that does
   nothing is **Idle** on its pill as on its card, and the note about a message to a
   session at work is one sentence everywhere: "If you send it a message, it reads it
   when its current step ends."

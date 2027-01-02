@@ -319,20 +319,30 @@ fn next_up_is_the_first_that_waits_and_is_not_in_front() {
         .waiting_since()
         .unwrap()
         .millis();
-    let next = next_up(&cockpit, &cards, Timestamp(since + 2 * minute)).unwrap();
+    let next = next_up(&cockpit, &cards, &|_| None, Timestamp(since + 2 * minute)).unwrap();
     assert_eq!(
         next,
         NextUp::Session {
             item: super::super::tests::item("b"),
             name: "#2 Sovra".into(),
+            model: None,
             doing: "Asks to run 1".into(),
             minutes: Some(2),
         }
     );
     assert_eq!(next.words(), "Asks to run 1 · waiting 2 min");
     // Under a minute no waiting time is said.
-    let soon = next_up(&cockpit, &cards, Timestamp(since + 1_000)).unwrap();
+    let soon = next_up(
+        &cockpit,
+        &cards,
+        &|_| Some(" Sonnet ".to_owned()),
+        Timestamp(since + 1_000),
+    )
+    .unwrap();
     assert_eq!(soon.words(), "Asks to run 1");
+    // What it runs on follows its name when that is known, and only then.
+    assert_eq!(soon.who().as_deref(), Some("#2 Sovra · Sonnet"));
+    assert_eq!(next.who().as_deref(), Some("#2 Sovra"));
 
     // With b in front, the next is a: the one in front is never its own next.
     feed(
@@ -343,7 +353,7 @@ fn next_up_is_the_first_that_waits_and_is_not_in_front() {
     );
     let cards = desk.board.by_number();
     assert!(matches!(
-        next_up(&cockpit, &cards, Timestamp(1_000)),
+        next_up(&cockpit, &cards, &|_| None, Timestamp(1_000)),
         Some(NextUp::Session { name, .. }) if name == "#1 Sovra"
     ));
 
@@ -354,10 +364,11 @@ fn next_up_is_the_first_that_waits_and_is_not_in_front() {
     feed(&mut cockpit, &desk, Input::Changed, 2_000);
     let cards = desk.board.by_number();
     assert_eq!(
-        next_up(&cockpit, &cards, Timestamp(90 * minute)),
+        next_up(&cockpit, &cards, &|_| None, Timestamp(90 * minute)),
         Some(NextUp::Session {
             item: super::super::tests::item("c"),
             name: "#3 Sovra".into(),
+            model: None,
             doing: "Finished".into(),
             minutes: None,
         })
@@ -368,11 +379,12 @@ fn next_up_is_the_first_that_waits_and_is_not_in_front() {
 fn next_up_says_when_nothing_else_needs_the_person() {
     let (desk, cockpit) = pit(&["a"]);
     let cards = desk.board.by_number();
-    let next = next_up(&cockpit, &cards, Timestamp(0)).unwrap();
+    let next = next_up(&cockpit, &cards, &|_| None, Timestamp(0)).unwrap();
     assert_eq!(next, NextUp::Nothing);
+    assert_eq!(next.who(), None);
     assert_eq!(next.words(), "After this, nothing else needs you.");
     // With no session in front the screen lists them all: no line.
     let mut calm = cockpit;
     feed(&mut calm, &desk, Input::Show(None), 1_000);
-    assert_eq!(next_up(&calm, &cards, Timestamp(1_000)), None);
+    assert_eq!(next_up(&calm, &cards, &|_| None, Timestamp(1_000)), None);
 }

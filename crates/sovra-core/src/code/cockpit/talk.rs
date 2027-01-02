@@ -144,10 +144,11 @@ pub fn only_label(seat: &Seat) -> String {
     }
 }
 
-/// "only #3 Grok": said beside the heading while one session is shown alone.
+/// "only #3 Grok · Grok 4": said beside the heading while one session is shown
+/// alone, by its whole name as the heading of the session in front says it.
 #[must_use]
 pub fn only_words(seat: &Seat) -> String {
-    format!("only {}", seat.name)
+    format!("only {}", seat.who)
 }
 
 /// A time on the clock as the conversation writes it: "09:05", "17:40", on the
