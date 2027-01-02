@@ -1116,16 +1116,18 @@ impl WorkspaceState {
             .book
             .get(project_id)
             .filter(|p| p.is_active())?;
-        let waiting = self
-            .threads
-            .iter()
-            .find(|thread| {
-                thread.is_active()
-                    && thread.is_untouched_draft()
-                    && self
-                        .project_previews
-                        .get(&thread.id)
-                        .is_some_and(|p| p == project_id)
+        let reserved = |thread: &&ChatThread| {
+            (self.project_previews.get(&thread.id)).is_some_and(|p| p == project_id)
+        };
+        // What was chosen for the open one, such as **Just me**, is for the message that is
+        // sent in it now.
+        let waiting = (self.active_thread())
+            .filter(|thread| thread.messages.is_empty())
+            .filter(reserved)
+            .or_else(|| {
+                (self.threads.iter())
+                    .filter(|thread| thread.is_active() && thread.is_untouched_draft())
+                    .find(reserved)
             })
             .or_else(|| {
                 self.threads.iter().find(|thread| {

@@ -213,3 +213,29 @@ fn a_new_chat_with_helpers_is_told_what_nobody_typed(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// A project that is opened on its page has an empty chat, which becomes the project's with
+/// the first message. What was chosen for it is for that message.
+#[gpui_kit::test]
+fn the_first_message_in_a_project_stays_in_the_chat_it_was_written_in(cx: &mut TestAppContext) {
+    for typed in [true, false] {
+        let desk = Desk::with_a_project(Some(family().group), cx);
+        desk.with(cx, |shell, _, cx| {
+            shell.state.projects.open = Some("garden".into());
+            shell.select_tab(NavTab::Projects, cx);
+        });
+        let chat = desk.chat(cx);
+        desk.with(cx, |shell, _, _| {
+            assert!(shell.state.choose_chat_group(None));
+        });
+        desk.holds(SECRET, SECRET, typed, cx);
+        desk.sends(cx);
+        assert_eq!(desk.chat(cx), chat);
+        assert_eq!(desk.last(cx), Some(as_it_was(SECRET, typed)));
+        let chosen = desk.with(cx, |shell, _, _| {
+            let thread = shell.state.active_thread().expect("a chat is open");
+            thread.chat_for
+        });
+        assert_eq!(chosen, sovra_core::chat_group::ChatFor::JustMe);
+    }
+}
