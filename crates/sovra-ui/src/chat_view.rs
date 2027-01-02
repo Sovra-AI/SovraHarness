@@ -20,10 +20,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, FollowMode, InteractiveElement as _,
-    IntoElement, ListOffset, ListState, ParentElement as _, Rems, Render, Role,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
-    TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
+    AppContext as _, ClipboardItem, Context, Entity, FollowMode, FontWeight,
+    InteractiveElement as _, IntoElement, ListOffset, ListState, ParentElement as _, Rems, Render,
+    Role, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
+    TestSupportExt as _, WeakEntity, Window, div, list, px,
 };
 use sovra_core::workflow_chat::{RunByName, are_of_two_runs, is_workflow_line, own_answer_in};
 use sovra_core::workflows::OwnAnswer;
@@ -33,7 +33,7 @@ use crate::agui_widgets::render_agui_widget;
 use crate::composer::render_composer;
 use crate::design::{self, ScrollEnd, SovraStyled as _, Surface, TextRole};
 use crate::markdown_segments::Segmenter;
-use crate::shell::{Shell, logo};
+use crate::shell::Shell;
 
 /// What is still to be done to bring the card of a plan into sight. A row has a
 /// height once it was drawn, so this takes a few frames.
@@ -172,7 +172,11 @@ pub(crate) struct ChatPresentation {
     last_status: (bool, bool, bool),
     pub(crate) composer_focused: bool,
     pub(crate) composer_options_open: bool,
-    /// "Share with group" on messages.
+    /// How wide the message box's column is, in whole rems; 0 until it was
+    /// drawn once. The chip that says who answers stands in the box while
+    /// there is room for it, and above it otherwise.
+    pub(crate) composer_room: u16,
+    /// "Share" with group" on messages.
     pub(crate) share: crate::chat_share::ChatShare,
 }
 
@@ -412,6 +416,7 @@ impl ChatPresentation {
             last_status: (false, false, false),
             composer_focused: false,
             composer_options_open: false,
+            composer_room: 0,
             share: crate::chat_share::ChatShare::default(),
         }
     }
@@ -857,13 +862,12 @@ pub(crate) fn elapsed_label(ms: u64) -> String {
     }
 }
 
-/// Fills narrow panes and caps prose at a readable measure on wide ones; the
-/// cap is in rems, so it tracks the interface scale without breakpoints.
+/// The frame of the conversation: it fills a narrow pane and stops at the
+/// drawing's 860 on a wide one, for rows, bubbles, cards and the message box.
+/// The paragraphs of a reply keep the narrower reading measure inside it
+/// (`design::chat_prose`). In rems, so it follows the text size.
 fn column(cx: &Context<Shell>) -> gpui_kit::Div {
-    div()
-        .w_full()
-        .min_w_0()
-        .max_w(design::tokens(cx).chat.column_width)
+    design::chat_frame(cx)
 }
 
 /// The conversation list, rendered by its own entity so `Shell` can embed it with
@@ -995,7 +999,7 @@ pub(crate) fn render_chat_column(
         .min_w_0()
         .min_h_0()
         .h_full()
-        .px(t.space.large)
+        .px(t.cockpit.gutter)
         .pb(t.space.medium)
         .overflow_hidden()
         .drag_over::<gpui_kit::ExternalPaths>(move |style, _, _, _| style.bg(drop_highlight))
@@ -1099,7 +1103,7 @@ pub(crate) fn render_first_step(
                     .test_support()
                     .aria_label(title)
                     .sovra_text(TextRole::Body, cx)
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
             .child(design::ask_why(body, cx))
@@ -1139,15 +1143,18 @@ pub(crate) fn render_first_step(
 
 fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let Shell { state, chat, .. } = shell;
-    // Messages are 1.375rem apart; segments of one reply continue at paragraph spacing.
+    // Two messages are 15 apart, as in the drawing; segments of one reply
+    // continue at paragraph spacing. The person's own bubble brings 5 of its
+    // own above and below, so its row adds only the rest.
     let t = design::tokens(cx);
-    let (message_gap, paragraph_gap) = (t.chat.message_padding, t.space.medium);
+    let (message_gap, paragraph_gap) = (t.cockpit.gap_small * 1.5, t.space.medium);
+    let bubble_gap = t.cockpit.gap_small * 0.5;
     let (row, top, bottom) = match chat.rows.get(index).copied() {
         Some(Row::Message { message, segment }) => match state.messages.get(message) {
             Some(msg) if msg.role == MessageRole::User => (
                 render_user_message(shell, msg, message, cx).into_any_element(),
-                message_gap,
-                message_gap,
+                bubble_gap,
+                bubble_gap,
             ),
             Some(msg) if let Some(about) = RunByName::of(msg) => (
                 crate::workflow_shortcuts::line_about_a_run(msg, about, message, cx),
@@ -1155,9 +1162,9 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
                 message_gap,
             ),
             Some(msg) if let Some(answer) = own_answer_in(msg) => (
-                render_own_answer(shell, &answer, message, cx).into_any_element(),
-                message_gap,
-                message_gap,
+                render_own_answer(&answer, message, cx).into_any_element(),
+                bubble_gap,
+                bubble_gap,
             ),
             Some(msg) => {
                 let streaming = state.is_generating && message + 1 == state.messages.len();
@@ -1243,9 +1250,11 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
         Some(Row::Waiting) | None => (
             h_flex()
                 .w_full()
+                .min_w_0()
                 .items_start()
-                .gap(design::tokens(cx).chat.row_gap)
-                .child(assistant_avatar(true, cx))
+                .gap(t.cockpit.inset)
+                .when(design::is_rtl(cx), gpui_kit::Styled::flex_row_reverse)
+                .child(sovra_mark(true, cx))
                 .child(waiting_pill(state, chat, cx))
                 .into_any_element(),
             message_gap,
@@ -1277,13 +1286,9 @@ fn render_user_message(
     let body = shortcut.as_ref().map_or(msg.text.as_str(), |(_, range)| {
         crate::widgets::skill_pill::remainder(&msg.text, range)
     });
-    h_flex()
-        .id(("user-msg", index))
-        .w_full()
-        .justify_end()
-        .items_start()
-        .flex_wrap()
-        .gap(chat.row_gap)
+    // Under the bubble, at its side: always there, and reached with Tab.
+    let actions = design::action_row(cx)
+        .id(("user-actions", index))
         .children(
             shell
                 .chat
@@ -1322,139 +1327,146 @@ fn render_user_message(
                     }
                 }))
                 .map(design::in_sight),
-        )
-        .child(
-            own_bubble(index, cx)
-                .child(v_flex().min_w_0().max_w_full().gap(t.space.small).children(
-                    msg.attachments.iter().enumerate().map(|(att_idx, file)| {
-                        let item = crate::widgets::media_card::item_from_attachment(
-                            &shell.state.session_id,
-                            file,
-                        );
-                        v_flex()
-                            .gap(t.space.compact)
-                            .child(
-                                design::button(
-                                    (
-                                        gpui_kit::SharedString::from(format!(
-                                            "user-attachment-open-{index}"
-                                        )),
-                                        att_idx,
-                                    ),
-                                    "",
-                                    cx,
-                                )
-                                .ghost()
-                                .w_full()
-                                .min_w_0()
-                                .h_auto()
-                                .justify_start()
-                                .p(t.space.hair)
-                                .accessibility_label(format!("Preview {}", file.name))
-                                .child(crate::widgets::attachments::file_card(file, cx))
-                                .on_click(cx.listener(
-                                    move |shell, _, window, cx| {
-                                        shell.open_media_lightbox(item.clone(), window, cx);
-                                    },
-                                )),
-                            )
-                            .children(file.note.as_ref().map(|note| {
-                                div()
-                                    .sovra_text(TextRole::Caption, cx)
-                                    .text_color(t.text_secondary)
-                                    .child(note.clone())
-                            }))
-                    }),
-                ))
-                .child(
-                    div()
-                        .id(("user-text", index))
-                        .test_support()
-                        // Phones and screen readers read the conversation through these.
-                        .role(Role::Comment)
-                        .aria_label(msg.text.clone())
-                        .min_w_0()
-                        .max_w_full()
-                        .flex()
-                        .flex_col()
+        );
+    let words = v_flex()
+        .min_w_0()
+        .max_w_full()
+        .gap(t.space.small)
+        .children((!msg.attachments.is_empty()).then(|| {
+            v_flex().min_w_0().max_w_full().gap(t.space.small).children(
+                msg.attachments.iter().enumerate().map(|(att_idx, file)| {
+                    let item = crate::widgets::media_card::item_from_attachment(
+                        &shell.state.session_id,
+                        file,
+                    );
+                    v_flex()
                         .gap(t.space.compact)
-                        .children(shortcut.as_ref().map(|(skill, _)| {
-                            crate::widgets::skill_pill::pill(
-                                ("message-skill-pill", index),
-                                &skill.title,
-                                crate::skill_library::skill_icon(skill),
+                        .child(
+                            design::button(
+                                (
+                                    gpui_kit::SharedString::from(format!(
+                                        "user-attachment-open-{index}"
+                                    )),
+                                    att_idx,
+                                ),
+                                "",
                                 cx,
                             )
-                        }))
-                        .children((!body.is_empty()).then(|| {
-                            // Stretch the view to the bubble's *inner* width. A
-                            // start-aligned flex child uses its intrinsic width
-                            // for long Markdown paragraphs and paints past it.
+                            .ghost()
+                            .w_full()
+                            .min_w_0()
+                            .h_auto()
+                            .justify_start()
+                            .p(t.space.hair)
+                            .accessibility_label(format!("Preview {}", file.name))
+                            .child(crate::widgets::attachments::file_card(file, cx))
+                            .on_click(cx.listener(
+                                move |shell, _, window, cx| {
+                                    shell.open_media_lightbox(item.clone(), window, cx);
+                                },
+                            )),
+                        )
+                        .children(file.note.as_ref().map(|note| {
                             div()
-                                .id(("user-text-body", index))
-                                .test_support()
-                                .when(shortcut.is_some(), |body_view| {
-                                    body_view.aria_label(body.to_owned())
-                                })
+                                .sovra_text(TextRole::Small, cx)
+                                .text_color(t.text_secondary)
+                                .child(note.clone())
+                        }))
+                }),
+            )
+        }))
+        .child(
+            div()
+                .id(("user-text", index))
+                .test_support()
+                // Phones and screen readers read the conversation through these.
+                .role(Role::Comment)
+                .aria_label(msg.text.clone())
+                .min_w_0()
+                .max_w_full()
+                .flex()
+                .flex_col()
+                .gap(t.space.compact)
+                .children(shortcut.as_ref().map(|(skill, _)| {
+                    crate::widgets::skill_pill::pill(
+                        ("message-skill-pill", index),
+                        &skill.title,
+                        crate::skill_library::skill_icon(skill),
+                        cx,
+                    )
+                }))
+                .children((!body.is_empty()).then(|| {
+                    // Stretch the view to the bubble's *inner* width. A
+                    // start-aligned flex child uses its intrinsic width
+                    // for long Markdown paragraphs and paints past it.
+                    div()
+                        .id(("user-text-body", index))
+                        .test_support()
+                        .when(shortcut.is_some(), |body_view| {
+                            body_view.aria_label(body.to_owned())
+                        })
+                        .min_w_0()
+                        .max_w_full()
+                        .overflow_hidden()
+                        .child(
+                            TextView::markdown(("user-text-md", index), body.to_owned())
                                 .min_w_0()
-                                .max_w_full()
-                                .overflow_hidden()
-                                .child(
-                                    TextView::markdown(("user-text-md", index), body.to_owned())
-                                        .min_w_0()
-                                        .w_full()
-                                        .style(design::markdown_style(cx))
-                                        .selectable(true)
-                                        .scrollable(false),
-                                )
-                        })),
-                ),
-        )
-        .child(own_avatar(shell, cx))
+                                .w_full()
+                                .style(design::markdown_style(cx))
+                                .selectable(true)
+                                .scrollable(false),
+                        )
+                })),
+        );
+    div().id(("user-msg", index)).w_full().min_w_0().child(
+        design::own_bubble(("user-bubble", index), words)
+            .caption(design::caption(
+                ("user-caption", index),
+                "",
+                own_caption(&shell.state, msg),
+                cx,
+            ))
+            .under(actions),
+    )
 }
 
-/// The bubble of the person's own words.
-fn own_bubble(
-    index: usize,
-    cx: &gpui_kit::App,
-) -> impl gpui_kit::ParentElement + IntoElement + use<> {
-    let t = design::tokens(cx);
-    let chat = &t.chat;
-    div()
-        .id(("user-bubble", index))
-        .test_support()
-        .max_w(relative(0.74))
-        .min_w_0()
-        .px(t.space.medium)
-        .py(t.space.small)
-        .bg(chat.user_bubble)
-        .rounded_tl(chat.user_bubble_radius)
-        .rounded_tr(chat.user_bubble_radius)
-        .rounded_bl(chat.user_bubble_radius)
-        .rounded_br(chat.user_bubble_tail_radius)
-        .shadow(vec![chat.user_bubble_shadow.clone()])
-        .sovra_text(TextRole::Body, cx)
-        .text_color(chat.user_bubble_foreground)
+/// The line over the person's own message: who it went to where that is a
+/// helper or a team, and the time where the message has one.
+fn own_caption(state: &WorkspaceState, msg: &ChatMessage) -> String {
+    let who = recipient(state).map_or_else(|| "You".to_owned(), |name| format!("You to {name}"));
+    match time_of(state, msg) {
+        Some(time) => format!("{who} · {time}"),
+        None => who,
+    }
 }
 
-fn own_avatar(shell: &Shell, cx: &gpui_kit::App) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    h_flex()
-        .size(t.chat.avatar)
-        .mt(t.space.compact)
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(t.nav_active_background)
-        .sovra_text(TextRole::Caption, cx)
-        .child(shell.state.user.initials.clone())
+/// Who answers the open chat other than Sovra alone: the helper of a direct
+/// chat, or the helpers of a team chat by name.
+pub(crate) fn recipient(state: &WorkspaceState) -> Option<String> {
+    use sovra_core::teams::{TeamRoom, chat_members, room_title};
+    match &state.room {
+        TeamRoom::Ordinary => None,
+        TeamRoom::Direct { .. } => chat_members(&state.team.members, &state.room)
+            .first()
+            .map(|helper| helper.name.clone()),
+        TeamRoom::Group { .. } => room_title(&state.room, &state.team.members),
+    }
+}
+
+/// When a message was written, on the person's own clock: "09:05". Only for a
+/// message that recorded its time, and only once the person's clock is known;
+/// the words "Now" and "Earlier" a message carries are no time.
+fn time_of(state: &WorkspaceState, msg: &ChatMessage) -> Option<String> {
+    let zone = state.local_zone.as_ref()?;
+    Some(sovra_core::code::cockpit::talk::clock(
+        msg.occurred_at?,
+        zone,
+    ))
 }
 
 /// What the person answered a workflow, as their own words. It is plain text: nothing
 /// they typed there is taken for Markdown, and it is no message to an AI.
 fn render_own_answer(
-    shell: &Shell,
     answer: &OwnAnswer,
     index: usize,
     cx: &Context<Shell>,
@@ -1465,39 +1477,34 @@ fn render_own_answer(
         .as_ref()
         .map_or_else(String::new, |from| format!(" {from}"));
     let read_out = format!("You answered{from}: {}", answer.words);
-    h_flex()
-        .id(("user-msg", index))
-        .w_full()
-        .justify_end()
-        .items_start()
-        .gap(t.chat.row_gap)
-        .child(
-            own_bubble(index, cx).child(
-                v_flex()
-                    .id(("user-text", index))
-                    .test_support()
-                    .role(Role::Comment)
-                    .aria_label(crate::workflow_panel::words::visible(&read_out).into_owned())
-                    .min_w_0()
-                    .max_w_full()
-                    .children(
-                        sovra_core::shown_words::visible_lines(&answer.words)
-                            .into_iter()
-                            .map(|line| {
-                                div()
-                                    .min_w_0()
-                                    .min_h(t.space.medium)
-                                    .whitespace_normal()
-                                    .child(line)
-                            }),
-                    ),
-            ),
-        )
-        .child(own_avatar(shell, cx))
+    let words = v_flex()
+        .id(("user-text", index))
+        .test_support()
+        .role(Role::Comment)
+        .aria_label(crate::workflow_panel::words::visible(&read_out).into_owned())
+        .min_w_0()
+        .max_w_full()
+        .children(
+            sovra_core::shown_words::visible_lines(&answer.words)
+                .into_iter()
+                .map(|line| {
+                    div()
+                        .min_w_0()
+                        .min_h(t.space.medium)
+                        .whitespace_normal()
+                        .child(line)
+                }),
+        );
+    div().id(("user-msg", index)).w_full().min_w_0().child(
+        design::own_bubble(("user-bubble", index), words).caption(design::caption(
+            ("user-caption", index),
+            "",
+            crate::workflow_panel::words::visible(&format!("You answered{from}")).into_owned(),
+            cx,
+        )),
+    )
 }
 
-/// The Sovra logo; a ring marks the reply that is still being written. The ring is
-/// static on purpose: a pulsing one would redraw the window every frame.
 /// A team member's face: their emoji in a soft circle, sized like the Sovra avatar.
 pub(crate) fn member_avatar<V>(
     icon: &str,
@@ -1519,44 +1526,17 @@ pub(crate) fn member_avatar<V>(
         .child(icon.to_owned())
 }
 
-fn assistant_avatar(active: bool, cx: &Context<Shell>) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    let chat = &t.chat;
-    // The chat cuts off what is beyond its left edge, where this stands. So the ring takes the
-    // place of the disc, which gives way for it.
-    let disc = if active {
-        chat.avatar - chat.avatar_ring_offset - chat.avatar_ring_offset
-    } else {
-        chat.avatar
-    };
-    h_flex()
-        .relative()
-        .size(chat.avatar)
-        .mt(t.space.compact)
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .child(
-            h_flex()
-                .size(disc)
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(t.subtle)
-                .child(logo("assistant-avatar", chat.avatar - t.space.small)),
-        )
-        .children(active.then(|| {
-            div()
-                .id("assistant-ring")
-                .test_support()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size(chat.avatar)
-                .rounded_full()
-                .border_1()
-                .border_color(chat.avatar_ring)
-        }))
+/// Sovra's own mark beside what it says: the logo in the round 28 shape every
+/// helper's mark has. A thin ring stands round it while the reply is written;
+/// it is still on purpose, since a turning one would redraw the window every
+/// frame of a long answer.
+fn sovra_mark(active: bool, cx: &gpui_kit::App) -> gpui_kit::Div {
+    design::logo_mark(
+        "assistant-avatar",
+        design::AvatarSize::Reply,
+        active.then(|| "assistant-ring".into()),
+        cx,
+    )
 }
 
 fn turn_elapsed(chat: &ChatPresentation) -> String {
@@ -1741,7 +1721,7 @@ fn render_assistant_segment(
         .iter()
         .rposition(|message| message.role == MessageRole::User)
         .unwrap_or(0);
-    let mut content = v_flex().flex_1().min_w_0().gap(t.space.small);
+    let mut content = v_flex().w_full().min_w_0().gap(t.space.small);
     if first && answering && msg.text.len() >= 800 {
         content = content.child(h_flex().w_full().child(crate::voice_view::read_button_at(
             shell,
@@ -1758,24 +1738,6 @@ fn render_assistant_segment(
             .checked_sub(1)
             .and_then(|before| state.messages.get(before))
             .is_some_and(|before| writer(before) == writer(msg) && !are_of_two_runs(before, msg));
-    if first
-        && !goes_on
-        && let Some(speaker) = &msg.speaker
-    {
-        content = content.child(
-            div()
-                .id(("team-speaker", index))
-                .test_support()
-                .mt(t.space.compact)
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(if by_a_workflow {
-                    crate::workflow_shortcuts::called(state, speaker)
-                } else {
-                    signature(speaker)
-                }),
-        );
-    }
     if first {
         // The reasoning and the steps fold on one rail.
         let mut steps: Vec<gpui_kit::AnyElement> = Vec::new();
@@ -1869,7 +1831,7 @@ fn render_assistant_segment(
         let view = TextView::new(&part.state)
             .selectable(true)
             .scrollable(false)
-            .style(design::markdown_style(cx))
+            .style(design::chat_markdown_style(cx))
             .code_block_actions(move |code, _, cx| {
                 let text = code.code().to_string();
                 let language = code.lang().map(|lang| lang.to_string()).unwrap_or_default();
@@ -1907,10 +1869,10 @@ fn render_assistant_segment(
                             .map(design::in_sight),
                     )
             });
-        let body = div()
-            .w_full()
-            .min_w_0()
-            .sovra_text(TextRole::Reading, cx)
+        // The paragraphs keep the reading measure; cards and boards beside
+        // them take the whole frame.
+        let body = design::chat_prose(cx)
+            .sovra_text(TextRole::Reply, cx)
             .child(view);
         content = content.child(if first {
             body.id(("assistant-answer", index))
@@ -2038,7 +2000,7 @@ fn render_assistant_segment(
                 shared_from: String::new(),
             };
             content = content.child(
-                h_flex()
+                design::action_row(cx)
                     .id(("message-actions", index))
                     .child(crate::voice_view::read_button(shell, &msg.id, index, cx))
                     .children(crate::voice_view::message_transport(
@@ -2053,9 +2015,6 @@ fn render_assistant_segment(
                         cx,
                     ))
                     .w_full()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(t.space.compact)
                     .opacity(t.chat.action_idle_opacity)
                     .hover(|style| style.opacity(1.))
                     .children(answering.then(|| {
@@ -2119,9 +2078,11 @@ fn render_assistant_segment(
                             .flatten(),
                     )
                     .children(
+                        // The model is named over the reply; which connection
+                        // and why it was chosen stay in sight here.
                         msg.model
                             .as_ref()
-                            .map(|model| render_model_pill(model, index, cx)),
+                            .and_then(|model| render_route_pill(model, index, cx)),
                     )
                     .children((answering && !by_a_workflow).then(|| {
                         design::button(("record-decision", index), "Record a decision", cx)
@@ -2149,23 +2110,6 @@ fn render_assistant_segment(
             );
         }
     }
-    let gutter = if goes_on {
-        div().w(t.chat.avatar).flex_shrink_0().into_any_element()
-    } else if first && by_a_workflow {
-        crate::workflow_panel::look::speaker(cx)
-            .mt(t.space.compact)
-            .into_any_element()
-    } else if first && let Some(speaker) = &msg.speaker {
-        div()
-            .mt(t.space.compact)
-            .child(member_avatar(&speaker.icon, t.chat.avatar, cx))
-            .into_any_element()
-    } else if first {
-        assistant_avatar(streaming, cx).into_any_element()
-    } else {
-        // Continuation rows keep the text aligned under the first row's text.
-        div().w(t.chat.avatar).flex_shrink_0().into_any_element()
-    };
     let content = if first && part.is_none() && !msg.widgets.is_empty() {
         content
             .id(("assistant-answer", index))
@@ -2176,13 +2120,82 @@ fn render_assistant_segment(
     } else {
         content.into_any_element()
     };
-    h_flex()
-        .id(("assistant-msg", index * 100_000 + segment))
-        .w_full()
-        .items_start()
-        .gap(t.chat.row_gap)
-        .child(gutter)
-        .child(content)
+    // The first part of what someone says has their mark and the line that
+    // names them; what follows stands at the edge their words start at.
+    let row = if first && !goes_on {
+        let mark = if by_a_workflow {
+            crate::workflow_panel::look::speaker(cx).into_any_element()
+        } else if let Some(speaker) = &msg.speaker {
+            design::emoji_mark(
+                ("reply-mark", index),
+                speaker.icon.clone(),
+                design::AvatarSize::Reply,
+                speaker.name.clone(),
+                cx,
+            )
+            .into_any_element()
+        } else {
+            sovra_mark(streaming, cx).into_any_element()
+        };
+        design::reply_row(
+            mark,
+            reply_caption(state, msg, index, by_a_workflow, cx),
+            content,
+            cx,
+        )
+    } else {
+        design::reply_row_continued(content, cx)
+    };
+    // The list owns the room between rows, so that a paragraph that goes on
+    // in the next row follows without a gap.
+    row.my_0().id(("assistant-msg", index * 100_000 + segment))
+}
+
+/// The line over a reply: who wrote it in semibold, then the project the chat
+/// is in and the time, each only where the chat has one. Sovra's own line
+/// names the model that wrote the reply once that is known.
+fn reply_caption(
+    state: &WorkspaceState,
+    msg: &ChatMessage,
+    index: usize,
+    by_a_workflow: bool,
+    cx: &Context<Shell>,
+) -> gpui_kit::AnyElement {
+    let rest = state
+        .chat_project()
+        .map(|project| project.name.clone())
+        .into_iter()
+        .chain(time_of(state, msg))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    if let Some(speaker) = &msg.speaker {
+        let who = if by_a_workflow {
+            crate::workflow_shortcuts::called(state, speaker)
+        } else {
+            signature(speaker)
+        };
+        return design::caption(("team-speaker", index), who, rest, cx).into_any_element();
+    }
+    let said = design::caption_words(
+        &msg.model.as_ref().map_or_else(
+            || "Sovra".to_owned(),
+            |model| format!("Sovra · {}", model_name(model)),
+        ),
+        &rest,
+    );
+    design::caption_line(cx)
+        .id(("reply-caption", index))
+        .test_support()
+        .role(Role::Note)
+        .aria_label(said)
+        .child(design::caption_lead("Sovra", cx))
+        .children(
+            msg.model
+                .as_ref()
+                .map(|model| render_model_name(model, index, cx)),
+        )
+        .children((!rest.is_empty()).then(|| design::caption_rest(format!("· {rest}"))))
+        .into_any_element()
 }
 
 /// Which workflow says a line. What the person answered it, they say themselves.
@@ -2236,25 +2249,25 @@ fn signature(speaker: &sovra_core::Speaker) -> String {
     }
 }
 
-fn render_model_pill(
+/// What a model is called: its name, or its id where it has none.
+fn model_name(model: &ResponseModel) -> &str {
+    if model.name.is_empty() {
+        &model.model_id
+    } else {
+        &model.name
+    }
+}
+
+/// The model's part of the line over a reply. Its whole story (the id, the
+/// connection, why it was chosen) is what it says to a screen reader and a
+/// phone, and what shows when the pointer rests on it.
+fn render_model_name(
     model: &ResponseModel,
     index: usize,
     cx: &Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let name = if model.name.is_empty() {
-        &model.model_id
-    } else {
-        &model.name
-    };
-    let mut label = if model.provider.is_empty() {
-        name.clone()
-    } else {
-        format!("{name} · {}", model.provider)
-    };
-    if let Some(route) = &model.route {
-        label = format!("{label} · {route}");
-    }
+    let name = model_name(model);
     let details = format!(
         "Response model: {name}\nModel ID: {}{}{}",
         model.model_id,
@@ -2268,26 +2281,54 @@ fn render_model_pill(
             .as_ref()
             .map_or_else(String::new, |route| format!("\nChosen for: {route}"))
     );
-    h_flex()
+    div()
         .id(("response-model", index))
         .aria_label(details.clone())
         .test_support()
-        .max_w_full()
         .min_w_0()
-        .gap(t.space.compact)
-        .px(t.space.small)
-        .py(t.space.compact)
-        .sovra_surface(Surface::Subtle, cx)
-        .rounded(t.radius.pill)
-        .sovra_text(TextRole::Caption, cx)
+        .truncate()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t.text_secondary)
         .tooltip(move |window, cx| Tooltip::new(details.clone()).build(window, cx))
-        .child(
-            Icon::new(IconName::Cpu)
-                .xsmall()
-                .flex_shrink_0()
-                .text_color(cx.theme().link),
-        )
-        .child(div().min_w_0().truncate().child(label))
+        .child(format!("· {name}"))
+}
+
+/// The connection a reply came through and why its model was chosen, in the
+/// row under the reply. A reply that has neither shows nothing here.
+fn render_route_pill(
+    model: &ResponseModel,
+    index: usize,
+    cx: &Context<Shell>,
+) -> Option<impl IntoElement + use<>> {
+    let t = design::tokens(cx);
+    let label = match (model.provider.is_empty(), &model.route) {
+        (true, None) => return None,
+        (true, Some(route)) => route.clone(),
+        (false, None) => model.provider.clone(),
+        (false, Some(route)) => format!("{} · {route}", model.provider),
+    };
+    Some(
+        h_flex()
+            .id(("response-route", index))
+            .role(Role::Note)
+            .aria_label(format!("Answered through {label}"))
+            .test_support()
+            .max_w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .px(t.space.small)
+            .py(t.space.hair)
+            .sovra_surface(Surface::Subtle, cx)
+            .rounded(t.radius.pill)
+            .sovra_text(TextRole::Small, cx)
+            .child(
+                Icon::new(IconName::Cpu)
+                    .xsmall()
+                    .flex_shrink_0()
+                    .text_color(cx.theme().link),
+            )
+            .child(div().min_w_0().truncate().child(label)),
+    )
 }
 
 #[cfg(test)]
@@ -2668,6 +2709,42 @@ mod tests {
                     assert!(
                         body.left() >= bubble.left() && body.right() <= bubble.right(),
                         "{body:?} inside {bubble:?} at {width} {scale}%"
+                    );
+                    // The drawing's bubble: at the far side, no wider than 560
+                    // or than its pane, under its line and over its buttons.
+                    let widest = design::tokens(cx)
+                        .cockpit
+                        .bubble_width
+                        .to_pixels(window.rem_size());
+                    let widest = if widest > px(width) {
+                        px(width)
+                    } else {
+                        widest
+                    };
+                    assert!(
+                        bubble.size.width <= widest + px(1.),
+                        "{bubble:?} within {widest:?} at {width} {scale}%"
+                    );
+                    assert!(
+                        bubble.left() >= px(0.) && bubble.right() <= px(width) + px(1.),
+                        "{bubble:?} in the pane at {width} {scale}%"
+                    );
+                    let caption = window.find(("user-caption", 0usize));
+                    assert_eq!(caption.label(), Some("You"));
+                    let caption = caption.bounds();
+                    assert!(
+                        caption.bottom() <= bubble.top() + px(1.),
+                        "{caption:?} over {bubble:?}"
+                    );
+                    assert!(
+                        (caption.right() - bubble.right()).abs() <= px(1.),
+                        "{caption:?} ends where {bubble:?} does"
+                    );
+                    let copy = window.find(("copy-user-message", 0usize)).bounds();
+                    assert!(
+                        copy.top() >= bubble.bottom() - px(1.)
+                            && copy.right() <= px(width) + px(1.),
+                        "{copy:?} under {bubble:?}"
                     );
                 }
             })
@@ -3128,6 +3205,119 @@ mod tests {
         .unwrap();
     }
 
+    /// The drawing's frame: the message box is at most 860 wide and centred, one
+    /// glass pill that is 52 high with one line, and the chip that says who
+    /// answers stands in it while there is room and above it otherwise.
+    #[gpui_kit::test]
+    fn the_message_box_is_the_pill_of_the_drawing(cx: &mut TestAppContext) {
+        use sovra_core::models::InterfaceScale;
+
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            for (width, height, scale) in
+                [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)]
+            {
+                let (client, _commands, _events) = Client::loopback();
+                cx.update(|cx| {
+                    crate::init(client, cx);
+                    Theme::change(mode, None, cx);
+                    design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                });
+                let mut shell = None;
+                let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                    let view = cx.new(|cx| Shell::new(0, window, cx));
+                    shell = Some(view.clone());
+                    Root::new(view, window, cx)
+                });
+                let shell = shell.unwrap();
+                cx.run_until_parked();
+                cx.update_window(window.into(), |_, window, cx| {
+                    // The column is measured on the first frame, and the chip
+                    // takes its place on the next.
+                    for _ in 0..4 {
+                        window.render_frame(cx);
+                    }
+                    let at = format!("{width}x{height} at {scale}%");
+                    let t = design::tokens(cx);
+                    let rem = window.rem_size();
+                    let main = window.find("sovra-chat-main").bounds();
+                    let bar = window.find("sovra-composer-bar").bounds();
+                    let send = window.find("composer-send-btn").bounds();
+                    assert!(
+                        bar.size.width <= t.cockpit.column_width.to_pixels(rem) + px(1.),
+                        "{at}: {bar:?} is at most the frame"
+                    );
+                    assert!(
+                        bar.left() >= main.left() && bar.right() <= main.right(),
+                        "{at}: {bar:?} in {main:?}"
+                    );
+                    assert!(
+                        ((bar.left() - main.left()) - (main.right() - bar.right())).abs() <= px(2.),
+                        "{at}: {bar:?} is centred in {main:?}"
+                    );
+                    assert!(
+                        send.left() >= bar.left()
+                            && send.right() <= bar.right()
+                            && send.top() >= bar.top()
+                            && send.bottom() <= bar.bottom(),
+                        "{at}: {send:?} in {bar:?}"
+                    );
+                    let chip = window.find("chat-model-chip").bounds();
+                    let inside = chip.top() >= bar.top() && chip.bottom() <= bar.bottom();
+                    let above = chip.bottom() <= bar.top() + px(1.);
+                    assert!(
+                        chip.left() >= main.left() && chip.right() <= main.right(),
+                        "{at}: {chip:?} in {main:?}"
+                    );
+                    if width > 2000. {
+                        assert!(inside, "{at}: the chip is in the box: {chip:?} {bar:?}");
+                        assert!(
+                            chip.left() >= bar.left() && chip.right() <= send.left(),
+                            "{at}: {chip:?} before the words in {bar:?}"
+                        );
+                        let one_line = t.cockpit.box_min_height.to_pixels(rem);
+                        assert!(
+                            (bar.size.height - one_line).abs() <= px(1.),
+                            "{at}: {bar:?} is {one_line:?} high with one line"
+                        );
+                    } else if scale == 200 {
+                        assert!(above, "{at}: the chip is above the box: {chip:?} {bar:?}");
+                    } else {
+                        assert!(inside || above, "{at}: {chip:?} in or above {bar:?}");
+                    }
+
+                    // The box grows with what is written, and the arrow stays
+                    // on its last line, on screen.
+                    let before = bar.size.height;
+                    shell.update(cx, |shell, cx| {
+                        shell.fill_composer_draft("one\ntwo\nthree\nfour\nfive", window, cx);
+                    });
+                    for _ in 0..4 {
+                        window.render_frame(cx);
+                    }
+                    let bar = window.find("sovra-composer-bar").bounds();
+                    let send = window.find("composer-send-btn").bounds();
+                    assert!(
+                        bar.size.height > before,
+                        "{at}: {bar:?} grew from {before:?}"
+                    );
+                    assert!(
+                        send.bottom() <= bar.bottom()
+                            && bar.bottom() - send.bottom() <= t.space.medium.to_pixels(rem),
+                        "{at}: {send:?} on the last line of {bar:?}"
+                    );
+                    assert!(
+                        send.top() >= px(0.)
+                            && send.bottom() <= px(height)
+                            && send.right() <= px(width),
+                        "{at}: {send:?} on screen"
+                    );
+                    window.remove_window();
+                })
+                .unwrap();
+            }
+        }
+    }
+
     #[gpui_kit::test]
     fn response_model_pill_fits_both_themes_and_preserves_copy(cx: &mut TestAppContext) {
         let (client, _commands, events) = Client::loopback();
@@ -3180,6 +3370,29 @@ mod tests {
                 let chat = window.find("chat-scroll-area").bounds();
                 assert!(bounds.left() >= chat.left());
                 assert!(bounds.right() <= chat.right());
+                // The model is named in the line over the reply, which stays
+                // on one line inside the chat; the mark stands beside the words.
+                let caption = window.find(("reply-caption", 1usize));
+                assert!(caption.label().unwrap().starts_with("Sovra · "));
+                let caption = caption.bounds();
+                assert!(
+                    bounds.left() >= caption.left() && bounds.right() <= caption.right() + px(1.),
+                    "{bounds:?} in {caption:?}"
+                );
+                assert!(caption.right() <= chat.right(), "{caption:?} in {chat:?}");
+                let answer = window.find(("assistant-answer", 1usize)).bounds();
+                assert!(
+                    caption.bottom() <= answer.top() + px(1.),
+                    "{caption:?} over {answer:?}"
+                );
+                let mark = window.find("assistant-avatar").bounds();
+                assert!(
+                    mark.right() <= answer.left() && mark.top() >= caption.top(),
+                    "{mark:?} beside {answer:?}, under the line of {caption:?}"
+                );
+                // The connection stays in sight under the reply.
+                let route = window.find(("response-route", 1usize));
+                assert!(route.label().unwrap().contains(&model.provider));
                 window.click(("copy-message", 1usize), cx);
                 assert_eq!(
                     cx.read_from_clipboard().unwrap().text().unwrap(),

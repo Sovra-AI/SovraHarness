@@ -137,8 +137,20 @@ Chat uses plain assistant prose, a compact user bubble, and aligned transcript
 and composer widths. Every conversation is drawn from the shared [Chat pieces](#chat-pieces):
 its rows, bubbles, cards and message box share the 860 frame (`design::chat_frame`), and
 the paragraphs of a reply are capped at `chat.column_width` (46rem) inside it. Enter submits
-and Shift+Enter inserts a newline. Each assistant
-message retains a `TextViewState`: incremental Markdown parsing preserves text
+and Shift+Enter inserts a newline.
+
+In the main chat (`chat_view.rs`) a reply is a `reply_row`: the round 28 mark (the Sovra
+logo, a helper's emoji, or a workflow's tile), then one line that names who wrote it and,
+for Sovra, the model (`response-model`, whose tooltip and spoken label give the model id,
+the connection and why it was chosen), then the project the chat is in and the time. A
+time shows only for a message that recorded one and once the person's clock is known. The
+words are 15 / 1.6. The connection and the reason a model was chosen also stay in sight
+as a small pill in the row of buttons under the reply (`response-route`). The person's own
+message is an `own_bubble` with no picture beside it: "You", or "You to" and the helper or
+team, over the bubble, and share, read aloud and copy in a row under it. Two messages are
+15 apart.
+
+Each assistant message retains a `TextViewState`: incremental Markdown parsing preserves text
 selection and supports incomplete formatting while streaming. Code and tables
 scroll horizontally within the reading column; copy controls use native buttons.
 Sovra does not call `TextView::stream_fade`, so new words are not faded in.
@@ -231,10 +243,15 @@ claims that a design system prescribes this exact palette or layout.
   rows have consistent icon/text alignment and comfortable targets. At narrow
   widths, the existing icon rail preserves content space.
 - **Conversation:** reading comes first. Neutral user bubbles replace repeated
-  gradients; the brand remains in the avatar. The composer is a 26px rounded piece of
-  glass, and the conversation fades out above it.
-- **Chat composer:** a compact **+** menu holds attachments, helpers and thinking
-  choices. The microphone stays visible as an icon; Voice controls appear in a
+  gradients; the brand remains in the round mark beside Sovra's replies. The composer is
+  a 26px rounded piece of glass, and the conversation fades out above it.
+- **Chat composer:** one glass pill (`design::message_pill_growing`), 52 high with one
+  line, that grows with what is written while its buttons stay on the last line. A compact
+  **+** menu at its far left holds attachments, helpers and thinking choices; beside it
+  the chip (`chat-model-chip`) names the AI that answers, or says "To" and the helper or
+  team in their chat, and opens the list of models. The chip stands above the pill where
+  the column is narrower than one bubble (560), at a large text size, or in a short window.
+  The lines above the pill are 12.5 and the tip under it 11.5. The microphone stays visible as an icon; Voice controls appear in a
   bounded native popover. Popovers scroll at small sizes and restore focus when
   dismissed. Installation names each real stage while unpacking continues.
 - **Welcome:** Sovra speaks first. The bird says one thing it can really do in a
@@ -588,6 +605,29 @@ let yours = design::own_bubble(("bubble", key), words)
 design::chat_gutters(cx).child(design::chat_frame(cx).child(reply).child(yours))
 ```
 
+The smaller boxes are the same pieces inside the column their page already has (Groups
+768, the People pane, a Training card), so they add no frame or gutters of their own:
+
+- **People** (`knowledge_view/people.rs`): `message_pill_growing` with a `message_chip`
+  ("To" and the name, with the number when there are several; a `Problem` chip while
+  WhatsApp is not connected), the text area, and `send_button_pressable`, because a press
+  on an empty box says "Write a message first." The press prepares a review and sends
+  nothing, so the arrow keeps its name and a tooltip that says so. What was done is an
+  `event_row` with the tick and **Undo**; words kept from a joined card are a waiting
+  `own_bubble`.
+- **Group note** (`groups_view/feed.rs`): `message_pill` whose chip is a
+  `message_chip_button` for the audience, which opens a `menu_panel` under the box, then
+  the field, a round paperclip and `send_button`. It stays at the top of the feed.
+- **Ask group** (`groups_view/ai_settings.rs`): `message_pill` with a "To" chip; the
+  question is an `own_bubble` and each answer a `reply_row` with Sovra's mark and a
+  caption of who, which computer and when it was saved. Answers and the log of what was
+  asked of this computer always wrap in full.
+- **Training talk** (`training_view/tune.rs`): `own_bubble` and `reply_row` (the compact
+  row in a narrow card) for the turns and the comparison, and `message_pill` with a "To"
+  chip, whose arrow becomes a round Stop while a reply is written.
+
+In each of them the chip stands above the pill when its pane is `WidthClass::Compact`.
+
 The cards and answer boxes that stand in a conversation are drawn from the same pieces:
 
 - **A workflow's question** (`workflow_panel/questions.rs`): in a chat it is a `reply_row`
@@ -619,6 +659,26 @@ The cards and answer boxes that stand in a conversation are drawn from the same 
 - **The menu under `/` and `@`** (`skill_menu.rs`, `workflow_shortcuts::menu_line`): a
   `menu_panel` of `menu_panel_row`s, with `/name` in the muted colour at the end of the row.
 - **Shared with a group** (`chat_share.rs`): an `event_row` with the tick.
+- **The Sessions panes** (`code_view/panes.rs`, through the thin wrappers in
+  `code_view/talk_rows.rs`): a reply is a `reply_row` with the program's 28 `avatar` in
+  a single pane and in the open pane of a folded page, and a `reply_row_compact` with the
+  20 one in the caption's line where panes stand side by side, so a 400-wide pane loses
+  no width to a hanging mark; the mark and caption ("#1 Claude · Sonnet · title") are on
+  the first of a run of replies. The person's own words are an `own_bubble` at 85% of the
+  pane at most; queued messages are `waiting` bubbles at the end. Steps that are over are
+  folded by `sovra_core::code::cockpit::talk::fold` into a `steps_header` on a `rail`
+  that opens in place (a run with a failed step keeps a `RoundMark::Problem`); a running
+  or waiting step is a `step_row` of its own. Notes are `event_row`s with the quiet dot,
+  or the problem mark. A single pane is `cockpit.column_width` wide with prose in
+  `chat_prose`; the multi-column grid keeps `layout.content_min_width`. The folded row
+  is a `compact_row`; the pane's box, the new-session box, the private session's box
+  and the box of **Message several sessions** are `message_pill_growing` with a
+  `message_chip` and (but for the last, whose **Send** ends its form) the round
+  `send_button`, wrapping the words under the chip where there is no room beside it.
+- **A private session** (`code_view/session_list/detail.rs`): "You" is an `own_bubble`,
+  "Activity" a `step_row` on the rail, anything else a `reply_row` under the program's
+  mark (`sovra_core::code::cockpit::bands::provider_engine` gives its letters), in the
+  860 frame with its gutters when the team list is not beside it.
 
 ## Workflow picture
 

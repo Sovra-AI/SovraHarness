@@ -2,6 +2,20 @@
   bubble, the steps rail, event lines, the card that asks and the message pill now live in
   one place (`design/chat.rs`), shared by the Cockpit and every chat, so they look the same
   everywhere. See [Chat pieces](docs/styling.md#chat-pieces).
+- **The main chat looks like the chosen drawing.** Every reply starts with a round mark and
+  one small line that says who wrote it, with which model, in which project and when; its
+  words are a little smaller and closer together. Your own message is a bubble at the right
+  with "You" over it and its share, read aloud and copy buttons under it; the picture of
+  your initials beside it is gone. The message box is one glass pill with the chip that
+  says who answers inside it at the left, and the send arrow sits on a soft round ground
+  until there is something to send. Nothing was taken away.
+- **People, groups and the taught-model talk look like the chat.** The message box on a
+  person or a WhatsApp group, the note box on **Groups → Shared**, **Ask group** and the
+  box to talk to a model you taught are each one glass pill: a chip that says who the
+  words go to, the words, and a round arrow. On Groups the chip opens the choice of
+  audience and a paperclip attaches a file. A question to the group shows as your own
+  bubble with each answer as a reply under it, and a talk with a taught model shows the
+  same way. Nothing was taken away: every button is still there, with the same name.
 - **Questions, plans and reviews in a chat look like the chat.** A workflow's question is
   a reply with a round mark and a small line that says which workflow asks; what a yes
   sets going, the plan of a workflow, the form before a new screen, the review of a
@@ -25,3 +39,14 @@
   **What Sovra checked** lost their frames and stand on the same rail; a saved artifact,
   a workflow's run and "Writing code" are one line each; the apps a message needs and a
   connection to set up are cards of the same kind.
+- **The Sessions panes look like the chat.** In **Code → Sessions → Live panes** a reply
+  stands under the program's round mark and a small line with its number, name and
+  model; what you told a session is a bubble at the right under "You to" and its name;
+  steps that are over fold into one line ("Took 11 steps · last: …") that opens in
+  place, and a message you sent while it works shows as a dashed bubble that says it
+  waits. Each pane's message box, the box of **New session**, the box of a session of
+  another app and the box of **Message several sessions** are one glass pill with a
+  mark that says who the words are for and, in the first three, a round arrow. A single
+  pane and a private session are as wide as the chat's column. Nothing was taken away:
+  every button, name and key is still there, and **Start** and **Send to 3 sessions**
+  stay where they were.

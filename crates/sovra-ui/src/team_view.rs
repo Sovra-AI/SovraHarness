@@ -14,9 +14,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    WeakEntity, Window, div,
+    AnyElement, AppContext as _, Context, Entity, FontWeight, HighlightStyle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, StyledText, TestSupportExt as _, WeakEntity,
+    Window, div,
 };
 use sovra_core::Command;
 use sovra_core::teams::{TeamCommand, TeamMember, TeamRoom, helper_templates, member_id_for};
@@ -1319,6 +1320,18 @@ pub(crate) fn composer_team_note(shell: &Shell, cx: &mut Context<Shell>) -> Opti
                 shell.refresh(cx);
             }))
     });
+    let named = crate::chat_view::recipient(&shell.state)
+        .filter(|name| !name.is_empty() && blurb.starts_with(name.as_str()))
+        .map(|name| {
+            (
+                0..name.len(),
+                HighlightStyle {
+                    color: Some(t.text_secondary),
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    ..HighlightStyle::default()
+                },
+            )
+        });
     Some(
         h_flex()
             .id("composer-team-note")
@@ -1330,13 +1343,15 @@ pub(crate) fn composer_team_note(shell: &Shell, cx: &mut Context<Shell>) -> Opti
             .items_center()
             .justify_between()
             .gap(t.space.compact)
+            // The drawing's heading row: small quiet words with the name of
+            // who answers in semibold.
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
-                    .child(blurb),
+                    .text_color(cx.theme().muted_foreground)
+                    .child(StyledText::new(blurb).with_highlights(named)),
             )
             .children(ask_everyone)
             .child(
