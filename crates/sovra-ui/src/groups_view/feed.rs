@@ -1147,6 +1147,7 @@ impl ModelsView {
         let by = artifact.shared_by.clone();
         let text = artifact.content.to_string();
         let version = id.to_hex();
+        let from = (self.groups.group.as_ref()).map(|group| (group.group, artifact.space));
         v_flex()
             .id(("groups-snapshot-project", index))
             .test_support()
@@ -1174,8 +1175,9 @@ impl ModelsView {
                     cx,
                 )
                 .small()
-                .disabled(joined)
+                .disabled(joined || from.is_none())
                 .on_click(cx.listener(move |view, _, _, cx| {
+                    let Some(from) = from else { return };
                     if view.groups_form.imported_ops.contains(&id) {
                         return;
                     }
@@ -1183,6 +1185,7 @@ impl ModelsView {
                         id: local_id.clone(),
                         name: name.clone(),
                         by: by.clone(),
+                        from,
                         shared: version.clone(),
                         text: text.clone(),
                     });

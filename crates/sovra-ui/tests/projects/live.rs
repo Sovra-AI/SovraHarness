@@ -2,7 +2,9 @@
 //! did not.
 use gpui_kit::test::TestWindowExt as _;
 use sovra_core::group::{GroupId, PersonId, ShareRequestId, Space};
-use sovra_core::projects::{BoardAction, BoardColumn, LiveChoice, MeetingDraft, SharedPlace};
+use sovra_core::projects::{
+    BoardAction, BoardColumn, FromOthers, LiveChoice, LiveItem, MeetingDraft, SharedPlace,
+};
 
 use super::*;
 use crate::groups::membership;
@@ -36,6 +38,28 @@ fn garden() -> Project {
         .expect("meeting")
 }
 
+const WORK: GroupId = GroupId([7; 32]);
+
+/// Shared live with everyone in Family.
+fn familys_garden() -> Project {
+    let mut project = garden();
+    project.for_group = Some(family().group);
+    let place = SharedPlace::new(family().group, Space::Group, "garden");
+    project.shared_places.push(place);
+    project
+}
+
+fn work_projects() -> ProjectGroup {
+    let mut work = family();
+    work.group = WORK;
+    work.name = "Work".into();
+    ProjectGroup {
+        me: MUM,
+        audience: ProjectAudience::of(&work, &MUM).expect("Mum belongs to Work"),
+        projects: Vec::new(),
+    }
+}
+
 fn groups(page: &Page, cx: &mut TestAppContext) {
     let dad = vec![(DAD_PERSON, "Dad".to_owned())];
     let mut family = membership("Family", 0, 2, true);
@@ -48,6 +72,12 @@ fn groups(page: &Page, cx: &mut TestAppContext) {
         cx,
         GroupEvent::ProjectGroups(vec![family_projects(Vec::new())]),
     );
+}
+
+fn with_work(page: &Page, cx: &mut TestAppContext) {
+    groups(page, cx);
+    let both = vec![family_projects(Vec::new()), work_projects()];
+    group_tells(page, cx, GroupEvent::ProjectGroups(both));
 }
 
 fn open_sheet(page: &Page, cx: &mut TestAppContext) {
@@ -182,6 +212,139 @@ fn a_project_that_is_shared_already_sends_only_what_is_ticked_now(cx: &mut TestA
     assert_ne!(disabled(&page, cx), Some(true));
 }
 
+/// Regression: a project for Family could be shared with Work, and was refused only once
+/// everything was filled in.
+#[gpui_kit::test]
+fn another_group_is_refused_when_it_is_chosen_and_gets_a_copy_instead(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 900., vec![familys_garden()]);
+    with_work(&page, cx);
+    open_sheet(&page, cx);
+    // It opens on the group it is for.
+    assert!(page.shows(cx, "share-sheet-live-summary"));
+    assert!(!page.shows(cx, "share-sheet-not-for-group"));
+    assert!(
+        !page.shows(cx, "share-sheet-live-one-group"),
+        "that is settled"
+    );
+
+    page.click(cx, ("share-sheet-group", 1usize));
+    let why = label(&page, cx, "share-sheet-not-for-group");
+    assert!(
+        why.starts_with("This project is for Family. A project is for one group at most."),
+        "{why}"
+    );
+    assert!(why.contains("send Work a one-time copy"), "{why}");
+    for gone in [
+        "share-sheet-submit",
+        "share-sheet-everyone",
+        "share-sheet-live-summary",
+        "share-sheet-project-live",
+    ] {
+        assert!(!page.shows(cx, gone), "{gone} would lead nowhere");
+    }
+
+    page.click(cx, "share-sheet-copy-instead");
+    settle(cx);
+    assert!(!page.shows(cx, "group-share-sheet"));
+    assert!(page.shows(cx, "project-share-audience"));
+    assert!(page.shows(cx, "project-share-other-group"));
+    assert_eq!(shared(&page), [], "nothing goes before it was read");
+    page.click(cx, "project-share-prepare");
+    assert!(matches!(
+        page.asked().as_slice(),
+        [ProjectCommand::PrepareShare { id, .. }] if id == "garden"
+    ));
+    // Back on the group it is for, all is as before.
+    open_sheet(&page, cx);
+    assert!(page.shows(cx, "share-sheet-submit"));
+}
+
+#[gpui_kit::test]
+fn the_first_share_says_that_the_project_is_for_that_group_from_then_on(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 900., vec![garden()]);
+    with_work(&page, cx);
+    open_sheet(&page, cx);
+    for (index, name) in [(1usize, "Work"), (0, "Family")] {
+        page.click(cx, ("share-sheet-group", index));
+        let said = label(&page, cx, "share-sheet-live-one-group");
+        assert!(said.contains(&format!("is for {name} only")), "{said}");
+        assert!(said.contains("one-time copy"), "{said}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_copy_from_nobody_knows_where_is_refused_for_every_group(cx: &mut TestAppContext) {
+    let mut project = garden();
+    project.joined = Some(JoinedProject {
+        shared: OpHash([9; 32]).to_hex(),
+        by: "Dad".into(),
+        note: "/gone/dad.md".into(),
+        written: String::new(),
+    });
+    let page = open(cx, 1280., 900., vec![project]);
+    with_work(&page, cx);
+    open_sheet(&page, cx);
+    for index in [0usize, 1] {
+        page.click(cx, ("share-sheet-group", index));
+        let why = label(&page, cx, "share-sheet-not-for-group");
+        assert!(why.starts_with("Sovra can't tell which group"), "{why}");
+        assert!(page.shows(cx, "share-sheet-copy-instead"));
+    }
+}
+
+/// Saved by a version that let one project be in two groups.
+#[gpui_kit::test]
+fn a_project_in_two_groups_says_that_nothing_is_sent(cx: &mut TestAppContext) {
+    let mut project = familys_garden();
+    let place = SharedPlace::new(WORK, Space::Group, "garden");
+    project.shared_places.push(place.clone());
+    let page = open(cx, 1280., 900., vec![project]);
+    with_work(&page, cx);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    for (index, name) in [(0usize, "Family"), (1, "Work")] {
+        let said = label(&page, cx, ("project-live-text", index));
+        assert!(
+            said.starts_with(&format!("Not shared with {name} any more.")),
+            "{said}"
+        );
+        assert!(said.contains("one group at most"), "{said}");
+        // Trying again would not help, and ending it does.
+        assert!(!page.shows(cx, ("project-live-retry", index)));
+        assert!(page.shows(cx, ("project-live-stop", index)));
+    }
+}
+
+#[gpui_kit::test]
+fn what_others_wrote_for_other_people_is_said_to_stay_here(cx: &mut TestAppContext) {
+    let mut project = familys_garden();
+    let anna = Space::pair(PersonId([10; 32]), PersonId([30; 32]));
+    project.about = "Anna's rules".into();
+    project.from_others.push(FromOthers {
+        space: anna,
+        items: [LiveItem::About, LiveItem::TaskTitle(1)].into(),
+    });
+    let page = open(cx, 1280., 900., vec![project.clone()]);
+    groups(&page, cx);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    let said = label(&page, cx, ("project-live-text", 0usize));
+    assert!(
+        said.ends_with("What others wrote for other people is not."),
+        "{said}"
+    );
+
+    // Shared with Dad for the first time: the list has nothing of Anna's.
+    open_sheet(&page, cx);
+    page.click(cx, ("share-sheet-person", 0usize));
+    let said = label(&page, cx, "share-sheet-live-held-back");
+    assert!(said.starts_with("2 things stay here"), "{said}");
+    assert_eq!(
+        label(&page, cx, "share-sheet-live-summary"),
+        "Will send: the name."
+    );
+}
+
 /// Regression: with another group on screen, "Just Dad" went to everyone in the group.
 #[gpui_kit::test]
 fn just_one_person_is_never_everyone(cx: &mut TestAppContext) {
@@ -213,9 +376,34 @@ fn nothing_goes_when_it_is_not_clear_who_one_person_is(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn the_sheet_fits_the_smallest_window_and_large_text(cx: &mut TestAppContext) {
+    let parts = [
+        "share-sheet-live-summary",
+        "share-sheet-live-one-group",
+        "share-sheet-live-meetings",
+        "share-sheet-live-archived",
+        "share-sheet-live-not-sent",
+        "share-sheet-live-more",
+        "share-sheet-submit",
+    ];
+    the_sheet_fits(cx, &garden(), 0, &parts);
+}
+
+#[gpui_kit::test]
+fn a_refused_group_fits_the_smallest_window_and_large_text(cx: &mut TestAppContext) {
+    let parts = ["share-sheet-not-for-group", "share-sheet-copy-instead"];
+    the_sheet_fits(cx, &familys_garden(), 1, &parts);
+}
+
+/// Opens the sheet, chooses a group and reaches each of `parts` in every kind of window.
+fn the_sheet_fits(
+    cx: &mut TestAppContext,
+    project: &Project,
+    group: usize,
+    parts: &[&'static str],
+) {
     for (width, height, scale) in [(640., 420., 100), (640., 420., 200), (2560., 1440., 100)] {
-        let page = open(cx, width, height, vec![garden()]);
-        groups(&page, cx);
+        let page = open(cx, width, height, vec![project.clone()]);
+        with_work(&page, cx);
         cx.update_window(page.window.into(), |_, window, cx| {
             page.shell
                 .update(cx, |shell, cx| shell.select_tab(NavTab::Projects, cx));
@@ -251,6 +439,9 @@ fn the_sheet_fits_the_smallest_window_and_large_text(cx: &mut TestAppContext) {
         })
         .expect("headless window");
         page.click(cx, "project-share-live");
+        if group > 0 {
+            page.click(cx, ("share-sheet-group", group));
+        }
         cx.update_window(page.window.into(), |_, window, cx| {
             window.render_frame(cx);
             let room = window.viewport_size();
@@ -266,14 +457,7 @@ fn the_sheet_fits_the_smallest_window_and_large_text(cx: &mut TestAppContext) {
                     && panel.bottom() <= room.height,
                 "{width}x{height}@{scale}: {panel:?}"
             );
-            for id in [
-                "share-sheet-live-summary",
-                "share-sheet-live-meetings",
-                "share-sheet-live-archived",
-                "share-sheet-live-not-sent",
-                "share-sheet-live-more",
-                "share-sheet-submit",
-            ] {
+            for id in parts.iter().copied() {
                 // Everything is reached by scrolling down, and nothing is cut off.
                 for _ in 0..60 {
                     let item = window.find(id).bounds();
@@ -304,7 +488,7 @@ fn the_sheet_fits_the_smallest_window_and_large_text(cx: &mut TestAppContext) {
 fn a_change_that_was_not_shared_is_said_on_the_page_until_it_is(cx: &mut TestAppContext) {
     let mut project = garden();
     let mut place = SharedPlace::new(family().group, Space::Group, "garden");
-    place.waiting.insert(sovra_core::projects::LiveItem::About);
+    place.waiting.insert(LiveItem::About);
     place.problem = Some("The disk is full.".into());
     project.shared_places.push(place.clone());
     let page = open(cx, 1280., 900., vec![project.clone()]);
@@ -365,7 +549,7 @@ fn an_older_copy_without_a_group_says_that_nothing_was_sent(cx: &mut TestAppCont
         !page.shows(cx, text),
         "nothing was changed, so nothing waits"
     );
-    (project.unplaced).insert(sovra_core::projects::LiveItem::About);
+    (project.unplaced).insert(LiveItem::About);
     project.revision += 1;
     page.tell(cx, ProjectEvent::Changed(Box::new(project)));
     assert!(label(&page, cx, text).contains("nothing was sent"));

@@ -8,6 +8,7 @@ const FAMILY: GroupId = GroupId([3; 32]);
 const WORK: GroupId = GroupId([7; 32]);
 const ME: PersonId = PersonId([1; 32]);
 const ANNA: PersonId = PersonId([2; 32]);
+const BOB: PersonId = PersonId([4; 32]);
 
 fn there(uid: &str, space: Space) -> LiveProjectState {
     serde_json::from_value(json!({
@@ -97,14 +98,20 @@ impl Garden {
             .expect("meeting");
     }
 
-    /// Shares it, and says what went.
+    /// Shares it with everyone in the group, and says what went.
     fn share(&mut self, group: GroupId, choice: LiveChoice) -> Vec<ProjectSyncBody> {
+        self.share_with(group, Space::Group, choice)
+    }
+
+    fn share_with(
+        &mut self,
+        group: GroupId,
+        space: Space,
+        choice: LiveChoice,
+    ) -> Vec<ProjectSyncBody> {
         let project = self.project();
-        let before = project.place_in(&group, &Space::Group);
-        let mut place = before.map_or_else(
-            || project.new_place(group, Space::Group, "abc"),
-            Clone::clone,
-        );
+        let before = project.place_in(&group, &space);
+        let mut place = before.map_or_else(|| project.new_place(group, space, "abc"), Clone::clone);
         place.choice = choice;
         let items = newly_shared(&project, before, choice, None);
         let sent = changes(&project, &place, &items, None);
@@ -120,10 +127,56 @@ impl Garden {
         held: &LiveProjectState,
         change: impl FnOnce(&mut Self),
     ) -> Vec<ProjectSyncBody> {
+        self.edit(change);
+        self.waiting(group, held)
+    }
+
+    /// Changes it the way the person does.
+    fn edit(&mut self, change: impl FnOnce(&mut Self)) {
         let before = self.project();
         change(self);
         self.book.mark_unshared(&before);
-        self.waiting(group, held)
+    }
+
+    /// The people of `space` changed it, and it was brought here.
+    fn brought(&mut self, space: Space, change: impl FnOnce(&mut Self)) {
+        let before = self.project();
+        change(self);
+        let now = self.tick();
+        (self.book)
+            .came_from("garden", Some(&before), space, now)
+            .expect("brought");
+    }
+
+    /// What would go to the people of `space` now, and goes into `held`.
+    fn goes_to(&self, space: Space, held: &mut LiveProjectState) -> Vec<ProjectSyncBody> {
+        let project = self.project();
+        let place = project.place_in(&FAMILY, &space).expect("a place");
+        let sent = changes(&project, place, &place.waiting, Some(held));
+        *held = taken(held.clone(), &sent);
+        sent
+    }
+
+    fn about(&mut self, words: &str) {
+        let now = self.tick();
+        (self.book.set_about("garden", words, now)).expect("about");
+    }
+
+    fn rename(&mut self, name: &str) {
+        let now = self.tick();
+        self.book.rename("garden", name, now).expect("renamed");
+    }
+
+    /// Shared with Anna and, separately, with Bob. What each of them has.
+    fn with_anna_and_bob() -> (Self, LiveProjectState, LiveProjectState) {
+        let mut garden = Self::new();
+        let mut both = [with(ANNA), with(BOB)].into_iter().map(|space| {
+            let sent = garden.share_with(FAMILY, space, LiveChoice::default());
+            taken(there("garden", space), &sent)
+        });
+        let (annas, bobs) = (both.next().expect("Anna"), both.next().expect("Bob"));
+        drop(both);
+        (garden, annas, bobs)
     }
 
     fn waiting(&self, group: GroupId, held: &LiveProjectState) -> Vec<ProjectSyncBody> {
@@ -131,6 +184,10 @@ impl Garden {
         let place = project.place_in(&group, &Space::Group).expect("a place");
         changes(&project, place, &place.waiting, Some(held))
     }
+}
+
+fn with(person: PersonId) -> Space {
+    Space::pair(ME, person)
 }
 
 const ALL: LiveChoice = LiveChoice {
@@ -308,41 +365,264 @@ fn archiving_a_shared_task_puts_it_away_for_everyone_and_tells_nothing_new() {
 
 #[test]
 fn a_change_waits_at_every_place_until_that_place_took_it() {
-    let mut garden = Garden::new();
-    garden.share(FAMILY, LiveChoice::default());
-    garden.share(WORK, LiveChoice::default());
-    let held = there("garden", Space::Group);
-    garden.then(FAMILY, &held, |garden| garden.add("Dig a pond"));
+    let (mut garden, mut annas, mut bobs) = Garden::with_anna_and_bob();
+    garden.edit(|garden| garden.add("Dig a pond"));
     let sent = garden.project();
-    let family = sent
-        .place_in(&FAMILY, &Space::Group)
-        .expect("family")
-        .clone();
+    let anna = (sent.place_in(&FAMILY, &with(ANNA)).expect("Anna")).clone();
     let now = garden.tick();
     (garden
         .book
-        .set_not_shared("garden", &family, "No internet.", now))
+        .set_not_shared("garden", &anna, "No internet.", now))
     .expect("told");
     let project = garden.project();
-    let place = project.place(&family).expect("family");
+    let place = project.place(&anna).expect("Anna");
     assert_eq!(place.not_shared(), Some("No internet."));
 
     // One more change while the first one is on its way goes on waiting.
-    garden.then(FAMILY, &held, |garden| garden.add("Plant a tree"));
+    garden.edit(|garden| garden.add("Plant a tree"));
     let now = garden.tick();
-    (garden.book.set_shared(&family, &sent, now)).expect("shared");
-    let waiting = LivePreview::of(&garden.waiting(FAMILY, &held)).tasks;
+    (garden.book.set_shared(&anna, &sent, now)).expect("shared");
+    let waiting = LivePreview::of(&garden.goes_to(with(ANNA), &mut annas)).tasks;
     assert_eq!(waiting, ["Plant a tree"]);
-    let waiting = LivePreview::of(&garden.waiting(WORK, &held)).tasks;
+    let waiting = LivePreview::of(&garden.goes_to(with(BOB), &mut bobs)).tasks;
     assert_eq!(waiting, ["Dig a pond", "Plant a tree"]);
     let project = garden.project();
-    assert!(
-        project
-            .place(&family)
-            .expect("family")
-            .not_shared()
-            .is_none()
+    assert!(project.place(&anna).expect("Anna").not_shared().is_none());
+}
+
+#[test]
+fn a_second_group_is_refused_whatever_became_of_the_first_one() {
+    let mut garden = Garden::new();
+    garden.share(FAMILY, LiveChoice::default());
+    let refused = |garden: &mut Garden| {
+        let project = garden.project();
+        assert!(!project.may_be_for(WORK));
+        let place = project.new_place(WORK, Space::Group, "abc");
+        let why = (garden.book.start_sharing(&project, place, Timestamp(90)))
+            .expect_err("a second group")
+            .0;
+        assert!(why.contains("one group at most"), "{why}");
+        assert_eq!(garden.project(), project, "nothing was written down");
+    };
+    refused(&mut garden);
+    (garden
+        .book
+        .forget_shared_group("garden", FAMILY, Timestamp(91)))
+    .expect("over");
+    refused(&mut garden);
+    // Family may have it again, and other people there, too.
+    garden.share(FAMILY, LiveChoice::default());
+    garden.share_with(FAMILY, with(ANNA), LiveChoice::default());
+    assert_eq!(garden.project().shared_places.len(), 2);
+}
+
+/// Regression: renaming a project sent its instructions along, and moving a task what
+/// stood in it, whoever had written that.
+#[test]
+fn what_anna_wrote_does_not_go_on_to_bob_with_another_change() {
+    let (mut garden, mut annas, mut bobs) = Garden::with_anna_and_bob();
+    garden.brought(with(ANNA), |garden| {
+        garden.about("Anna's rules");
+        garden.board(BoardAction::Edit {
+            id: 1,
+            title: "Anna's bulbs".into(),
+            details: "Anna's shop".into(),
+        });
+        garden.add("Anna's own task");
+    });
+    for space in [with(ANNA), with(BOB)] {
+        let project = garden.project();
+        let place = project.place_in(&FAMILY, &space).expect("a place");
+        assert!(
+            place.waiting.is_empty(),
+            "what arrives is not sent by itself"
+        );
+    }
+    garden.edit(|garden| {
+        garden.rename("Garden 2027");
+        for id in [1, 3] {
+            let column = BoardColumn::Done;
+            garden.board(BoardAction::Move { id, column });
+        }
+    });
+    let sent = garden.goes_to(with(BOB), &mut bobs);
+    assert!(!text(&sent).contains("Anna"), "{sent:?}");
+    assert_eq!(
+        (bobs.name.as_str(), bobs.about.as_str()),
+        ("Garden 2027", "")
     );
+    let task = bobs.cards.values().next().expect("his task");
+    assert_eq!(bobs.cards.len(), 1, "he never had hers");
+    assert_eq!(
+        (task.title.as_str(), task.details.as_str(), task.column),
+        ("Buy bulbs", "", BoardColumn::Done)
+    );
+    // Anna gets the new name and the moves, and keeps her words.
+    garden.goes_to(with(ANNA), &mut annas);
+    assert_eq!(annas.name, "Garden 2027");
+    assert_eq!(annas.cards.len(), 2);
+
+    // What the person changes is theirs, and goes to both. Nothing else does.
+    garden.edit(|garden| {
+        garden.board(BoardAction::Edit {
+            id: 3,
+            title: "My words for it".into(),
+            details: String::new(),
+        });
+    });
+    for (space, held) in [(with(BOB), &mut bobs), (with(ANNA), &mut annas)] {
+        garden.goes_to(space, held);
+        assert!(
+            held.cards
+                .values()
+                .any(|card| card.title == "My words for it")
+        );
+    }
+    garden.edit(|garden| garden.about("My rules"));
+    garden.goes_to(with(BOB), &mut bobs);
+    assert_eq!(bobs.about, "My rules");
+    assert!(!serde_json::to_string(&bobs).expect("json").contains("Anna"));
+}
+
+#[test]
+fn the_name_goes_without_the_instructions_and_the_other_way_round() {
+    let (mut garden, _, mut bobs) = Garden::with_anna_and_bob();
+    garden.brought(with(ANNA), |garden| garden.rename("Anna's name"));
+    garden.edit(|garden| garden.about("My rules"));
+    garden.goes_to(with(BOB), &mut bobs);
+    assert_eq!(
+        (bobs.name.as_str(), bobs.about.as_str()),
+        ("Garden", "My rules")
+    );
+}
+
+/// Each text on its own, wherever the task went meanwhile and whoever still has it.
+#[test]
+fn whose_words_they_are_is_known_wherever_they_go() {
+    let (mut garden, _, mut bobs) = Garden::with_anna_and_bob();
+    garden.brought(with(ANNA), |garden| garden.add("Anna's own task"));
+    // To another board and back again, and the title stays hers when the details change.
+    garden.edit(|garden| {
+        let now = garden.tick();
+        (garden.book)
+            .create_board("garden", "later", "Later", 0, now)
+            .expect("board");
+        let first = garden.project().board.id;
+        for (from, to) in [(first.as_str(), "later"), ("later", first.as_str())] {
+            let now = garden.tick();
+            let project = garden.project();
+            let revision = (project.find_card(3)).expect("the task").0.revision;
+            let column = BoardColumn::InProgress;
+            (garden.book)
+                .move_card_to_board("garden", from, revision, 3, to, column, now)
+                .expect("moved");
+        }
+        garden.board(BoardAction::Edit {
+            id: 3,
+            title: "Anna's own task".into(),
+            details: "My details".into(),
+        });
+    });
+    assert!(!text(&garden.goes_to(with(BOB), &mut bobs)).contains("Anna"));
+    assert_eq!(
+        held_back(
+            &garden.project(),
+            &garden.project().shared_places[1],
+            Some(&bobs)
+        ),
+        1
+    );
+
+    // Nor once Anna's copy is over, and the project is shared with Bob anew.
+    for index in [0, 0] {
+        let place = garden.project().shared_places[index].clone();
+        let now = garden.tick();
+        (garden.book)
+            .forget_shared_place("garden", Some(&place), now)
+            .expect("over");
+    }
+    let sent = garden.share_with(FAMILY, with(BOB), ALL);
+    assert!(!text(&sent).contains("Anna"), "{sent:?}");
+    assert!(text(&sent).contains("Buy bulbs"));
+    let sent = garden.share_with(FAMILY, with(ANNA), ALL);
+    assert!(text(&sent).contains("Anna's own task"), "she may have hers");
+}
+
+#[test]
+fn tasks_made_out_of_annas_meeting_are_annas() {
+    let (mut garden, _, mut bobs) = Garden::with_anna_and_bob();
+    garden.share_with(FAMILY, with(BOB), ALL);
+    garden.brought(with(ANNA), |garden| {
+        garden.meeting("Anna's talk", "- [ ] Ask Anna's lawyer");
+    });
+    garden.edit(|garden| {
+        let now = garden.tick();
+        let meeting = garden.project().meeting("bank").expect("meeting").clone();
+        let draft = MeetingDraft {
+            id: meeting.id,
+            title: meeting.title,
+            notes: meeting.notes,
+            revision: meeting.revision,
+            add_actions: true,
+            board_id: None,
+        };
+        (garden.book.save_meeting("garden", draft, now)).expect("tasks");
+    });
+    let project = garden.project();
+    let made = project.board.cards.last().expect("a task");
+    assert!(made.title.contains("lawyer") && made.details.contains("Anna's talk"));
+    let sent = garden.goes_to(with(BOB), &mut bobs);
+    assert!(!text(&sent).contains("Anna"), "{sent:?}");
+    // The same in a project that is shared with nobody yet.
+    assert!(!project.may_read(&LiveItem::TaskTitle(made.id), &with(BOB)));
+    assert!(project.may_read(&LiveItem::TaskTitle(made.id), &with(ANNA)));
+}
+
+#[test]
+fn a_project_shared_by_others_first_goes_on_without_their_words() {
+    let mut garden = Garden::new();
+    garden.share_with(FAMILY, with(ANNA), LiveChoice::default());
+    garden.brought(with(ANNA), |garden| {
+        garden.rename("Anna's name");
+        garden.about("Anna's rules");
+    });
+    let sent = garden.share_with(FAMILY, with(BOB), LiveChoice::default());
+    let preview = LivePreview::of(&sent);
+    assert_eq!(preview.name.as_deref(), Some("Shared project"));
+    assert_eq!((preview.about.as_str(), preview.tasks.len()), ("", 1));
+    let project = garden.project();
+    let place = project.place_in(&FAMILY, &with(BOB)).expect("Bob");
+    assert_eq!(held_back(&project, place, None), 2);
+}
+
+/// Saved by a version that let one project be in two groups.
+#[test]
+fn a_saved_project_in_two_groups_is_for_neither() {
+    let mut garden = Garden::new();
+    garden.share(FAMILY, LiveChoice::default());
+    let mut saved = serde_json::to_value(garden.project()).expect("json");
+    let mut second = saved["shared_places"][0].clone();
+    second["group"] = json!(WORK);
+    saved["shared_places"]
+        .as_array_mut()
+        .expect("places")
+        .push(second);
+    let project: Project = serde_json::from_value(saved).expect("it still opens");
+    for group in [FAMILY, WORK] {
+        assert_eq!(
+            project.cannot_take(group),
+            Some(super::super::NotFor::TwoGroups)
+        );
+        assert!(!project.may_be_for(group));
+    }
+    assert_eq!((project.only_group(), project.its_group()), (None, None));
+
+    // Also once one of them, or both, are over. Words of both are still in it.
+    let mut book = ProjectBook::new(vec![project]);
+    for group in [WORK, FAMILY] {
+        let left = (book.forget_shared_group("garden", group, Timestamp(90))).expect("over");
+        assert!(!left.may_be_for(FAMILY) && !left.may_be_for(WORK));
+    }
 }
 
 #[test]
@@ -433,8 +713,12 @@ fn an_older_copy_finds_exactly_its_own_group() {
         assert_eq!(placed.shared_places.len(), 1);
         assert_eq!(
             placed.shared_places[0].waiting,
-            BTreeSet::from([LiveItem::Task(1)])
+            BTreeSet::from(LiveItem::whole_task(1))
         );
+        // The task was written here. The name was not, and is for nobody else.
+        assert!(placed.may_read(&LiveItem::TaskTitle(1), &with(ANNA)));
+        assert!(!placed.may_read(&LiveItem::Name, &with(ANNA)));
+        assert!(placed.may_read(&LiveItem::Name, &Space::Group));
     }
 }
 

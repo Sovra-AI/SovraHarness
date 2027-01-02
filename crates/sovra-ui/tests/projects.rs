@@ -875,6 +875,7 @@ fn a_project_from_the_group_is_added_and_kept_up_to_date(cx: &mut TestAppContext
             id,
             name,
             by,
+            from,
             shared: version,
             text,
         },
@@ -884,6 +885,7 @@ fn a_project_from_the_group_is_added_and_kept_up_to_date(cx: &mut TestAppContext
     };
     assert_eq!((name.as_str(), by.as_str()), ("Trip to Rome", "Dad"));
     assert_eq!(text, "# Trip to Rome");
+    assert_eq!(*from, (family().group, sovra_core::group::Space::Group));
 
     let mut book = ProjectBook::default();
     book.create(id, name, Timestamp(5)).unwrap();

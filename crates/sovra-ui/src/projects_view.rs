@@ -1725,13 +1725,10 @@ impl ProjectsView {
             offer.id,
         );
         shell.update(cx, |shell, cx| {
-            let Some(text) = shell
-                .groups(cx)
-                .project_groups
-                .iter()
-                .flat_map(|group| &group.projects)
-                .find(|item| item.id == shared && item.is_latest())
-                .map(|item| item.content.to_string())
+            let Some((from, text)) = (shell.groups(cx).project_groups.iter())
+                .flat_map(|group| (group.projects.iter()).map(|item| (group.audience.id, item)))
+                .find(|(_, item)| item.id == shared && item.is_latest())
+                .map(|(group, item)| ((group, item.space), item.content.to_string()))
             else {
                 return;
             };
@@ -1743,6 +1740,7 @@ impl ProjectsView {
                     id,
                     name,
                     by,
+                    from,
                     shared: shared.to_hex(),
                     text,
                 },

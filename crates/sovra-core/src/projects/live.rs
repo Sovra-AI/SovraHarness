@@ -6,6 +6,9 @@
 //! - A change goes only to a [`SharedPlace`] the project has written down. There is no
 //!   looking for "some group that has it".
 //! - Meetings and archived tasks go only where the person ticked them.
+//! - What others in the group wrote goes only to the people they wrote it for, until the
+//!   person changes that text ([`FromOthers`]). Every text counts on its own: moving
+//!   somebody's task says nothing of what stands in it.
 //! - What waits to be shared is saved with the change itself, so it is not forgotten when
 //!   sharing fails or Sovra closes.
 
@@ -14,11 +17,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::{BoardCard, JoinedProject, Project, ProjectBook, ProjectError, SharedPlace, refuse};
+use super::{JoinedProject, Project, ProjectBook, ProjectError, SharedPlace, refuse};
 use crate::Timestamp;
 use crate::group::{
     ContentHash, GroupId, LiveProjectState, MAX_LIVE_BODY_BYTES, MAX_LIVE_DETAILS_CHARS,
-    MAX_LIVE_TITLE_CHARS, MAX_PROJECT_UID_BYTES, ProjectSyncBody, Space,
+    MAX_LIVE_TITLE_CHARS, MAX_PROJECT_UID_BYTES, OpHash, ProjectSyncBody, Space,
 };
 
 /// What goes along beside the name, the instructions and the tasks. Starts with neither.
@@ -35,11 +38,53 @@ pub struct LiveChoice {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveItem {
-    /// The project's name and instructions.
+    /// The project's name.
+    Name,
+    /// Its instructions.
     About,
-    /// A task on the project's first board.
+    /// A task on the project's first board: that it is there, and where it stands. What
+    /// it says is a part of its own.
     Task(u64),
+    TaskTitle(u64),
+    TaskDetails(u64),
+    /// A meeting: that it is there.
     Meeting(String),
+    MeetingTitle(String),
+    MeetingNotes(String),
+}
+
+impl LiveItem {
+    fn whole_task(id: u64) -> [Self; 3] {
+        [Self::Task(id), Self::TaskTitle(id), Self::TaskDetails(id)]
+    }
+
+    fn whole_meeting(id: &str) -> [Self; 3] {
+        [
+            Self::Meeting(id.to_owned()),
+            Self::MeetingTitle(id.to_owned()),
+            Self::MeetingNotes(id.to_owned()),
+        ]
+    }
+
+    /// The task or meeting a part belongs to. A group has one name for all of it.
+    #[must_use]
+    pub fn whole(&self) -> Self {
+        match self {
+            Self::Name | Self::About => Self::About,
+            Self::Task(id) | Self::TaskTitle(id) | Self::TaskDetails(id) => Self::Task(*id),
+            Self::Meeting(id) | Self::MeetingTitle(id) | Self::MeetingNotes(id) => {
+                Self::Meeting(id.clone())
+            }
+        }
+    }
+}
+
+/// Texts in a project that somebody else wrote, and the people of the group they wrote
+/// them for. They go to nobody else from here. A text the person changes is theirs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FromOthers {
+    pub space: Space,
+    pub items: BTreeSet<LiveItem>,
 }
 
 /// What a group calls something that has another number or ID on this computer.
@@ -114,19 +159,26 @@ impl SharedPlace {
 
     /// What this part of the project is called there.
     pub fn name_of(&self, item: &LiveItem) -> String {
-        if let Some(name) = self.names.iter().find(|name| name.item == *item) {
+        let item = item.whole();
+        if let Some(name) = self.names.iter().find(|name| name.item == item) {
             return name.uid.clone();
         }
         let project = &self.project_uid;
-        match item {
-            LiveItem::About => project.clone(),
+        match &item {
+            LiveItem::Name | LiveItem::About => project.clone(),
             // Two computers both number their next task 4. In a project that began
             // somewhere else, the name says whose 4 it is.
-            LiveItem::Task(id) if self.computer.is_empty() => {
-                fitting(format!("{project}:card:{id}"), "card")
+            LiveItem::Task(id) | LiveItem::TaskTitle(id) | LiveItem::TaskDetails(id) => {
+                let whose = if self.computer.is_empty() {
+                    id.to_string()
+                } else {
+                    format!("{}-{id}", self.computer)
+                };
+                fitting(format!("{project}:card:{whose}"), "card")
             }
-            LiveItem::Task(id) => fitting(format!("{project}:card:{}-{id}", self.computer), "card"),
-            LiveItem::Meeting(id) => fitting(format!("{project}:meeting:{id}"), "mtg"),
+            LiveItem::Meeting(id) | LiveItem::MeetingTitle(id) | LiveItem::MeetingNotes(id) => {
+                fitting(format!("{project}:meeting:{id}"), "mtg")
+            }
         }
     }
 
@@ -155,8 +207,14 @@ impl SharedPlace {
     /// still here stays here unless meetings were ticked.
     fn takes(&self, project: &Project, item: &LiveItem) -> bool {
         match item {
-            LiveItem::About | LiveItem::Task(_) => true,
-            LiveItem::Meeting(id) => self.choice.meetings || project.meeting(id).is_none(),
+            LiveItem::Name
+            | LiveItem::About
+            | LiveItem::Task(_)
+            | LiveItem::TaskTitle(_)
+            | LiveItem::TaskDetails(_) => true,
+            LiveItem::Meeting(id) | LiveItem::MeetingTitle(id) | LiveItem::MeetingNotes(id) => {
+                self.choice.meetings || project.meeting(id).is_none()
+            }
         }
     }
 }
@@ -272,7 +330,7 @@ pub fn newly_shared(
     let had = before.map(|place| place.choice).unwrap_or_default();
     let mut items = before.map_or_else(BTreeSet::new, |place| place.waiting.clone());
     if first {
-        items.insert(LiveItem::About);
+        items.extend([LiveItem::Name, LiveItem::About]);
     }
     items.extend(
         (project.board.cards.iter())
@@ -283,20 +341,20 @@ pub fn newly_shared(
                     first
                 }
             })
-            .map(|card| LiveItem::Task(card.id)),
+            .flat_map(|card| LiveItem::whole_task(card.id)),
     );
     if choice.meetings && !had.meetings {
-        let older_here = |meeting: &super::ProjectMeeting, item: &LiveItem| {
+        let older_here = |meeting: &super::ProjectMeeting| {
             before.zip(there).is_some_and(|(place, there)| {
-                (there.meetings.get(&place.name_of(item)))
+                let uid = place.name_of(&LiveItem::Meeting(meeting.id.clone()));
+                (there.meetings.get(&uid))
                     .is_some_and(|known| known.recorded_at >= meeting.updated_at)
             })
         };
         items.extend(
             (project.meetings.iter())
-                .map(|meeting| (meeting, LiveItem::Meeting(meeting.id.clone())))
-                .filter(|(meeting, item)| !older_here(meeting, item))
-                .map(|(_, item)| item),
+                .filter(|meeting| !older_here(meeting))
+                .flat_map(|meeting| LiveItem::whole_meeting(&meeting.id)),
         );
     }
     items
@@ -304,6 +362,10 @@ pub fn newly_shared(
 
 /// Exactly what goes to `place` for `items`. `there` is what the group has now, and what
 /// it has in the same words already does not go again.
+///
+/// Every text goes on its own. One that did not change here, or that somebody else wrote
+/// for other people, goes in the words this place already has. A task or meeting it never
+/// had goes only when all of its words may.
 ///
 /// A task that was archived where archived tasks are not shared goes out once, as
 /// archived, in the words the group already has: everyone puts it away, and nobody reads
@@ -314,126 +376,265 @@ pub fn changes(
     items: &BTreeSet<LiveItem>,
     there: Option<&LiveProjectState>,
 ) -> Vec<ProjectSyncBody> {
-    items
-        .iter()
-        .filter_map(|item| change(project, place, item, there))
+    (parts(project, place, items, there))
+        .filter_map(Result::ok)
         .collect()
 }
 
-fn change(
+/// How many parts of the project the people at `place` do not get, because others wrote
+/// them for other people.
+pub fn held_back(
     project: &Project,
     place: &SharedPlace,
-    item: &LiveItem,
     there: Option<&LiveProjectState>,
-) -> Option<ProjectSyncBody> {
-    let project_uid = place.project_uid.clone();
-    let uid = place.name_of(item);
-    match item {
-        LiveItem::About => {
-            let name = one_line(&project.name, "Shared project", MAX_LIVE_TITLE_CHARS);
-            let about = first_chars(&project.about, MAX_LIVE_DETAILS_CHARS);
-            let new = there.is_none_or(|there| there.name != name || there.about != about);
-            new.then_some(ProjectSyncBody::CreateOrUpdateMeta {
-                project_uid,
-                name,
-                about,
-            })
-        }
-        LiveItem::Task(id) => {
-            let known = there.and_then(|there| there.cards.get(&uid));
-            let Some(card) = project.board.cards.iter().find(|card| card.id == *id) else {
-                // It went to another board, which is not shared.
-                return known.map(|_| ProjectSyncBody::RemoveItem {
-                    project_uid,
-                    item_uid: uid,
-                });
-            };
-            if card.archived && !place.choice.archived {
-                let known = known.filter(|known| !known.archived)?;
-                return Some(ProjectSyncBody::UpsertBoardCard {
-                    project_uid,
-                    card_uid: uid,
-                    title: known.title.clone(),
-                    details: known.details.clone(),
-                    column: known.column,
-                    archived: true,
-                });
-            }
-            let title = one_line(&card.title, "Card", MAX_LIVE_TITLE_CHARS);
-            let details = first_chars(&card.details, MAX_LIVE_DETAILS_CHARS);
-            let new = known.is_none_or(|known| {
-                known.title != title
-                    || known.details != details
-                    || known.column != card.column
-                    || known.archived != card.archived
-            });
-            new.then_some(ProjectSyncBody::UpsertBoardCard {
-                project_uid,
-                card_uid: uid,
-                title,
-                details,
-                column: card.column,
-                archived: card.archived,
-            })
-        }
-        LiveItem::Meeting(id) => {
-            let Some(meeting) = project.meeting(id) else {
-                return there
-                    .is_some_and(|there| there.meetings.contains_key(&uid))
-                    .then_some(ProjectSyncBody::RemoveItem {
-                        project_uid,
-                        item_uid: uid,
-                    });
-            };
-            let title = one_line(&meeting.title, "Meeting", MAX_LIVE_TITLE_CHARS);
-            let notes = first_bytes(&meeting.notes, MAX_LIVE_BODY_BYTES);
-            let new = there
-                .and_then(|there| there.meetings.get(&uid))
-                .is_none_or(|known| known.title != title || &*known.notes != notes);
-            (place.choice.meetings && new).then(|| ProjectSyncBody::UpsertMeeting {
-                project_uid,
-                meeting_uid: uid,
-                title,
-                notes: Arc::from(notes),
-                recorded_at: meeting.updated_at,
-            })
-        }
-    }
+) -> usize {
+    let all = newly_shared(project, None, place.choice, None);
+    let held = (parts(project, place, &all, there))
+        .filter(Result::is_err)
+        .count();
+    let words = [
+        (LiveItem::Name, &project.name),
+        (LiveItem::About, &project.about),
+    ]
+    .into_iter()
+    .filter(|(item, text)| !text.trim().is_empty() && !project.may_read(item, &place.space));
+    held + words.count()
 }
 
-/// Which parts differ between two versions of a project. A reminder is this computer's
-/// own, so changing one is not a change to share.
+/// A task or meeting that stays here, because others wrote it for other people.
+struct ForOthers;
+
+type Part = Result<ProjectSyncBody, ForOthers>;
+
+fn parts<'a>(
+    project: &'a Project,
+    place: &'a SharedPlace,
+    items: &'a BTreeSet<LiveItem>,
+    there: Option<&'a LiveProjectState>,
+) -> impl Iterator<Item = Part> + 'a {
+    let whole: BTreeSet<_> = items.iter().map(LiveItem::whole).collect();
+    whole.into_iter().filter_map(move |whole| match &whole {
+        LiveItem::Name | LiveItem::About => about_part(project, place, items, there).map(Ok),
+        LiveItem::Task(id) | LiveItem::TaskTitle(id) | LiveItem::TaskDetails(id) => {
+            task_part(project, place, *id, items, there)
+        }
+        LiveItem::Meeting(id) | LiveItem::MeetingTitle(id) | LiveItem::MeetingNotes(id) => {
+            meeting_part(project, place, id, items, there)
+        }
+    })
+}
+
+/// The name and the instructions travel together, and are still two texts: the one that
+/// did not change, or is not for these people, goes as they have it.
+fn about_part(
+    project: &Project,
+    place: &SharedPlace,
+    items: &BTreeSet<LiveItem>,
+    there: Option<&LiveProjectState>,
+) -> Option<ProjectSyncBody> {
+    const UNNAMED: &str = "Shared project";
+    let goes = |item: &LiveItem, known: bool| {
+        (items.contains(item) || !known) && project.may_read(item, &place.space)
+    };
+    let known = there.filter(|there| !there.name.is_empty());
+    let name = if goes(&LiveItem::Name, known.is_some()) {
+        one_line(&project.name, UNNAMED, MAX_LIVE_TITLE_CHARS)
+    } else {
+        known.map_or_else(|| UNNAMED.to_owned(), |known| known.name.clone())
+    };
+    let about = if goes(&LiveItem::About, known.is_some()) {
+        first_chars(&project.about, MAX_LIVE_DETAILS_CHARS)
+    } else {
+        known.map_or_else(String::new, |known| known.about.clone())
+    };
+    let new = known.is_none_or(|known| known.name != name || known.about != about);
+    new.then(|| ProjectSyncBody::CreateOrUpdateMeta {
+        project_uid: place.project_uid.clone(),
+        name,
+        about,
+    })
+}
+
+fn task_part(
+    project: &Project,
+    place: &SharedPlace,
+    id: u64,
+    items: &BTreeSet<LiveItem>,
+    there: Option<&LiveProjectState>,
+) -> Option<Part> {
+    let [whole, title, details] = LiveItem::whole_task(id);
+    let (project_uid, uid) = (place.project_uid.clone(), place.name_of(&whole));
+    let known = there.and_then(|there| there.cards.get(&uid));
+    let Some(card) = project.board.cards.iter().find(|card| card.id == id) else {
+        // It went to another board, which is not shared.
+        return known.map(|_| {
+            Ok(ProjectSyncBody::RemoveItem {
+                project_uid,
+                item_uid: uid,
+            })
+        });
+    };
+    let put_away = card.archived && !place.choice.archived;
+    let my_title = || one_line(&card.title, "Card", MAX_LIVE_TITLE_CHARS);
+    let my_details = || first_chars(&card.details, MAX_LIVE_DETAILS_CHARS);
+    let Some(known) = known else {
+        if put_away {
+            return None;
+        }
+        if !project.may_read(&title, &place.space)
+            || !(card.details.is_empty() || project.may_read(&details, &place.space))
+        {
+            return Some(Err(ForOthers));
+        }
+        return Some(Ok(ProjectSyncBody::UpsertBoardCard {
+            project_uid,
+            card_uid: uid,
+            title: my_title(),
+            details: my_details(),
+            column: card.column,
+            archived: card.archived,
+        }));
+    };
+    let goes =
+        |item: &LiveItem| !put_away && items.contains(item) && project.may_read(item, &place.space);
+    let mut next = known.clone();
+    if goes(&title) {
+        next.title = my_title();
+    }
+    if goes(&details) {
+        next.details = my_details();
+    }
+    if put_away {
+        next.archived = true;
+    } else if items.contains(&whole) {
+        next.column = card.column;
+        next.archived = card.archived;
+    }
+    (next != *known).then_some(Ok(ProjectSyncBody::UpsertBoardCard {
+        project_uid,
+        card_uid: uid,
+        title: next.title,
+        details: next.details,
+        column: next.column,
+        archived: next.archived,
+    }))
+}
+
+fn meeting_part(
+    project: &Project,
+    place: &SharedPlace,
+    id: &str,
+    items: &BTreeSet<LiveItem>,
+    there: Option<&LiveProjectState>,
+) -> Option<Part> {
+    let [whole, title, notes] = LiveItem::whole_meeting(id);
+    let (project_uid, uid) = (place.project_uid.clone(), place.name_of(&whole));
+    let known = there.and_then(|there| there.meetings.get(&uid));
+    let Some(meeting) = project.meeting(id) else {
+        return known.map(|_| {
+            Ok(ProjectSyncBody::RemoveItem {
+                project_uid,
+                item_uid: uid,
+            })
+        });
+    };
+    if !place.choice.meetings {
+        return None;
+    }
+    let goes = |item: &LiveItem| {
+        (items.contains(item) || known.is_none()) && project.may_read(item, &place.space)
+    };
+    if known.is_none() && !(goes(&title) && (meeting.notes.is_empty() || goes(&notes))) {
+        return Some(Err(ForOthers));
+    }
+    let new_title = match known {
+        Some(known) if !goes(&title) => known.title.clone(),
+        _ => one_line(&meeting.title, "Meeting", MAX_LIVE_TITLE_CHARS),
+    };
+    let new_notes = match known {
+        Some(known) if !goes(&notes) => known.notes.clone(),
+        _ => Arc::from(first_bytes(&meeting.notes, MAX_LIVE_BODY_BYTES)),
+    };
+    let new = known.is_none_or(|known| known.title != new_title || known.notes != new_notes);
+    new.then_some(Ok(ProjectSyncBody::UpsertMeeting {
+        project_uid,
+        meeting_uid: uid,
+        title: new_title,
+        notes: new_notes,
+        recorded_at: meeting.updated_at,
+    }))
+}
+
+/// Which texts differ between two versions of a project, on any of its boards. No text
+/// and an empty one are the same. Without a version before, every text is new.
+fn rewritten(before: Option<&Project>, after: &Project) -> BTreeSet<LiveItem> {
+    fn texts(project: &Project) -> BTreeMap<LiveItem, &str> {
+        let about = [
+            (LiveItem::Name, project.name.as_str()),
+            (LiveItem::About, project.about.as_str()),
+        ];
+        let tasks = project.all_cards().flat_map(|(_, card)| {
+            [
+                (LiveItem::TaskTitle(card.id), card.title.as_str()),
+                (LiveItem::TaskDetails(card.id), card.details.as_str()),
+            ]
+        });
+        let meetings = project.meetings.iter().flat_map(|meeting| {
+            [
+                (
+                    LiveItem::MeetingTitle(meeting.id.clone()),
+                    meeting.title.as_str(),
+                ),
+                (
+                    LiveItem::MeetingNotes(meeting.id.clone()),
+                    meeting.notes.as_str(),
+                ),
+            ]
+        });
+        (about.into_iter().chain(tasks).chain(meetings))
+            .filter(|(_, text)| !text.is_empty())
+            .collect()
+    }
+    let (before, after) = (before.map(texts).unwrap_or_default(), texts(after));
+    let gone = before.keys().filter(|item| !after.contains_key(item));
+    let new = (after.iter()).filter(|(item, text)| before.get(item) != Some(text));
+    gone.chain(new.map(|(item, _)| item)).cloned().collect()
+}
+
+/// Which parts there are to share after a change. A reminder is this computer's own, so
+/// changing one is not a change to share. A task that comes back to the first board, or
+/// out of the archive, brings its words along: they may have changed while it was away.
 pub fn touched(before: &Project, after: &Project) -> BTreeSet<LiveItem> {
-    type Seen<'a> = (&'a str, &'a str, super::BoardColumn, bool);
-    fn seen(card: &BoardCard) -> Seen<'_> {
-        (&card.title, &card.details, card.column, card.archived)
-    }
-    fn tasks(project: &Project) -> BTreeMap<u64, Seen<'_>> {
+    type Stands = (super::BoardColumn, bool);
+    fn tasks(project: &Project) -> BTreeMap<u64, Stands> {
         (project.board.cards.iter())
-            .map(|card| (card.id, seen(card)))
+            .map(|card| (card.id, (card.column, card.archived)))
             .collect()
     }
-    fn meetings(project: &Project) -> BTreeMap<&str, (&str, &str)> {
-        (project.meetings.iter())
-            .map(|m| (m.id.as_str(), (m.title.as_str(), m.notes.as_str())))
-            .collect()
+    let mut items = rewritten(Some(before), after);
+    let (old, new) = (tasks(before), tasks(after));
+    for id in old.keys().filter(|id| !new.contains_key(id)) {
+        items.insert(LiveItem::Task(*id));
     }
-    fn differing<'a, K: Ord + Copy, V: PartialEq>(
-        before: &'a BTreeMap<K, V>,
-        after: &'a BTreeMap<K, V>,
-    ) -> impl Iterator<Item = K> + 'a {
-        let gone = before.keys().filter(|key| !after.contains_key(key));
-        let new = (after.iter()).filter(|(key, value)| before.get(key) != Some(value));
-        gone.chain(new.map(|(key, _)| key)).copied()
+    for (id, stands) in new.iter().filter(|(id, now)| old.get(id) != Some(now)) {
+        let was_seen = old.get(id).is_some_and(|(_, archived)| !archived);
+        if was_seen || stands.1 {
+            items.insert(LiveItem::Task(*id));
+        } else {
+            items.extend(LiveItem::whole_task(*id));
+        }
     }
-    let mut items = BTreeSet::new();
-    if before.name != after.name || before.about != after.about {
-        items.insert(LiveItem::About);
+    let here = |project: &Project, id: &str| project.meeting(id).is_some();
+    for meeting in &before.meetings {
+        if !here(after, &meeting.id) {
+            items.insert(LiveItem::Meeting(meeting.id.clone()));
+        }
     }
-    items.extend(differing(&tasks(before), &tasks(after)).map(LiveItem::Task));
-    items.extend(
-        differing(&meetings(before), &meetings(after)).map(|id| LiveItem::Meeting(id.to_owned())),
-    );
+    for meeting in &after.meetings {
+        if !here(before, &meeting.id) {
+            items.insert(LiveItem::Meeting(meeting.id.clone()));
+        }
+    }
     items
 }
 
@@ -527,12 +728,76 @@ fn listed(parts: &[String]) -> Option<String> {
 }
 
 impl Project {
+    /// Whether this text may go to the people of `space` from here: the person wrote it,
+    /// or it came from these very people.
+    pub fn may_read(&self, item: &LiveItem, space: &Space) -> bool {
+        (self.from_others.iter())
+            .all(|others| others.space == *space || !others.items.contains(item))
+    }
+
+    /// Whether anything in it that others wrote may not go to the people of `space`.
+    pub fn holds_back_from(&self, space: &Space) -> bool {
+        self.from_others.iter().any(|others| others.space != *space)
+    }
+
+    /// Writes down who wrote these texts: others, for the people of `space`, or the
+    /// person at this computer.
+    fn written_by(&mut self, items: &BTreeSet<LiveItem>, others: Option<Space>) {
+        for known in &mut self.from_others {
+            known.items.retain(|item| !items.contains(item));
+        }
+        self.from_others.retain(|known| !known.items.is_empty());
+        let Some(space) = others.filter(|_| !items.is_empty()) else {
+            return;
+        };
+        match (self.from_others.iter_mut()).find(|known| known.space == space) {
+            Some(known) => known.items.extend(items.iter().cloned()),
+            None => self.from_others.push(FromOthers {
+                space,
+                items: items.clone(),
+            }),
+        }
+    }
+
+    /// Tasks Sovra just made out of a meeting's notes say what the notes say. When others
+    /// wrote those, the tasks are theirs as well.
+    fn tasks_from_others(&self, before: &Self) -> Vec<(LiveItem, Space)> {
+        let of = |item: LiveItem| {
+            (self.from_others.iter())
+                .find(|others| others.items.contains(&item))
+                .map(|others| others.space)
+        };
+        let is_new = |id: u64| !before.all_cards().any(|(_, card)| card.id == id);
+        (self.meetings.iter())
+            .flat_map(|meeting| {
+                let notes = of(LiveItem::MeetingNotes(meeting.id.clone()));
+                let title = of(LiveItem::MeetingTitle(meeting.id.clone()));
+                (meeting.actions.iter())
+                    .filter(|action| is_new(action.card_id))
+                    .flat_map(move |action| {
+                        [
+                            notes.map(|space| (LiveItem::TaskTitle(action.card_id), space)),
+                            title.map(|space| (LiveItem::TaskDetails(action.card_id), space)),
+                        ]
+                    })
+            })
+            .flatten()
+            .collect()
+    }
+
     /// What its group calls a live copy from before places were written down.
     pub fn unplaced_uid(&self) -> Option<&str> {
         self.joined
             .as_ref()
             .filter(|_| self.shared_places.is_empty())?
             .live_uid()
+    }
+
+    /// The group's document a one-time copy was made from, when nobody wrote down which
+    /// group that was.
+    pub fn copied_from_unknown(&self) -> Option<OpHash> {
+        let joined = self.joined.as_ref().filter(|_| self.groups().is_empty())?;
+        OpHash::from_hex(&joined.shared).ok()
     }
 
     /// The place with the same group, people and name.
@@ -582,17 +847,26 @@ impl ProjectBook {
         id
     }
 
-    /// Writes into the change just made what of it still has to be shared, so both are
-    /// saved together. `before` is the project as it was.
+    /// Writes into the change just made whose words it holds now and what of it still has
+    /// to be shared, so that all of it is saved together. `before` is the project as it
+    /// was. `None` when there is nothing to write down.
     pub fn mark_unshared(&mut self, before: &Project) -> Option<Project> {
         let project = (self.projects.iter_mut()).find(|project| project.id == before.id)?;
-        let unplaced = project.unplaced_uid().is_some();
-        if !unplaced && project.shared_places.is_empty() {
-            return None;
+        let others = project.from_others.clone();
+        if !others.is_empty() {
+            project.written_by(&rewritten(Some(before), project), None);
+            for (item, space) in project.tasks_from_others(before) {
+                project.written_by(&BTreeSet::from([item]), Some(space));
+            }
         }
-        let items = touched(before, project);
+        let unplaced = project.unplaced_uid().is_some();
+        let items = if unplaced || !project.shared_places.is_empty() {
+            touched(before, project)
+        } else {
+            BTreeSet::new()
+        };
         if items.is_empty() {
-            return None;
+            return (project.from_others != others).then(|| project.clone());
         }
         if unplaced {
             project.unplaced.extend(items);
@@ -610,6 +884,21 @@ impl ProjectBook {
         Some(project.clone())
     }
 
+    /// Writes down that what changed in the project since `before` came from others, who
+    /// wrote it for the people of `space`. Without `before` all of it did.
+    pub fn came_from(
+        &mut self,
+        id: &str,
+        before: Option<&Project>,
+        space: Space,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        self.change(id, now, |project| {
+            project.written_by(&rewritten(before, project), Some(space));
+            Ok(())
+        })
+    }
+
     /// Writes down where an older copy came from. What was changed meanwhile goes there.
     pub fn set_found_place(
         &mut self,
@@ -621,8 +910,13 @@ impl ProjectBook {
             if project.unplaced_uid().is_none() {
                 return refuse("This project already has its group.");
             }
-            project.for_group = Some(place.group);
+            project.now_for(place.group)?;
             let items = std::mem::take(&mut project.unplaced);
+            // Nobody wrote down whose words are in it. All that was not changed here since
+            // counts as the group's.
+            let mut theirs = rewritten(None, project);
+            theirs.retain(|item| !items.contains(item));
+            project.written_by(&theirs, Some(place.space));
             place.waiting.extend(
                 items
                     .into_iter()
@@ -630,6 +924,25 @@ impl ProjectBook {
                     .collect::<Vec<_>>(),
             );
             project.shared_places.push(place);
+            Ok(())
+        })
+    }
+
+    /// Writes down that a one-time copy came from `group`, where it was shared with the
+    /// people of `space`. Its name is theirs; what they wrote stands in a note of its own.
+    pub fn set_copied_from(
+        &mut self,
+        id: &str,
+        group: GroupId,
+        space: Space,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        self.change(id, now, |project| {
+            let first = project.for_group.is_none();
+            project.now_for(group)?;
+            if first {
+                project.written_by(&BTreeSet::from([LiveItem::Name]), Some(space));
+            }
             Ok(())
         })
     }
@@ -644,6 +957,9 @@ impl ProjectBook {
         let Some(project) = self.get(&sent.id) else {
             return refuse("This project is no longer here.");
         };
+        if let Some(why) = project.not_for(place.group) {
+            return refuse(why.words());
+        }
         place.problem = None;
         place.waiting = (touched(sent, project).into_iter())
             .filter(|item| place.takes(project, item))
@@ -711,19 +1027,19 @@ impl ProjectBook {
         now: Timestamp,
     ) -> Result<Project, ProjectError> {
         self.change(id, now, |project| {
-            project
-                .shared_places
-                .retain(|known| !place.is_some_and(|place| known.same(place)));
-            project.end_live_copy();
+            project.end_places(|known| place.is_some_and(|place| known.same(place)));
             Ok(())
         })
     }
 }
 
 impl Project {
-    /// A copy whose last place is gone is an ordinary project. Otherwise it would look
-    /// like an older copy whose group has yet to be found.
-    pub(super) fn end_live_copy(&mut self) {
+    /// Forgets the places that are over. What came from them is still in the project, so
+    /// whom it is for stays. A copy whose last place is gone is an ordinary project:
+    /// otherwise it would look like an older copy whose group has yet to be found.
+    pub(super) fn end_places(&mut self, over: impl Fn(&SharedPlace) -> bool) {
+        self.in_two_groups |= self.groups().len() > 1;
+        self.shared_places.retain(|place| !over(place));
         if self.shared_places.is_empty() {
             self.unplaced.clear();
             if let Some(joined) = &mut self.joined {

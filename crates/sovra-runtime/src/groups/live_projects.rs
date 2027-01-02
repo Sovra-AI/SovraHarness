@@ -2,7 +2,8 @@
 //! this computer is still in it, and to take changes for exactly one place in it.
 
 use sovra_core::group::{
-    GroupId, GroupProblem, GroupState, LiveProjectState, ProjectSyncBody, ShareRequestId, Space,
+    GroupId, GroupProblem, GroupState, LiveProjectState, OpHash, ProjectSyncBody, ShareRequestId,
+    Space,
 };
 use sovra_core::projects::SharedPlace;
 
@@ -106,6 +107,23 @@ impl GroupRuntime {
             );
         }
         places
+    }
+
+    /// Which group has this document, and for whom. Nothing when none has it any more, or
+    /// when two places do.
+    pub(crate) async fn document_place(&self, document: &OpHash) -> Option<(GroupId, Space)> {
+        let mut only = None;
+        for (group, groups) in self.knowledge.all_groups() {
+            let inner = groups.inner.lock().await;
+            for view in std::iter::once(&inner.view).chain(inner.pairs.values()) {
+                if view.artifacts.contains_key(document)
+                    && only.replace((group, view.space)).is_some()
+                {
+                    return None;
+                }
+            }
+        }
+        only
     }
 
     /// Hands changes to one place. Accepted means saved here as part of the group's
