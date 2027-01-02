@@ -1026,10 +1026,18 @@ in Sovra's conversation are not told, and **New session** says so.
 Only the person writes to such a program. Messages from other sessions are
 refused, also after **End**, and nothing starts a second helper beside it. Once
 it has rung for the person, Sovra types nothing into it until they have typed in
-its screen, because Enter could accept what it asks. A program that does not
-ring is not recognised as asking. A message that starts with `!` is not typed.
-Sovra gives the program no group notes, no search and no note about other
-agents.
+its screen, because Enter could accept what it asks. The bell is the only guard:
+a program that asks without ringing looks finished, and a message, also one from
+a paired phone, or **Update from project** can then accept what it asks.
+
+Several of these programs run a message that starts with `!` as a command, so
+Sovra does not type one. Until the program has asked for marked pastes, each
+line arrives with its own Enter, and a message with any line that starts with
+`!` is refused. Control characters other than line breaks and tabs are taken out
+of every message and paste, so that text cannot end its own paste and go on as
+typing. Other ways in which a program turns a message into an action, such as
+its own `/` commands, are not checked. Sovra gives the program no group notes,
+no search and no note about other agents.
 
 ### Project terminal
 

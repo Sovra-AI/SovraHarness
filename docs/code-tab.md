@@ -388,10 +388,12 @@ instead, like Sovra's own helper.
 - You can start the request with a bulleted list. In the model box, enter
   only a model name. Keep secrets out of both boxes because other programs
   on your computer may see the launch arguments.
-- From a phone, a message that starts with `!` is not typed into the program, because
-  Claude and some others can run it as a command without asking. Type it in the
-  program's own screen on the computer.
-- **Update from project** types its request into the program once it has finished.
+- A message that starts with `!` is not typed into the program, from your phone or from
+  this computer, because Claude and some others can run it as a command without asking.
+  Type it in the program's own screen. While the program starts, each line of a message is
+  sent on its own, so then no line may start with `!`.
+- **Update from project** types its request into the program once that has drawn nothing
+  for two seconds and has not rung for you.
   **Run** and **Deploy** ask you to write in its screen instead, because there is no
   Sovra conversation to start them in.
 - Other sessions cannot write to it, also not after **End**: only you do. An agent
@@ -399,8 +401,10 @@ instead, like Sovra's own helper.
 - Once the program rings for you, and the page says **Asked for you**, Sovra types
   nothing into it until you have typed in its screen: not from the message box, not
   from **Message several sessions…** and not from your phone. Enter could accept what
-  it asks. Some programs also ring when they finish, and some never ring: if yours
-  doesn't, look at its screen before you send a message.
+  it asks. Some programs also ring when they finish.
+- The bell is the only sign Sovra goes by. A program that asks without ringing looks
+  finished, and a message or **Update from project** can then accept what it asks. Look
+  at its screen before you use either.
 - On a phone the session is listed with its name and counts in what needs you. Its
   screen is on the computer.
 
@@ -1079,8 +1083,10 @@ your computer. You can use it without starting a coding session.
 These commands run with your computer account's permissions. Check the
 folder before running a command. Paste with ⌘V or Ctrl+Shift+V. In the full
 tab, if a paste could run several lines immediately, check the warning before
-continuing. Programs that support bracketed paste receive one paste. Function
-keys and arrow keys work in editors and pagers.
+continuing. Programs that support bracketed paste receive one paste. Sovra takes
+control characters other than line breaks and tabs out of what you paste, so
+hidden ones cannot press keys. Function keys and arrow keys work in editors and
+pagers.
 
 While the terminal has the keyboard, Esc, Tab, Shift+Tab and Shift+Enter go to
 the program running in it, as do the arrow keys, Home and End with Shift. A
