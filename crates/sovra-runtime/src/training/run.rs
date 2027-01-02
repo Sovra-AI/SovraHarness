@@ -6,17 +6,21 @@ use std::{
 };
 
 use sovra_core::{
-    group::ContentHash,
+    group::{ContentHash, GroupId},
     training::{
-        MAX_CHECKPOINT_BYTES, MAX_METRIC_POINTS, MetricPoint, TrainingBase, TrainingError,
-        TrainingMetrics, TrainingPhase, TrainingPlan, TrainingSession, TrainingSource,
+        MAX_CHECKPOINT_BYTES, MAX_METRIC_POINTS, MetricPoint, RunGroup, TrainingBase,
+        TrainingError, TrainingMetrics, TrainingPhase, TrainingPlan, TrainingSession,
+        TrainingSource, WordsOf,
     },
 };
 use tokio::task::JoinError;
 
 use super::{Actor, Wanted, storage};
-use crate::private_storage::{
-    random_secret, read_private, read_private_bounded, write_private, write_private_bytes,
+use crate::{
+    groups::Standing,
+    private_storage::{
+        random_secret, read_private, read_private_bounded, write_private, write_private_bytes,
+    },
 };
 
 /// How long one slice trains before the actor looks at the run again. Short
@@ -98,18 +102,25 @@ fn millis(since: Instant) -> u64 {
 impl Actor {
     /// The text a run learns from: the sample, pasted text, a file read now,
     /// or what is marked OK to train on, read as it is now so a mark switched
-    /// off a moment ago is never used. Nothing else can teach a model.
-    pub(super) async fn source_text(&mut self, source: &TrainingSource) -> Result<String, String> {
+    /// off a moment ago is never used. Nothing else can teach a model. Also whose
+    /// words it can hold. With a group, those are only words that it has seen.
+    pub(super) async fn source_text(
+        &mut self,
+        source: &TrainingSource,
+        group: Option<GroupId>,
+    ) -> Result<(String, WordsOf), String> {
+        let own = |text| (text, WordsOf::default());
         if let Some(text) = source.text().map_err(|error| error.to_string())? {
-            return Ok(text.to_owned());
+            return Ok(own(text.to_owned()));
         }
         match source.clone() {
             TrainingSource::File(path) => {
                 tokio::task::spawn_blocking(move || storage::read_text_file(&path))
                     .await
                     .map_err(|_| "Sovra could not read that file.".to_owned())?
+                    .map(own)
             }
-            TrainingSource::Knowledge => self.knowledge_text().await,
+            TrainingSource::Knowledge => self.knowledge_text(group).await,
             TrainingSource::Sample | TrainingSource::Text(_) => {
                 Err(TrainingError::InvalidInput.to_string())
             }
@@ -117,7 +128,8 @@ impl Actor {
     }
 
     /// Reopens the saved run, if there is one, as paused or complete. It never
-    /// starts training by itself, and it never restores sharing with the group.
+    /// starts training by itself, and nothing goes to the group of the run until the
+    /// person presses Resume.
     pub(super) async fn load(&mut self) -> Result<(), String> {
         let (Some(root), Some(engine)) = (self.root(), self.engine()) else {
             return Ok(());
@@ -167,6 +179,11 @@ impl Actor {
         }
         self.ending.stopped = notes.stopped;
         self.ending.exported = notes.exported;
+        self.words = notes.words_of;
+        self.state.run_group = RunGroup::of_saved(notes.group, session.plan().with_group);
+        if self.state.sharing != self.state.run_group.id() {
+            self.drop_sharing();
+        }
         self.state.phase = if progress.is_complete() || self.ending.stopped {
             TrainingPhase::Complete
         } else {
@@ -205,32 +222,37 @@ impl Actor {
         let (Some(root), Some(engine)) = (self.root(), self.engine()) else {
             return Ok(());
         };
+        let mut words = WordsOf::default();
         let (architecture, base) = match plan.base {
             TrainingBase::Fresh(model) => (model.architecture(), None),
             TrainingBase::Continue(model) => {
-                if self.state.model(model).is_none() {
+                let Some(entry) = self.state.model(model) else {
                     return Err(
                         "That model is no longer in Your models. Choose another starting point."
                             .into(),
                     );
-                }
+                };
+                words = entry.words();
                 let (facts, file) = self.read_library_model(model).await?;
                 (facts.header.architecture, Some(file))
             }
         };
         plan.validate(architecture)
             .map_err(|error| error.to_string())?;
-        let group = if plan.with_group {
-            Some(
-                self.groups
-                    .snapshot()
-                    .await
-                    .ok_or("Create or join a group first.")?,
-            )
-        } else {
-            None
+        let group = match plan.group {
+            Some(id) => Some(self.chosen_group(id).await?),
+            None => None,
         };
-        let text = self.source_text(&plan.source).await?;
+        if let Some(group) = &group
+            && !words.may_go_to(group.id)
+        {
+            return Err(format!(
+                "The model you chose to continue can hold the words of another group, so {} cannot train it. Choose another starting point, or train on this computer only.",
+                group.name
+            ));
+        }
+        let (text, learned) = self.source_text(&plan.source, plan.group).await?;
+        words.add_all(&learned);
         // The person's own training comes before help Sovra started by itself.
         self.yield_auto_help();
         // The run being replaced keeps its file; what it learned so far also
@@ -270,9 +292,17 @@ impl Actor {
         self.peer_rounds.clear();
         self.unanswered.clear();
         // Only this explicit start lets the group see pieces of the text.
+        self.words = words;
         self.state.sharing = group.as_ref().map(|group| group.id);
-        if group.is_some() {
-            self.state.group = group;
+        self.state.run_group = match &group {
+            Some(group) => RunGroup::With {
+                id: group.id,
+                name: group.name.clone(),
+            },
+            None => RunGroup::Alone,
+        };
+        if let Some(group) = group {
+            self.show_group(group);
         }
         self.apply_peer_status();
         self.write_notes().await?;
@@ -479,6 +509,8 @@ impl Actor {
             metrics: self.state.metrics.clone(),
             stopped: self.ending.stopped,
             exported: self.ending.exported,
+            group: Some(self.state.run_group.clone()),
+            words_of: self.words.clone(),
         };
         write_private(&root, &name, &notes).await
     }
@@ -532,6 +564,8 @@ impl Actor {
         }
         if self.state.phase == TrainingPhase::Paused {
             self.state.phase = TrainingPhase::Running;
+            // With the group it was started with, if this computer is still in it.
+            self.sync_sharing().await;
             self.spawn_slice();
         }
         Ok(())
@@ -568,8 +602,9 @@ impl Actor {
         if !self.state.progress.is_complete() {
             self.ending.stopped = true;
         }
-        // A model trained with the group is shared with that group.
-        let group = self.state.sharing;
+        // A model trained with a group is shared with that group.
+        let (group, kept_here) = self.group_for_the_model().await;
+        let notice = kept_here.or(notice);
         self.drop_sharing();
         self.release_helpers();
         if let Err(error) = self.save_now().await {
@@ -617,8 +652,37 @@ impl Actor {
         {
             return;
         }
-        if let Err(error) = self.export(None).await {
+        let (group, kept_here) = self.group_for_the_model().await;
+        if let Some(why) = kept_here {
+            self.state.notice.get_or_insert(why);
+        }
+        if let Err(error) = self.export(group).await {
             self.state.error.get_or_insert(export_failed(&error));
+        }
+    }
+}
+
+impl Actor {
+    /// The group that the model of this run goes to: the one the run is with, if this
+    /// computer is certainly still in it. Otherwise nobody, and what to say about it.
+    async fn group_for_the_model(&mut self) -> (Option<GroupId>, Option<String>) {
+        let RunGroup::With { id, name } = self.state.run_group.clone() else {
+            return (None, None);
+        };
+        let stays = |why: &str| {
+            let notice = format!(
+                "{why}, so the finished model stays on this computer. You can share it under Your models."
+            );
+            (None, Some(notice))
+        };
+        match self.groups.standing(id).await {
+            Standing::In(_) if self.words.may_go_to(id) => (Some(id), None),
+            Standing::In(_) => stays("This run can hold the words of another group"),
+            Standing::Out => {
+                self.state.run_group = RunGroup::Left { name: name.clone() };
+                stays(&format!("This computer is not in {name} any more"))
+            }
+            Standing::NotKnown => stays(&format!("Sovra could not open {name}")),
         }
     }
 }

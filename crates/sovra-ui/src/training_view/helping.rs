@@ -25,7 +25,12 @@ impl TrainingView {
                 HelpingPhase::Finished => "That training has finished",
             };
             let rounds = words::count(help.accepted_rounds.into());
-            let status = format!("{phase} {} · {rounds} rounds given", help.peer.name);
+            // With more than one group, the page says which of them is being helped.
+            let group = (self.state.group(help.group))
+                .filter(|_| self.state.several_groups())
+                .map(|group| format!(" in {}", group.name))
+                .unwrap_or_default();
+            let status = format!("{phase} {}{group} · {rounds} rounds given", help.peer.name);
             card = card.child(parts::status("training-helper-status", status, cx));
             let progress = help.progress.as_ref();
             let what = match (&help.run, progress) {

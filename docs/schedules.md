@@ -89,8 +89,9 @@ chat for that group, or in a new **Just me** chat when this computer has left th
 The task says so above its buttons. On a one-time prompt it also pauses the task, so the
 saved time does not run as well unless you resume it. A timed message or a
 search note has no **Run in chat**. **Delete** asks you to click again. When
-you are in a group, a prompt task can use **Share with my group**; a task that
-sends is not shared. Pause stops later starts and a waiting retry. It does not
+you are in a group, a prompt task has **Share…**, which sends the group a copy of
+the task. With more than one group you choose which one; Sovra does not guess it. A
+task that sends is not shared. Pause stops later starts and a waiting retry. It does not
 stop work already going out. One-shot tasks pause after they fire. One that
 already succeeded cannot be turned back on; make a new task. A delay you paused
 before it was due keeps that time when you resume it. A dated one-off resumed

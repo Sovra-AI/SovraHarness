@@ -225,7 +225,8 @@ press **Try it**.
 
 If you are in a group, **Train with my group** lets group computers that turned
 on **Help the group train** join in, and gives everyone in the group the
-finished model. The [Training guide](training.md) covers your own text, the
+finished model. In more than one group, you choose which one. The
+[Training guide](training.md) covers your own text, the
 group steps, what is shared, and the limits. These are small models that write
 in the style you taught them; they do not change the AI answering your chats.
 

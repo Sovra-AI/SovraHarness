@@ -135,7 +135,9 @@ locally. `Artifacts` and `Projects` show only a subtle hint pointing to
 - **One press only with one group.** **Share with my group** on a helper or a
   skill, **Share with <group>** on something saved, and the quick share on a saved
   detail are there when you are in one group. With more, **Share…** asks which
-  one. Changes to something a group already has go back to that group, and the
+  one. **Train with my group** and **Share with my group** on the **Training** page
+  work the same way: with more than one group you choose it by name, and a run stays
+  with its group. Changes to something a group already has go back to that group, and the
   button names it. In the sheet, changes go out as a new version only to the same
   people as before. Anyone else you choose gets a copy of their own.
 - **Sidebar badges:** **Groups** displays total unread items across all
@@ -659,20 +661,26 @@ below; the public UI exposes only the controls described in this guide.
 A group's computers can train a built-in Starter, Small or Medium model
 together. Those are the sizes whose work packet and model update each fit in
 one group message (at most one million parameters). Large trains on this
-computer only; a finished Large model can still be given to the group with
-**Share with my group** on **Your models**. **Teach a real AI model** stays on
+computer only; a finished Large model can still be given to the group from
+**Your models**. **Teach a real AI model** stays on
 this computer and is not sent to the group. The full steps are in the
 [Training guide](training.md#train-with-your-group); this section covers the
 group's side.
 
 - **Starting a shared run.** On **Training**, the person who owns the run
-  leaves **Train with my group** on and presses **Start training**. That choice
-  is made for each run and is never saved: after a restart, nothing is shared
-  until a run is started with the group again.
+  leaves **Train with my group** on and presses **Start training**. In more than
+  one group the switch starts off, and they choose the group by name. That choice
+  is made for each run, and the run stays with that group: after a restart nothing
+  is sent until **Resume** is pressed, and then only to that group. When the
+  computer has left the group, the run goes on there alone and says so.
+- **Only that group.** The pieces of text, the help and the finished model stay in
+  the group of the run. Other groups you are in are not told that there is a run, or
+  which models you have.
 - **Helping.** On **Groups → AI & Settings**, under **Shared AI & Training**,
   **Help train group models when idle** lets this computer help a run a group
   member started with the group. It is off until you turn it on and it is
-  remembered across restarts. With it on, this computer helps by itself only
+  remembered across restarts. Each group has its own switch: on in one group never
+  means help in another. With it on, this computer helps by itself only
   while it is idle: not training its own model, not holding a run it started
   with the group (including a paused one), not already helping, not writing a
   model trial, not teaching a real model, and not in the middle of a chat
@@ -681,7 +689,7 @@ group's side.
   switch is turned off and on again.
 - **Receiving the model.** Every current member's computer receives a finished
   model from a run that was started with the group, and a model someone shared
-  with **Share with my group**, whether or not **Help the group train** is on.
+  with the group from **Your models**, whether or not **Help the group train** is on.
   **Teach a real AI model** is not delivered this way. Computers that were
   away fetch a shared model when they are next online. A received file is
   checked against its fingerprint before it is kept, and it is never run as a

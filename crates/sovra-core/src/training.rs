@@ -20,6 +20,7 @@ mod outlets;
 mod plan;
 mod repeats;
 mod sample;
+mod sharing;
 pub mod tune;
 mod work;
 
@@ -64,6 +65,7 @@ pub use repeats::{
     REPEAT_COUNTED_BYTES, REPEAT_MUCH_PERCENT, REPEAT_PROBES, REPEAT_PROMPT_BYTES,
     REPEAT_WRITE_BYTES, RepeatCheck, RepeatLevel, RepeatPlan, matched_bytes, repeat_plan,
 };
+pub use sharing::{RunGroup, WordsOf, may_go_to};
 pub use work::{
     BYTE_MODEL_PARAMETERS, MAX_MODEL_PART_BYTES, MAX_OFFER_HAVE, MAX_OFFERED_MODELS, RunSummary,
     TrainingPeerRequest, TrainingPeerResponse, TrainingRecipe, TrainingResult, TrainingTask,
@@ -81,10 +83,11 @@ pub enum TrainingCommand {
     /// Open the page: read the saved run and library, refresh free memory, and
     /// look for models the group is offering.
     Load,
-    /// Start a run. `plan.with_group` is the one explicit choice that lets the
-    /// group's computers see pieces of the chosen text.
+    /// Start a run. `plan.group` is the one explicit choice that lets a group's
+    /// computers see pieces of the chosen text, and it names that group.
     Start(Box<TrainingPlan>),
     Pause,
+    /// Go on with a paused run, and with the group it was started with.
     Resume,
     /// Finish now and keep the model as it is. Nothing is discarded: the model so
     /// far is saved to the library.
@@ -94,15 +97,22 @@ pub enum TrainingCommand {
     StopHelping,
     /// Help one named computer's run now. An explicit choice that works without
     /// the Help the group train permission.
-    Help(DeviceId),
+    Help {
+        group: GroupId,
+        device: DeviceId,
+    },
     /// Type a beginning and let a library model continue it.
     Try {
         model: ModelId,
         prompt: String,
     },
-    /// Offer a library model trained here to the current group.
-    Share(ModelId),
-    /// Stop letting the group help with the current run. The run carries on here.
+    /// Offer a library model trained here to the group the person chose.
+    Share {
+        model: ModelId,
+        group: GroupId,
+    },
+    /// Stop letting the group help with the current run. The run carries on here, and
+    /// its model stays here.
     StopSharing,
     /// Remember the storage bucket finished models may be copied to. `secret`
     /// is its secret key; `None` keeps the one already stored.
@@ -162,8 +172,8 @@ impl TrainingCommand {
             | Self::Resume
             | Self::Stop
             | Self::StopHelping
-            | Self::Help(_)
-            | Self::Share(_)
+            | Self::Help { .. }
+            | Self::Share { .. }
             | Self::StopSharing => Ok(()),
         }
     }
@@ -231,9 +241,16 @@ pub struct TrainingState {
     /// Something worth knowing that is not a failure, such as a received model
     /// that was skipped because the library is full.
     pub notice: Option<String>,
-    pub group: Option<TrainingGroup>,
-    /// Set while the group may help with this run. Only an explicit start with
-    /// the group sets it; it is never saved or restored.
+    /// Every group this computer is in. None of them is meant until the person
+    /// says so.
+    pub groups: Vec<TrainingGroup>,
+    /// A group saved on this computer could not be opened, or not yet: `groups` may not
+    /// be all of them.
+    pub group_missing: bool,
+    /// The group this run is with. It stays that one, also after a restart.
+    pub run_group: RunGroup,
+    /// Set while the group of this run may help with it. An explicit start with
+    /// the group sets it, or Resume of such a run. It is never saved.
     pub sharing: Option<GroupId>,
     /// Rounds the group's computers contributed to this run.
     pub helped_rounds: u32,
@@ -338,6 +355,21 @@ impl TrainingState {
 
     pub fn apply(&mut self, event: &TrainingEvent) {
         self.clone_from(&event.0);
+    }
+
+    /// One of the groups this computer is in.
+    pub fn group(&self, id: GroupId) -> Option<&TrainingGroup> {
+        self.groups.iter().find(|group| group.id == id)
+    }
+
+    /// Whether "my group" can mean more than one. Then the person has to say which.
+    pub fn several_groups(&self) -> bool {
+        self.groups.len() > 1 || (self.group_missing && !self.groups.is_empty())
+    }
+
+    /// The group that may help with this run right now.
+    pub fn helping_group(&self) -> Option<&TrainingGroup> {
+        self.sharing.and_then(|id| self.group(id))
     }
 
     pub fn model(&self, id: ModelId) -> Option<&LibraryModel> {

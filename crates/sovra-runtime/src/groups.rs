@@ -56,7 +56,7 @@ pub(crate) use answering::AnswerMemory;
 use audit_fleet::GroupFleetAudit;
 use blobs::BlobStore;
 use remote::PendingUpload;
-pub(crate) use training::{BULKY, GroupTraining, PeerReply, QUICK};
+pub(crate) use training::{BULKY, GroupTraining, PeerReply, QUICK, Standing};
 
 /// Builds the transport once the runtime's reactor is running (iroh needs it). Fails
 /// with what to tell the person: no keychain for the device key, or no network.
@@ -163,12 +163,11 @@ pub(crate) struct GroupKnowledge(
     /// per space its person is in, the whole group first. Helpers read them all.
     Arc<RwLock<std::collections::BTreeMap<u64, VisibleGroup>>>,
     Arc<std::sync::RwLock<Option<AnswerMemory>>>,
-    Arc<std::sync::RwLock<Option<std::sync::Weak<Groups>>>>,
     Arc<std::sync::RwLock<Option<LocalModel>>>,
     Arc<std::sync::RwLock<Option<crate::training::PeerInbox>>>,
     Arc<std::sync::RwLock<std::collections::BTreeMap<GroupId, std::sync::Weak<Groups>>>>,
     Arc<std::sync::RwLock<Option<std::sync::Weak<Host>>>>,
-    /// Admitted devices per group slot, used to rebuild `8` whenever a roster changes.
+    /// Admitted devices per group slot, used to rebuild `7` whenever a roster changes.
     Arc<std::sync::RwLock<std::collections::BTreeMap<u64, BTreeSet<DeviceId>>>>,
     /// Flat cache of every device currently admitted to any group here (`Router::knows`).
     Arc<std::sync::RwLock<BTreeSet<DeviceId>>>,
@@ -254,14 +253,6 @@ impl GroupKnowledge {
             .clone()
     }
 
-    fn groups(&self) -> Option<Arc<Groups>> {
-        self.2
-            .read()
-            .expect("groups handle lock is never poisoned")
-            .as_ref()
-            .and_then(std::sync::Weak::upgrade)
-    }
-
     /// Whether the project with this id is shared with a group from here.
     pub(crate) async fn holds_project(&self, project: &str) -> bool {
         self.0
@@ -276,7 +267,7 @@ impl GroupKnowledge {
     }
 
     fn group(&self, id: &GroupId) -> Option<Arc<Groups>> {
-        self.5
+        self.4
             .read()
             .expect("group registry lock is never poisoned")
             .get(id)
@@ -284,7 +275,7 @@ impl GroupKnowledge {
     }
 
     fn all_groups(&self) -> Vec<(GroupId, Arc<Groups>)> {
-        self.5
+        self.4
             .read()
             .expect("group registry lock is never poisoned")
             .iter()
@@ -293,7 +284,7 @@ impl GroupKnowledge {
     }
 
     fn host(&self) -> Option<Arc<Host>> {
-        self.6
+        self.5
             .read()
             .expect("group host lock is never poisoned")
             .as_ref()
@@ -302,7 +293,7 @@ impl GroupKnowledge {
 
     fn set_admitted(&self, slot: u64, devices: BTreeSet<DeviceId>) {
         let mut by_slot = self
-            .7
+            .6
             .write()
             .expect("admitted-by-slot lock is never poisoned");
         if devices.is_empty() {
@@ -316,13 +307,13 @@ impl GroupKnowledge {
             .collect();
         drop(by_slot);
         *self
-            .8
+            .7
             .write()
             .expect("admitted cache lock is never poisoned") = flat;
     }
 
     fn knows(&self, device: &DeviceId) -> bool {
-        self.8
+        self.7
             .read()
             .expect("admitted cache lock is never poisoned")
             .contains(device)
@@ -702,7 +693,7 @@ impl Host {
         *self
             .shared
             .knowledge
-            .6
+            .5
             .write()
             .expect("group host lock is never poisoned") = Some(Arc::downgrade(self));
         let mut stores = vec![first];
@@ -747,7 +738,7 @@ impl Host {
         if let Some(id) = groups.group().await {
             self.shared
                 .knowledge
-                .5
+                .4
                 .write()
                 .expect("group registry lock is never poisoned")
                 .insert(id, Arc::downgrade(&groups));
@@ -801,25 +792,6 @@ impl Host {
                 .shown
                 .store(groups.slot == slot, std::sync::atomic::Ordering::SeqCst);
         }
-        // Helpers, training and handed-off work use the group on screen, or the
-        // first one while its person is busy starting another.
-        let mut used = state.at(slot);
-        if let Some(shown) = &used
-            && shown.group().await.is_none()
-        {
-            for groups in &state.groups {
-                if groups.group().await.is_some() {
-                    used = Some(groups.clone());
-                    break;
-                }
-            }
-        }
-        *self
-            .shared
-            .knowledge
-            .2
-            .write()
-            .expect("groups handle lock is never poisoned") = used.as_ref().map(Arc::downgrade);
         self.memberships(state).await;
         if let Some(groups) = state.at(slot) {
             // Remembered across restarts: the app opens on this group again.
@@ -1014,7 +986,7 @@ impl Host {
             self.shared.knowledge.0.write().await.remove(&groups.slot);
             self.shared
                 .knowledge
-                .5
+                .4
                 .write()
                 .expect("group registry lock is never poisoned")
                 .retain(|_, weak| {
@@ -1364,7 +1336,7 @@ impl GroupRuntime {
                 Box::pin(async move { Some(model) })
             });
             *knowledge
-                .3
+                .2
                 .write()
                 .expect("local model lock is never poisoned") = Some(open);
         }
@@ -1517,7 +1489,7 @@ impl GroupRuntime {
     pub(crate) fn attach_model_unless_given(&self, open: LocalModel) {
         let mut slot = self
             .knowledge
-            .3
+            .2
             .write()
             .expect("local model lock is never poisoned");
         if slot.is_none() {
@@ -3400,7 +3372,7 @@ impl Groups {
         }
         let open = self
             .knowledge
-            .3
+            .2
             .read()
             .expect("local model lock is never poisoned")
             .clone();
@@ -5437,7 +5409,7 @@ impl Groups {
         self.persist(&inner).await;
         drop(inner);
         self.knowledge
-            .5
+            .4
             .write()
             .expect("group registry lock is never poisoned")
             .insert(group, Arc::downgrade(self));
@@ -5726,7 +5698,7 @@ impl Groups {
         self.persist(&inner).await;
         drop(inner);
         self.knowledge
-            .5
+            .4
             .write()
             .expect("group registry lock is never poisoned")
             .insert(group, Arc::downgrade(self));
