@@ -1946,6 +1946,40 @@ mod real_models {
                     // The turns scroll inside the transcript; their words are there.
                     assert!(label(window, ("tune-talk-turn", 0usize)).starts_with("You: How long"));
                     assert!(label(window, ("tune-talk-turn", 1usize)).contains("forty minutes"));
+                    // The talk is drawn as the chat is: the person's words in a
+                    // bubble at the far side, the model's as a reply, both inside
+                    // the transcript at every size.
+                    let talk = window.find("tune-talk-transcript").bounds();
+                    let said = window.find(("tune-talk-said", 0usize)).bounds();
+                    assert!(
+                        said.left() >= talk.left() - px(1.)
+                            && said.right() <= talk.right() + px(1.),
+                        "the person's bubble runs out of the talk: {said:?} in {talk:?}"
+                    );
+                    assert!(
+                        said.left() - talk.left() >= talk.right() - said.right() - px(1.),
+                        "the person's bubble is not at the far side: {said:?} in {talk:?}"
+                    );
+                    let reply = window.find(("tune-talk-turn", 1usize)).bounds();
+                    assert!(
+                        reply.left() >= talk.left() - px(1.)
+                            && reply.right() <= talk.right() + px(1.),
+                        "the reply runs out of the talk: {reply:?} in {talk:?}"
+                    );
+                    // The box to talk in is the chat's pill, with the round arrow
+                    // in it; Stop takes the arrow's place only while a reply is written.
+                    reveal(window, "tune-talk-box", cx);
+                    let pill = window.find("tune-talk-box").bounds();
+                    for id in ["tune-talk-input", "tune-talk-send"] {
+                        let part = window.find(id).bounds();
+                        assert!(
+                            part.left() >= pill.left() - px(1.)
+                                && part.right() <= pill.right() + px(1.),
+                            "{id} is outside the box to talk in: {part:?} in {pill:?}"
+                        );
+                    }
+                    assert_eq!(label(window, "tune-talk-send"), "Send");
+                    assert!(window.try_find("tune-talk-stop").is_none());
                     retype(window, "tune-talk-input", "And the oven heat?", cx);
                     click(window, "tune-talk-send", cx);
                 })

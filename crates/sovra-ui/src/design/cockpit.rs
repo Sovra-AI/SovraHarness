@@ -17,9 +17,9 @@ use gpui_kit::component::{
     h_flex,
 };
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, ElementId, FontWeight, HighlightStyle, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels, Point, Rems,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText,
+    App, Bounds, Div, ElementId, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathBuilder, Pixels, Point, Rems, RenderOnce, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText,
     TestSupportExt as _, Window, canvas, div, fill, point, prelude::FluentBuilder as _, px,
     relative, rems, size,
 };
@@ -712,6 +712,22 @@ pub enum ChipKind {
     Problem,
 }
 
+/// A chip's ground, the colour of its quiet word and the colour of its name.
+pub(super) fn chip_tones(kind: ChipKind, cx: &App) -> (Hsla, Hsla, Hsla) {
+    let t = tokens(cx);
+    let tones = t.cockpit.tones;
+    match kind {
+        ChipKind::To => (cx.theme().button, t.text_secondary, cx.theme().foreground),
+        ChipKind::New => (
+            cx.theme().button_active,
+            cx.theme().foreground,
+            cx.theme().foreground,
+        ),
+        ChipKind::Answer => (tones.needs.ground, tones.needs.ink, tones.needs.ink),
+        ChipKind::Problem => (tones.stuck.ground, tones.stuck.ink, tones.stuck.ink),
+    }
+}
+
 /// The chip at the start of the message pill. `lead` is the quiet word before the
 /// name ("To"); the name is bold and is cut when it is long.
 pub fn message_chip(
@@ -723,17 +739,7 @@ pub fn message_chip(
 ) -> Piece {
     let t = tokens(cx);
     let name = name.into();
-    let tones = t.cockpit.tones;
-    let (ground, quiet, strong) = match kind {
-        ChipKind::To => (cx.theme().button, t.text_secondary, cx.theme().foreground),
-        ChipKind::New => (
-            cx.theme().button_active,
-            cx.theme().foreground,
-            cx.theme().foreground,
-        ),
-        ChipKind::Answer => (tones.needs.ground, tones.needs.ink, tones.needs.ink),
-        ChipKind::Problem => (tones.stuck.ground, tones.stuck.ink, tones.stuck.ink),
-    };
+    let (ground, quiet, strong) = chip_tones(kind, cx);
     let says: SharedString =
         lead.map_or_else(|| name.clone(), |lead| format!("{lead} {name}").into());
     h_flex()
@@ -775,12 +781,18 @@ pub fn message_chip(
 /// there are words (`ready`) and cannot be pressed before. Give it its accessible
 /// name, its tooltip and what a press does.
 pub fn send_button(id: impl Into<ElementId>, ready: bool, cx: &App) -> Button {
+    send_button_pressable(id, ready, cx).disabled(!ready)
+}
+
+/// The same arrow where a press without words still has something to say
+/// ("Write a message first."): it looks idle until there are words, and can be
+/// pressed all the while.
+pub fn send_button_pressable(id: impl Into<ElementId>, ready: bool, cx: &App) -> Button {
     let c = &tokens(cx).chat;
     let send = round_icon_button(id, c.send_size)
         .border_0()
         .flex_shrink_0()
-        .icon(IconName::ArrowUp)
-        .disabled(!ready);
+        .icon(IconName::ArrowUp);
     if ready {
         send.bg(c.send_ready_background)
             .text_color(c.send_ready_foreground)
@@ -790,6 +802,71 @@ pub fn send_button(id: impl Into<ElementId>, ready: bool, cx: &App) -> Button {
         send.bg(cx.theme().button)
             .text_color(c.send_idle_foreground)
     }
+}
+
+/// What a small round mark before a line says, by its sign as much as by its
+/// colour: a tick, an exclamation mark, a clock or a dot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoundMark {
+    /// Something that worked: a tick on the green tile.
+    Done,
+    /// Something that did not: an exclamation mark on the red tint.
+    Problem,
+    /// Something that still waits: a clock on the violet tint.
+    Held,
+    /// Something that only happened, neither well nor badly: a dot on the plain
+    /// button ground.
+    Quiet,
+}
+
+/// The round tinted mark before a line that says what happened (the drawing's
+/// `.ev i`, line 262, and the mark of a status line, 232-237): `size` across,
+/// 16 (`layout.badge_size`) before an event row and 18 (`cockpit.line_mark`)
+/// before a status line. It has no name of its own: the words beside it say it.
+pub fn round_mark(kind: RoundMark, size: Rems, cx: &App) -> Div {
+    let t = tokens(cx);
+    let tones = t.cockpit.tones;
+    // What was done is told on the green tile, as the drawing has it, which is a
+    // shade apart from the ground of a Ready pill.
+    let done = t.tiles.categories[2];
+    let glyph = Rems(size.0 * SIGN_SHARE);
+    let (ground, ink, sign) = match kind {
+        RoundMark::Done => (
+            done.background,
+            done.foreground,
+            sign_of(Sign::Tick, done.foreground)
+                .size(glyph)
+                .into_any_element(),
+        ),
+        RoundMark::Problem => (
+            tones.stuck.ground,
+            tones.stuck.ink,
+            sign_of(Sign::Bang, tones.stuck.ink)
+                .size(glyph)
+                .into_any_element(),
+        ),
+        RoundMark::Held => (
+            tones.working.ground,
+            tones.working.ink,
+            Icon::new(IconName::Clock).size(glyph).into_any_element(),
+        ),
+        RoundMark::Quiet => (
+            tones.idle.ground,
+            tones.idle.ink,
+            sign_of(Sign::Dot, tones.idle.ink)
+                .size(glyph)
+                .into_any_element(),
+        ),
+    };
+    h_flex()
+        .flex_shrink_0()
+        .size(size)
+        .items_center()
+        .justify_center()
+        .rounded(t.radius.pill)
+        .bg(ground)
+        .text_color(ink)
+        .child(sign)
 }
 
 /// What a status line is about, which says its mark and its edge.
@@ -817,45 +894,61 @@ pub fn status_line(
     rest: impl Into<SharedString>,
     cx: &App,
 ) -> Piece {
+    line_with(id, kind, lead, rest, LineWords::Beside, cx)
+}
+
+/// A status line that asks something, over a message box: the same line, whose
+/// words keep a width they can be read at, so the buttons added to it go under
+/// them where the pane is narrow. With `one_line` (a short window) the words
+/// stay on one line and are cut at its end; give the line the whole sentence
+/// as its accessible name then.
+pub fn status_line_asking(
+    id: impl Into<ElementId>,
+    kind: LineKind,
+    lead: impl Into<SharedString>,
+    rest: impl Into<SharedString>,
+    one_line: bool,
+    cx: &App,
+) -> Piece {
+    let words = if one_line {
+        LineWords::Cut
+    } else {
+        LineWords::Roomy
+    };
+    line_with(id, kind, lead, rest, words, cx)
+}
+
+/// How the words of a status line share it with its buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LineWords {
+    /// They wrap in whatever the buttons leave.
+    Beside,
+    /// They wrap and keep `ASKING_WORDS`; the buttons go under them before
+    /// they get narrower.
+    Roomy,
+    /// One line, cut at its end.
+    Cut,
+}
+
+/// The least width the words of a line that asks are read at.
+const ASKING_WORDS: Rems = Rems(200. / 16.);
+
+fn line_with(
+    id: impl Into<ElementId>,
+    kind: LineKind,
+    lead: impl Into<SharedString>,
+    rest: impl Into<SharedString>,
+    fit: LineWords,
+    cx: &App,
+) -> Piece {
     let t = tokens(cx);
     let (lead, rest) = (lead.into(), rest.into());
-    let tones = t.cockpit.tones;
-    let round = |ground: Hsla, ink: Hsla, sign: AnyElement| {
-        h_flex()
-            .flex_shrink_0()
-            .size(t.cockpit.line_mark)
-            .items_center()
-            .justify_center()
-            .rounded(t.radius.pill)
-            .bg(ground)
-            .text_color(ink)
-            .child(sign)
-            .into_any_element()
-    };
-    // What was done is told on the green tile, as the drawing has it, which is a
-    // shade apart from the ground of a Ready pill.
-    let done = t.tiles.categories[2];
-    let glyph = Rems(t.cockpit.line_mark.0 * SIGN_SHARE);
     let mark = match kind {
-        LineKind::Held => round(
-            tones.working.ground,
-            tones.working.ink,
-            Icon::new(IconName::Clock).size(glyph).into_any_element(),
-        ),
-        LineKind::Done => round(
-            done.background,
-            done.foreground,
-            sign_of(Sign::Tick, done.foreground)
-                .size(glyph)
-                .into_any_element(),
-        ),
-        LineKind::Problem => round(
-            tones.stuck.ground,
-            tones.stuck.ink,
-            sign_of(Sign::Bang, tones.stuck.ink)
-                .size(glyph)
-                .into_any_element(),
-        ),
+        LineKind::Held => round_mark(RoundMark::Held, t.cockpit.line_mark, cx).into_any_element(),
+        LineKind::Done => round_mark(RoundMark::Done, t.cockpit.line_mark, cx).into_any_element(),
+        LineKind::Problem => {
+            round_mark(RoundMark::Problem, t.cockpit.line_mark, cx).into_any_element()
+        }
         LineKind::About(standing) => state_mark(standing).into_any_element(),
     };
     let says: SharedString = if rest.trim().is_empty() {
@@ -926,7 +1019,20 @@ pub fn status_line(
                 })
         }))
         .child(mark)
-        .child(div().flex_1().min_w_0().whitespace_normal().child(words))
+        .map(|line| match fit {
+            LineWords::Beside => {
+                line.child(div().flex_1().min_w_0().whitespace_normal().child(words))
+            }
+            LineWords::Roomy => line.flex_wrap().child(
+                div()
+                    .flex_1()
+                    .min_w(ASKING_WORDS)
+                    .max_w_full()
+                    .whitespace_normal()
+                    .child(words),
+            ),
+            LineWords::Cut => line.child(div().flex_1().min_w_0().truncate().child(words)),
+        })
 }
 
 /// A button of the decision card, with the key that does the same at its end

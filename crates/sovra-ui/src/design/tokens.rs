@@ -854,7 +854,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             scan_code: rem(272.),
             card_max_width: rem(560.),
             pane_min_height: rem(320.),
-            pane_tail_min_height: rem(112.),
+            pane_tail_min_height: rem(120.),
             pane_request_max_height: rem(144.),
             pane_request_column_max_height: rem(240.),
             dialog_width: rem(432.),

@@ -1,5 +1,6 @@
-//! Messages typed while the helper works, waiting above the Code composer: one
-//! line each, so a short window keeps room for the box.
+//! Messages typed while the helper works, waiting above the Code message box: each
+//! is the person's own bubble with a dashed edge and no fill, under a line that
+//! says when it goes in. The composer scrolls them in a short window.
 
 use super::*;
 use sovra_core::code::inbox::{Delivery, QueuedMessage};
@@ -16,46 +17,19 @@ impl CodeView {
             .test_support()
             .w_full()
             .min_w_0()
-            .px(t.space.small)
-            .py(t.space.compact)
-            .gap(t.space.hair)
-            .sovra_surface(Surface::Subtle, cx);
+            .flex_shrink_0();
         for message in messages {
-            let (tag, when) = match message.delivery {
-                Delivery::Steer => ("Next step", "Goes in at the helper's next step"),
-                Delivery::Queue => ("When done", "Waits until the helper finishes"),
-                Delivery::Held => (
-                    "Held",
-                    "Kept when the helper stopped; sent only if you say so",
-                ),
+            let when = match message.delivery {
+                Delivery::Steer => "Goes in at the helper's next step",
+                Delivery::Queue => "Waits until the helper finishes",
+                Delivery::Held => "Kept when the helper stopped; sent only if you say so",
             };
-            let mut row = h_flex()
-                .id(("code-inbox-message", message.id))
-                .test_support()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .gap(t.space.compact)
-                .role(Role::Status)
-                .aria_label(format!("{when}: {}", agents::inbox_words(message)))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(tag),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .sovra_text(TextRole::Body, cx)
-                        .child(agents::inbox_words(message)),
-                );
+            let words = agents::inbox_words(message);
+            // Beside the bubble, as go back and fork stand beside a sent message.
+            let mut buttons = h_flex().items_center().gap(t.space.hair);
             if message.delivery != Delivery::Steer {
                 let (session_id, id) = (session.to_owned(), message.id);
-                row = row.child(
+                buttons = buttons.child(
                     design::button(("code-inbox-send", message.id), "Send now", cx)
                         .small()
                         .ghost()
@@ -72,7 +46,7 @@ impl CodeView {
                 );
             }
             let (session_id, id) = (session.to_owned(), message.id);
-            row = row.child(
+            buttons = buttons.child(
                 design::button(("code-inbox-remove", message.id), "", cx)
                     .small()
                     .ghost()
@@ -88,7 +62,28 @@ impl CodeView {
                         );
                     })),
             );
-            panel = panel.child(row);
+            // The drawing's waiting message: the person's own bubble with no fill
+            // and a dashed edge, under a line that says when it goes in.
+            panel = panel.child(
+                div()
+                    .id(("code-inbox-message", message.id))
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .role(Role::Status)
+                    .aria_label(format!("{when}: {words}"))
+                    .child(
+                        design::own_bubble(("code-inbox-bubble", message.id), words)
+                            .waiting(true)
+                            .caption(design::caption(
+                                ("code-inbox-when", message.id),
+                                "",
+                                format!("You · waiting · {when}"),
+                                cx,
+                            ))
+                            .beside(buttons),
+                    ),
+            );
         }
         panel.into_any_element()
     }

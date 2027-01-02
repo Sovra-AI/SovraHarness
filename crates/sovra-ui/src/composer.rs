@@ -1,5 +1,6 @@
-//! Multiline native chat input: a quiet surface with violet focus treatment,
-//! a round send button and a distinct stop button.
+//! Multiline native chat input: the drawing's glass pill (`design::message_pill_growing`)
+//! with the chip that says who answers inside it at the left, a round send
+//! button and a distinct stop button.
 //! Enter sends, Shift+Enter adds a line, Stop cancels.
 
 use gpui_kit::component::{
@@ -12,7 +13,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardEntry, Context, Entity, ExternalPaths,
-    Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
@@ -86,9 +87,13 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
     let offer = (!short || asking.is_none())
         .then(|| crate::chat_group::notice(shell, cx))
         .flatten();
-    let mut bar = h_flex()
-        .id("sovra-composer-bar")
-        .test_support()
+    // The chip that says who answers stands in the box, as in the drawing,
+    // while the box has a whole bubble's width. In a narrower pane, at a large
+    // text size (the room is counted in rems) or in a short window it goes
+    // back above the box, so the words keep their room beside the buttons.
+    let chip_inside = !short
+        && (chat.composer_room == 0 || f32::from(chat.composer_room) >= t.cockpit.bubble_width.0);
+    let mut bar = design::message_pill_growing("sovra-composer-bar", chat.composer_focused, cx)
         .drag_over::<ExternalPaths>(|style, _, _, cx| {
             style
                 .bg(cx.theme().tokens.drop_target)
@@ -105,42 +110,26 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 cx,
             );
         }))
-        .w_full()
-        .items_end()
-        .gap(t.space.hair)
-        .pl(t.space.medium)
-        .pr(t.space.small)
-        .py(if short { t.space.hair } else { t.space.small })
-        .bg(c.composer_background)
-        .rounded(c.composer_radius)
-        .border_1()
-        .border_color(if chat.composer_focused {
-            c.composer_focus_border
-        } else {
-            c.composer_border
-        });
-    bar = bar.shadow(vec![if chat.composer_focused {
-        c.composer_focus_glow.clone()
-    } else {
-        t.glass_shadow.clone()
-    }]);
+        // A short window gives the pill's own padding to the conversation.
+        .when(short, |bar| bar.py(t.space.hair).min_h(c.send_size));
     if design::is_rtl(cx) {
         bar = bar.flex_row_reverse();
     }
-    let send = design::round_icon_button("composer-send-btn", c.send_size)
-        .icon(IconName::ArrowUp)
+    let send = design::send_button("composer-send-btn", can_send, cx)
         .accessibility_label(if generating {
             design::chrome(cx, ChromeKey::ChatQueue)
         } else {
             design::chrome(cx, ChromeKey::ChatSend)
         })
-        .disabled(!can_send)
         .on_click(cx.listener(|shell, _, window, cx| shell.submit_composer(window, cx)));
-    let send = if can_send {
-        send.bg(c.send_ready_background)
-            .text_color(c.send_ready_foreground)
+    // A short window has room for one line above the box. The question waits, and
+    // which workflow the message is about has to be seen before it is sent.
+    let (chip_in_box, chip_above) = if chip_inside {
+        (Some(model_controls), None)
+    } else if !short || asking.is_none() && !about_one && offer.is_none() {
+        (None, Some(model_controls))
     } else {
-        send.ghost().text_color(c.send_idle_foreground)
+        (None, None)
     };
     v_flex()
         .id("sovra-composer-container")
@@ -151,9 +140,13 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
         .pt(if short {
             t.space.compact
         } else {
-            t.space.medium
+            t.space.small
         })
         .gap(if short { t.space.hair } else { t.space.compact })
+        // Measures the column, for where the chip stands.
+        .child(design::room_probe(cx, |shell: &mut Shell| {
+            &mut shell.chat.composer_room
+        }))
         .capture_key_down(cx.listener(Shell::skill_key))
         .capture_action(cx.listener(
             |shell, _: &gpui_kit::component::input::IndentInline, window, cx| {
@@ -211,11 +204,9 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 })
                 .flatten(),
         )
-        // A short window has room for one line here. The question waits, and which workflow
-        // the message is about has to be seen before it is sent.
+        // The AI that answers, when it is not in the box, and the group this chat uses.
         .children(choices(
-            (!short || asking.is_none() && !about_one && offer.is_none())
-                .then(|| model_controls.into_any_element()),
+            chip_above.map(IntoElement::into_any_element),
             crate::chat_group::chip(shell, cx),
             short,
             cx,
@@ -227,7 +218,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 // Announced, and readable over remote control ("Usage: /table …").
                 .role(Role::Alert)
                 .aria_label(notice.to_owned())
-                .sovra_text(TextRole::Caption, cx)
+                .sovra_text(TextRole::Small, cx)
                 .child(design::text_with_slash_pills("skill-notice", notice, cx))
         }))
         .children(asking)
@@ -239,16 +230,33 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 .flatten(),
         )
         .children((!state.queued_prompts.is_empty()).then(|| {
-            div()
+            // The drawing's line above the box: what waits in medium weight,
+            // then what to do about it in the quiet colour.
+            let (lead, rest) = match state.queued_prompts.len() {
+                1 => (
+                    "1 message waiting to send.".to_owned(),
+                    "Stop puts it back in the box.",
+                ),
+                count => (
+                    format!("{count} messages waiting to send."),
+                    "Stop puts them back in the box.",
+                ),
+            };
+            h_flex()
                 .id("composer-queue-strip")
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(match state.queued_prompts.len() {
-                    1 => "1 message waiting to send. Stop puts it back in the box.".to_owned(),
-                    count => {
-                        format!("{count} messages waiting to send. Stop puts them back in the box.")
-                    }
-                })
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .gap_x(t.space.compact)
+                .sovra_text(TextRole::Small, cx)
+                .text_color(cx.theme().muted_foreground)
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.text_secondary)
+                        .child(lead),
+                )
+                .child(div().min_w_0().child(rest))
         }))
         .children(files.filter(|draft| !draft.files.is_empty()).map(|draft| {
             h_flex()
@@ -308,11 +316,11 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                         )
                 }))
         }))
-        .children(files.and_then(|draft| draft.notice.as_ref()).map(|notice| {
-            div()
-                .sovra_text(TextRole::Caption, cx)
-                .child(notice.clone())
-        }))
+        .children(
+            files
+                .and_then(|draft| draft.notice.as_ref())
+                .map(|notice| div().sovra_text(TextRole::Small, cx).child(notice.clone())),
+        )
         .children(
             files
                 .and_then(|draft| {
@@ -326,7 +334,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 })
                 .map(|message| {
                     div()
-                        .sovra_text(TextRole::Caption, cx)
+                        .sovra_text(TextRole::Small, cx)
                         .text_color(cx.theme().danger)
                         .child(message.clone())
                 }),
@@ -355,8 +363,9 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
         .children(crate::team_view::composer_team_note(shell, cx))
         .children(crate::voice_view::composer_status(shell, cx))
         .child(
-            bar.child(render_options(shell, cx))
-                .child(
+            bar.child(design::pill_slot(render_options(shell, cx), cx))
+                .children(chip_in_box.map(|chip| design::pill_chip_slot(chip, cx)))
+                .child(design::pill_field(
                     v_flex()
                         .id("chat-composer-input")
                         .test_support()
@@ -368,9 +377,10 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                                 composer_input,
                             )
                         })
-                        .flex_1()
+                        .w_full()
                         .min_w_0()
-                        .py(t.space.compact)
+                        // The pill's own inset is the room above and below
+                        // the words, so one line makes the drawing's 52.
                         .gap(t.space.hair)
                         .child(
                             Textarea::new(composer_input)
@@ -465,19 +475,26 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                                 )
                                 .child(placeholder)
                         })),
-                )
-                .child(crate::voice_view::microphone(shell, cx))
+                    cx,
+                ))
+                .child(design::pill_slot(
+                    crate::voice_view::microphone(shell, cx),
+                    cx,
+                ))
                 .children(generating.then(|| {
-                    design::round_icon_button("composer-stop-btn", c.send_size)
-                        .icon(IconName::Square)
-                        .accessibility_label(design::chrome(cx, ChromeKey::ChatStop))
-                        .bg(cx.theme().danger)
-                        .text_color(cx.theme().danger_foreground)
-                        .on_click(
-                            cx.listener(|shell, _, window, cx| shell.stop_generating(window, cx)),
-                        )
+                    design::pill_slot(
+                        design::round_icon_button("composer-stop-btn", c.send_size)
+                            .icon(IconName::Square)
+                            .accessibility_label(design::chrome(cx, ChromeKey::ChatStop))
+                            .bg(cx.theme().danger)
+                            .text_color(cx.theme().danger_foreground)
+                            .on_click(cx.listener(|shell, _, window, cx| {
+                                shell.stop_generating(window, cx);
+                            })),
+                        cx,
+                    )
                 }))
-                .child(send),
+                .child(design::pill_slot(send, cx)),
         )
         .children(render_hint(shell, has_files, cx))
 }
@@ -545,8 +562,9 @@ impl Shell {
 /// The most lines the message box grows to before its text scrolls.
 pub(crate) const MOST_LINES: usize = 6;
 /// The same in a short window under the group this chat uses, which is always seen: a
-/// taller message would push **Send** out of view there.
-const LINES_UNDER_A_GROUP: usize = 3;
+/// taller message would push **Send** out of view there. The words of the pill stand
+/// at 15 on a taller line than before, so two of them take the room three did.
+const LINES_UNDER_A_GROUP: usize = 2;
 
 impl Shell {
     /// Gives the message box the lines there is room for, when that changed.
@@ -572,10 +590,10 @@ fn choices(
     short: bool,
     cx: &Context<Shell>,
 ) -> Option<AnyElement> {
-    let Some(group) = group else {
-        return model;
-    };
     let t = design::tokens(cx);
+    let Some(group) = group else {
+        return model.map(|model| h_flex().w_full().min_w_0().child(model).into_any_element());
+    };
     Some(
         h_flex()
             .id("composer-choices")
@@ -583,7 +601,6 @@ fn choices(
             .w_full()
             .min_w_0()
             .items_center()
-            .justify_center()
             .gap(t.space.compact)
             // One line in a short window: both names give way there.
             .when(!short, gpui_kit::Styled::flex_wrap)
@@ -593,6 +610,8 @@ fn choices(
     )
 }
 
+/// The chip that says who answers: the model in an ordinary chat, "To" and the
+/// helper or the team in their chat. A press opens the list of models either way.
 fn chat_model_controls(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let models = shell.models();
     let models = models.read(cx);
@@ -602,19 +621,32 @@ fn chat_model_controls(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEleme
         .find(|m| Some(&m.key) == models.state.preferences.active.as_ref());
     let name = current.map_or(readout::NO_CHAT_MODEL, |m| m.choice_label.as_str());
     let t = design::tokens(cx);
+    let to = crate::chat_view::recipient(&shell.state);
+    let (lead, shown) = match &to {
+        Some(who) => (Some("To"), who.clone()),
+        None => (None, name.to_owned()),
+    };
+    design::message_chip_button(
+        "chat-model-chip",
+        design::ChipKind::To,
+        lead,
+        shown,
+        shell.chat_model_picker.is_some(),
+        cx,
+    )
     // The phones find the button by its spoken label. A person only needs the name.
-    design::button("chat-model-chip", name.to_owned(), cx)
-        .ghost()
-        .dropdown_caret(true)
-        .flex_shrink_0()
-        .accessibility_label(readout::chat_model_chip_label(name))
-        .disabled(models.pending_activation.is_some())
-        .when(shell.short_window, |chip| {
-            chip.h(t.layout.compact_control_height)
-                .min_h(t.layout.compact_control_height)
-                .px(t.space.small)
-        })
-        .on_click(cx.listener(|shell, _, window, cx| shell.choose_chat_model(window, cx)))
+    .accessibility_label(readout::chat_model_chip_label(name))
+    .tooltip(if to.is_some() {
+        format!("Answers with {name}. Press to choose another AI")
+    } else {
+        "Choose the AI that answers".to_owned()
+    })
+    .disabled(models.pending_activation.is_some())
+    .when(shell.short_window, |chip| {
+        chip.h(t.layout.compact_control_height)
+            .min_h(t.layout.compact_control_height)
+    })
+    .on_click(cx.listener(|shell, _, window, cx| shell.choose_chat_model(window, cx)))
 }
 
 /// Own the search only while choosing. The draft and the transcript stay in
@@ -886,7 +918,7 @@ fn render_hint(shell: &Shell, has_files: bool, cx: &Context<Shell>) -> Option<An
                 .min_w_0()
                 .max_w_full()
                 .aria_label(hint)
-                .sovra_text(TextRole::Caption, cx)
+                .sovra_text(TextRole::Fine, cx)
                 .text_color(cx.theme().muted_foreground)
                 .child(design::text_with_slash_pills("composer", hint, cx)),
         )

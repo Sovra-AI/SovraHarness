@@ -239,17 +239,17 @@ fn row(
 /// Which group this chat uses, and the way to change it. Nothing for a computer that
 /// is in no group.
 pub(crate) fn chip(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    use gpui_kit::assets::IconName;
     if shell.state.chat_groups.mine().is_empty() {
         return None;
     }
     let t = design::tokens(cx);
     let state = &shell.state;
-    let (icon, shown, spoken) = if let Some(group) = state.chat_group() {
+    // The chip of the message box: a quiet word, then the name that counts.
+    let (lead, shown, spoken) = if let Some(group) = state.chat_group() {
         let name = &group.name;
         (
-            IconName::Users,
-            format!("Uses {name}"),
+            Some("Uses"),
+            name.clone(),
             format!("{} Press to change", means(name)),
         )
     } else if state.chat_is_kept_from_its_project() {
@@ -258,10 +258,10 @@ pub(crate) fn chip(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
             None => format!("Choose {JUST_ME}"),
         };
         let spoken = format!("{choose}. {KEPT_FROM_PROJECT}");
-        (IconName::Users, choose, spoken)
+        (None, choose, spoken)
     } else {
         (
-            IconName::User,
+            None,
             JUST_ME.to_owned(),
             format!(
                 "{JUST_ME}. {} Press to choose a group",
@@ -270,19 +270,22 @@ pub(crate) fn chip(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
         )
     };
     Some(
-        design::button("chat-group-chip", shown, cx)
-            .ghost()
-            .icon(Icon::new(icon))
-            .dropdown_caret(true)
-            .accessibility_label(spoken.clone())
-            .tooltip(spoken)
-            .when(shell.short_window, |chip| {
-                chip.h(t.layout.compact_control_height)
-                    .min_h(t.layout.compact_control_height)
-                    .px(t.space.small)
-            })
-            .on_click(cx.listener(|shell, _, window, cx| shell.choose_chat_group(window, cx)))
-            .into_any_element(),
+        design::message_chip_button(
+            "chat-group-chip",
+            design::ChipKind::To,
+            lead,
+            shown,
+            shell.chat_group_picker.is_some(),
+            cx,
+        )
+        .accessibility_label(spoken.clone())
+        .tooltip(spoken)
+        .when(shell.short_window, |chip| {
+            chip.h(t.layout.compact_control_height)
+                .min_h(t.layout.compact_control_height)
+        })
+        .on_click(cx.listener(|shell, _, window, cx| shell.choose_chat_group(window, cx)))
+        .into_any_element(),
     )
 }
 

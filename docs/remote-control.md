@@ -829,6 +829,9 @@ test their readers against. Change a name there and the phone apps change with i
 | The conversation | `Log` | `Code conversation` |
 | A request | `Comment` | its text |
 | A reply | `Article` | its text, as Markdown |
+| The line over a request | `Caption` | `You to #<number> <folder>`, or `You to <folder>` for a session without a number. It comes before the request. It is not a `Note`: an app takes a `Note` in the conversation for a line of it, or for the note of the step before, and an app that does not know `Caption` passes over it |
+| The line over the first reply of a request | `Caption` | `#<number> <helper> · <model> · <folder>`; the number is left out when the session has none, and the model on replies of earlier requests. No time is said: an entry carries none. Later replies of the same request have no line |
+| The mark beside that line | `Image` | `Sovra logo` for Sovra's own helper, otherwise the program's name |
 | One step of the helper's work | `ListItem` | `<what it is> · <state>`; the state is after the last ` · ` and is one of `Waiting for you`, `Running`, `Running in background`, `Done`, `Declined`, `Blocked`, `Didn't work`. `expanded` is present when the step has a change or output to show; pressing the step opens or closes it |
 | What a finished step came back with | none | a few words, inside the step's bounds |
 | All of a long step that waits for an answer | `Note` | everything it would run or send, with its line breaks, after the step; a short one has only its `ListItem`. Longer than one label carries, it begins by saying how many characters are missing |

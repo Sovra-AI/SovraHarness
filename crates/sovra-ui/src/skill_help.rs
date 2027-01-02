@@ -1,7 +1,7 @@
 //! In-chat help is transient. It never becomes a saved turn or model context.
 use gpui_kit::component::{Sizable as _, button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::{
@@ -11,7 +11,7 @@ use sovra_core::{
 
 use crate::{
     RuntimeClient,
-    design::{self, SovraStyled as _, Surface, TextRole},
+    design::{self, SovraStyled as _, TextRole},
     shell::Shell,
 };
 
@@ -329,8 +329,10 @@ pub(crate) fn render(
             v_flex()
                 .w_full()
                 .gap(t.space.small)
-                .sovra_surface(Surface::Subtle, cx)
-                .p(t.space.medium)
+                // Flat, with the radius of a card in the conversation.
+                .bg(t.subtle)
+                .rounded(t.radius.input)
+                .p(t.cockpit.inset)
                 .child(
                     div()
                         .id("chat-group-names")
@@ -364,8 +366,9 @@ pub(crate) fn render(
         .w_full()
         .min_w_0()
         .gap(t.space.small)
-        .sovra_surface(Surface::Matte, cx)
-        .p(t.space.medium)
+        .bg(t.matte)
+        .rounded(t.radius.input)
+        .p(t.cockpit.inset)
         .child(
             div()
                 .min_w_0()
@@ -429,8 +432,11 @@ pub(crate) fn render(
                 .flex_wrap()
                 .items_center()
                 .gap(t.space.small)
-                .sovra_surface(Surface::Matte, cx)
-                .p(t.space.small)
+                // One thing the skill can do: the shape of a choice on a card.
+                .bg(t.matte)
+                .rounded(t.cockpit.row_radius)
+                .py(t.cockpit.gap)
+                .px(t.cockpit.inset)
                 .child(
                     v_flex()
                         .min_w_0()
@@ -439,13 +445,16 @@ pub(crate) fn render(
                         .child(
                             div()
                                 .min_w_0()
-                                .sovra_text(TextRole::Body, cx)
+                                .whitespace_normal()
+                                .sovra_text(TextRole::Detail, cx)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .child(label.clone()),
                         )
                         .child(
                             div()
                                 .min_w_0()
-                                .sovra_text(TextRole::Caption, cx)
+                                .whitespace_normal()
+                                .sovra_text(TextRole::Small, cx)
                                 .text_color(t.text_secondary)
                                 .child(detail),
                         ),

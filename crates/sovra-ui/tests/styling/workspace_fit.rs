@@ -446,7 +446,15 @@ fn workspace_pages_follow_the_pane(cx: &mut TestAppContext) {
                         .column_width
                         .to_pixels(window.rem_size());
                     assert!(composer.size.width <= cap + px(2.));
-                    assert_centred(composer, main, "chat");
+                    // The words stand after the chip inside the pill, so the
+                    // pill is what is centred, at the drawing's frame.
+                    let bar = window.find("sovra-composer-bar").bounds();
+                    let frame = design::tokens(cx)
+                        .cockpit
+                        .column_width
+                        .to_pixels(window.rem_size());
+                    assert!(bar.size.width <= frame + px(2.), "{bar:?}");
+                    assert_centred(bar, main, "chat");
                 }
 
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Schedules, cx));

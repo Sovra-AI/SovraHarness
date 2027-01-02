@@ -70,8 +70,10 @@ impl CodeView {
                     .truncate()
                     .role(Role::Status)
                     .aria_label(format!("{status}: {}", goal.objective))
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
+                    // One quiet line over the message box, as the drawing's
+                    // line about what comes next.
+                    .sovra_text(TextRole::Small, cx)
+                    .text_color(cx.theme().muted_foreground)
                     .child(format!("{lead}: {}", goal.objective)),
             );
         let controls: &[(&str, &str, &str)] = match goal.status {
@@ -111,23 +113,24 @@ impl CodeView {
             .aria_label(readout::GOAL)
             .w_full()
             .min_w_0()
+            .flex_shrink_0()
             .gap(t.space.compact)
-            .child(line);
+            .child(line.min_h(t.cockpit.pill_height));
         if expanded {
             panel = panel.child(
                 v_flex()
                     .w_full()
                     .min_w_0()
                     .gap(t.space.compact)
-                    .p(t.space.small)
-                    .rounded(t.radius.small)
-                    .sovra_surface(Surface::Subtle, cx)
+                    .p(t.cockpit.inset)
+                    .rounded(t.cockpit.line_radius)
+                    .bg(t.subtle)
                     .child(
                         div()
                             .w_full()
                             .min_w_0()
                             .whitespace_normal()
-                            .sovra_text(TextRole::Body, cx)
+                            .sovra_text(TextRole::Note, cx)
                             .child(goal.objective.clone()),
                     )
                     .child(
@@ -135,7 +138,7 @@ impl CodeView {
                             .w_full()
                             .min_w_0()
                             .whitespace_normal()
-                            .sovra_text(TextRole::Caption, cx)
+                            .sovra_text(TextRole::Small, cx)
                             .text_color(t.text_secondary)
                             .child(format!(
                                 "{} · {} of {} continuation rounds",
@@ -302,9 +305,9 @@ impl CodeView {
                 .min_w_0()
                 .flex_shrink_0()
                 .gap(t.space.compact)
-                .p(t.space.small)
-                .rounded(t.radius.small)
-                .sovra_surface(Surface::Subtle, cx)
+                .p(t.cockpit.inset)
+                .rounded(t.cockpit.line_radius)
+                .bg(t.subtle)
                 .child(
                     div()
                         .id(id("question"))
@@ -314,7 +317,7 @@ impl CodeView {
                         .w_full()
                         .min_w_0()
                         .whitespace_normal()
-                        .sovra_text(TextRole::Body, cx)
+                        .sovra_text(TextRole::Note, cx)
                         .child(GOAL_CHOICE_QUESTION),
                 )
                 .child(
@@ -322,7 +325,7 @@ impl CodeView {
                         .w_full()
                         .min_w_0()
                         .whitespace_normal()
-                        .sovra_text(TextRole::Caption, cx)
+                        .sovra_text(TextRole::Small, cx)
                         .text_color(t.text_secondary)
                         .child(words),
                 )

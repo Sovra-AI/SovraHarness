@@ -9,9 +9,9 @@ use gpui_kit::component::{
     button::ButtonVariants as _, h_flex, input::Input, v_flex,
 };
 use gpui_kit::{
-    AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
-    div, prelude::FluentBuilder as _,
+    AnyElement, App, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
 use sovra_core::code::question::{QuestionPrompt, QuestionReply};
 use sovra_core::code::{
@@ -22,7 +22,7 @@ use sovra_core::voice::{VoiceActivity, VoiceCommand, VoiceState};
 
 use super::CodeView;
 use super::rows::{self, Draw, Looks, RowId};
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, AvatarSize, RoundMark, SovraStyled as _, Standing, TextRole};
 
 /// How many lines of a running command's output show under its row.
 const LIVE_OUTPUT_LINES: usize = 3;
@@ -41,6 +41,61 @@ fn call_icon(call: &CodeCall) -> IconName {
             CallKind::Todos => IconName::ListChecks,
             CallKind::Service => IconName::Plug,
         },
+    }
+}
+
+/// Who answers in a session and where, for the line over a message.
+pub(super) struct Speaker {
+    /// The session's number in its project, where it has one.
+    pub(super) number: Option<u32>,
+    /// The helper or program that does the work: "Sovra", "Claude".
+    pub(super) name: String,
+    /// The model it uses now. A reply of an earlier request may have been written
+    /// by another, so only the newest request's replies say it.
+    pub(super) model: Option<String>,
+    /// The folder or worktree the session works in.
+    pub(super) place: String,
+}
+
+impl Speaker {
+    /// "#1 Claude · Sonnet": the part of a reply's caption that stands out.
+    fn lead(&self, with_model: bool) -> String {
+        let mut lead = match self.number {
+            Some(number) => format!("#{number} {}", self.name),
+            None => self.name.clone(),
+        };
+        if let Some(model) = self.model.as_deref().filter(|_| with_model) {
+            lead.push_str(" · ");
+            lead.push_str(model);
+        }
+        lead
+    }
+
+    /// "You to #1 checkout": the line over the person's own message.
+    fn you_to(&self) -> String {
+        match self.number {
+            Some(number) => format!("You to #{number} {}", self.place),
+            None => format!("You to {}", self.place),
+        }
+    }
+}
+
+/// Joins the rail of a step to the rail of the step above it, over the room
+/// between the two rows. Each step stays a row of its own (`rows`), so the line
+/// is drawn out of the lower row, which stands in a `relative` box.
+fn rail_joint(cx: &App) -> gpui_kit::Div {
+    let t = design::tokens(cx);
+    let measures = design::chat_measures(cx);
+    let joint = div()
+        .absolute()
+        .top(-measures.row_gap)
+        .h(measures.row_gap)
+        .w(t.layout.hairline * 2.)
+        .bg(cx.theme().border);
+    if design::is_rtl(cx) {
+        joint.right(measures.indent)
+    } else {
+        joint.left(measures.indent)
     }
 }
 
@@ -149,6 +204,7 @@ impl CodeView {
     pub(super) fn transcript(
         &self,
         session: &CodeSessionSummary,
+        speaker: &Speaker,
         transcript: Option<&CodeTranscript>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -249,10 +305,19 @@ impl CodeView {
             cx,
         );
         column = column.children(notice.inspect(|_| pass.other()));
+        let you_to = speaker.you_to();
+        // The newest request: its replies were written by the model that shows.
+        let newest_turn = starts.last().copied();
+        // Whether a reply of this request already stands under its mark and caption,
+        // and whether the row above is a step on the rail.
+        let (mut spoke, mut rail_above) = (false, false);
         for (position, entry) in entries.iter().enumerate() {
             // Lasting: the oldest entries of a very long conversation are let go, and
             // counting from what is left would give every row a new name each time.
             let index = removed + position;
+            if matches!(entry, CodeEntry::Prompt(_)) {
+                spoke = false;
+            }
             // Empty prompts retain turn boundaries for undo without exposing the
             // automatic goal continuation instructions in the conversation.
             if matches!(entry, CodeEntry::Prompt(text) if text.is_empty()) {
@@ -270,17 +335,19 @@ impl CodeView {
                     let key = format!("ready:{}", call.call_id);
                     ready_open = self.expanded.contains(&key);
                     let looks = Looks::default().with((steps, ready_open)).done();
+                    let joint = rail_above;
                     column =
                         column.child(match pass.row(RowId::Ready(key.clone()), looks, false) {
                             Draw::PutAway(row) => row,
-                            Draw::Full => Self::getting_ready(key, steps, ready_open, cx),
+                            Draw::Full => Self::getting_ready(key, steps, ready_open, joint, cx),
                         });
+                    rail_above = true;
                 }
                 if ready_open {
                     column = column.child(
                         match pass.row(RowId::Entry(index), self.call_looks(call), busy(call)) {
                             Draw::PutAway(row) => row,
-                            Draw::Full => self.call_row(session, call, None, window, cx),
+                            Draw::Full => self.call_row(session, call, None, true, window, cx),
                         },
                     );
                 }
@@ -288,13 +355,47 @@ impl CodeView {
             }
             let last = position + 1 == entries.len();
             let returnable = !running && starts.binary_search(&index).is_ok();
+            let asked = |call: &CodeCall| {
+                call.state == CallState::Asking
+                    || question
+                        .as_ref()
+                        .is_some_and(|(open, _)| *open == call.call_id)
+            };
+            // The mark and the caption stand over the first reply of a request only:
+            // one helper answers here, and a request with many steps has many replies.
+            let head = match entry {
+                CodeEntry::Reply { text, thinking } => {
+                    let shows = !text.trim().is_empty()
+                        || (self.show_thinking && !thinking.trim().is_empty());
+                    let head = shows && !spoke;
+                    spoke |= shows;
+                    head
+                }
+                CodeEntry::Notice { .. } => {
+                    spoke = false;
+                    false
+                }
+                CodeEntry::Prompt(_) | CodeEntry::Call(_) => false,
+            };
+            let lead = if head {
+                speaker.lead(newest_turn.is_none_or(|start| index >= start))
+            } else {
+                String::new()
+            };
+            let joint = rail_above;
+            rail_above = matches!(entry, CodeEntry::Call(call) if !asked(call));
             let looks = match entry {
-                CodeEntry::Prompt(text) => Looks::default().with((0, returnable)).text(text),
-                CodeEntry::Reply { text, thinking } => Looks::default()
-                    .with((1, !running || !last, self.show_thinking))
+                CodeEntry::Prompt(text) => Looks::default()
+                    .with((0, returnable))
                     .text(text)
-                    .text(if self.show_thinking { thinking } else { "" }),
-                CodeEntry::Call(call) => Looks::default().with((2, self.call_looks(call))),
+                    .text(&you_to),
+                CodeEntry::Reply { text, thinking } => Looks::default()
+                    .with((1, !running || !last, self.show_thinking, head))
+                    .text(text)
+                    .text(if self.show_thinking { thinking } else { "" })
+                    .text(&lead)
+                    .text(if head { &speaker.place } else { "" }),
+                CodeEntry::Call(call) => Looks::default().with((2, self.call_looks(call), joint)),
                 CodeEntry::Notice { text, error } => Looks::default().with((3, *error)).text(text),
             };
             // What works, asks, is being written or is being read aloud is always
@@ -308,144 +409,186 @@ impl CodeView {
                 continue;
             }
             column = column.child(match entry {
-                CodeEntry::Prompt(text) => h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .justify_end()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(t.space.compact)
-                    .child(self.message_play_button(session_id, index, text, "code-play-message", cx))
-                    .children(
-                        voice
-                            .as_ref()
-                            .map(|state| self.reading_controls(index, state, cx))
-                            .unwrap_or_default(),
-                    )
-                    // Every request can be gone back to, as OpenCode reverts a message.
-                    .children(returnable.then(|| {
-                        let (session_id, entry) = (session_id.to_owned(), index);
-                        design::button(("code-fork", entry), "", cx)
-                            .ghost()
-                            .small()
-                            .icon(IconName::Copy)
-                            .accessibility_label("Start a new session from before this request")
-                            .tooltip("Copies the conversation before this request into a new session, with this request ready to change. Your files stay as they are.")
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.dispatch(
-                                    CodeCommand::Fork {
-                                        session_id: session_id.clone(),
-                                        entry: Some(entry),
-                                    },
+                CodeEntry::Prompt(text) => {
+                    // Beside the bubble, level with its last line, and quiet: the
+                    // caption over it stays one clean line.
+                    let buttons = h_flex()
+                        .items_center()
+                        .gap(t.space.hair)
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.message_play_button(
+                            session_id,
+                            index,
+                            text,
+                            "code-play-message",
+                            cx,
+                        ))
+                        .children(
+                            voice
+                                .as_ref()
+                                .map(|state| self.reading_controls(index, state, cx))
+                                .unwrap_or_default(),
+                        )
+                        // Every request can be gone back to, as OpenCode reverts a message.
+                        .children(returnable.then(|| {
+                            let (session_id, entry) = (session_id.to_owned(), index);
+                            design::button(("code-fork", entry), "", cx)
+                                .ghost()
+                                .small()
+                                .icon(IconName::Copy)
+                                .accessibility_label("Start a new session from before this request")
+                                .tooltip("Copies the conversation before this request into a new session, with this request ready to change. Your files stay as they are.")
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.dispatch(
+                                        CodeCommand::Fork {
+                                            session_id: session_id.clone(),
+                                            entry: Some(entry),
+                                        },
+                                        cx,
+                                    );
+                                }))
+                        }))
+                        .children(returnable.then(|| {
+                            let (session_id, entry) = (session_id.to_owned(), index);
+                            design::button(("code-go-back", entry), "", cx)
+                                .ghost()
+                                .small()
+                                .icon(IconName::Undo2)
+                                .accessibility_label("Go back to before this request")
+                                .tooltip("Puts the files and the conversation back as they were before this request.")
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.dispatch(
+                                        CodeCommand::RevertToEntry {
+                                            session_id: session_id.clone(),
+                                            entry,
+                                        },
+                                        cx,
+                                    );
+                                }))
+                        }));
+                    let words = div()
+                        .id(("code-prompt", index))
+                        .test_support()
+                        // Phones and screen readers read the conversation through
+                        // these, as they do in Chat.
+                        .role(Role::Comment)
+                        .aria_label(text.clone())
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(text.clone());
+                    // The bubble's own 5 above and below are inside this row, so
+                    // the height kept for it holds them.
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .child(
+                            design::own_bubble(("code-prompt-bubble", index), words)
+                                .caption(design::caption(
+                                    ("code-prompt-caption", index),
+                                    "",
+                                    you_to.clone(),
                                     cx,
-                                );
-                            }))
-                    }))
-                    .children(returnable.then(|| {
-                        let (session_id, entry) = (session_id.to_owned(), index);
-                        design::button(("code-go-back", entry), "", cx)
-                            .ghost()
-                            .small()
-                            .icon(IconName::Undo2)
-                            .accessibility_label("Go back to before this request")
-                            .tooltip("Puts the files and the conversation back as they were before this request.")
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.dispatch(
-                                    CodeCommand::RevertToEntry {
-                                        session_id: session_id.clone(),
-                                        entry,
-                                    },
-                                    cx,
-                                );
-                            }))
-                    }))
-                    .child(
-                        div()
-                            .id(("code-prompt", index))
-                            .test_support()
-                            // Phones and screen readers read the conversation through
-                            // these, as they do in Chat.
-                            .role(Role::Comment)
-                            .aria_label(text.clone())
-                            .max_w(t.layout.reading_width)
-                            .min_w_0()
-                            .px(t.space.medium)
-                            .py(t.space.small)
-                            .whitespace_normal()
-                            .sovra_surface(Surface::UserBubble, cx)
-                            .sovra_text(TextRole::Body, cx)
-                            .child(text.clone()),
-                    )
-                    .into_any_element(),
+                                ))
+                                .beside(buttons),
+                        )
+                        .into_any_element()
+                }
                 CodeEntry::Reply { text, thinking } => {
-                    let mut reply = v_flex().w_full().min_w_0().gap(t.space.small);
+                    let mut body = v_flex().w_full().min_w_0().gap(t.space.compact);
                     // Only the last reply can still receive streamed text. Earlier
                     // replies stay readable while the next part of a turn runs.
                     let reply_finished = !running || !last;
+                    let has_text = !text.trim().is_empty();
+                    let mut controls: Vec<AnyElement> = Vec::new();
+                    if has_text && reply_finished {
+                        controls.push(
+                            self.message_play_button(
+                                session_id,
+                                index,
+                                text,
+                                "code-play-message",
+                                cx,
+                            )
+                            .into_any_element(),
+                        );
+                        controls.extend(
+                            voice
+                                .as_ref()
+                                .map(|state| self.reading_controls(index, state, cx))
+                                .unwrap_or_default(),
+                        );
+                    }
+                    // Under its caption the reply is started from the caption's end;
+                    // a later part of the request keeps a row of its own for that.
+                    let (in_caption, above) = if head {
+                        (controls, Vec::new())
+                    } else {
+                        (Vec::new(), controls)
+                    };
                     if self.show_thinking && !thinking.trim().is_empty() {
-                        reply = reply.child(
+                        body = body.child(
                             div()
+                                .id(("code-reply-thinking", index))
                                 .w_full()
                                 .min_w_0()
-                                .pl(t.space.medium)
+                                // Thought can run to pages: it scrolls in its own
+                                // room, so the answer is not pushed out of sight.
+                                .max_h(t.chat.thinking_max_height)
+                                .overflow_y_scroll()
+                                .pl(t.cockpit.inset)
                                 .border_l_2()
                                 .border_color(t.chat.thinking_rule)
                                 .whitespace_normal()
-                                .sovra_text(TextRole::Caption, cx)
+                                .sovra_text(TextRole::Small, cx)
                                 .text_color(t.text_secondary)
                                 .child(thinking.clone()),
                         );
                     }
-                    if !text.trim().is_empty() {
-                        if reply_finished {
-                            reply = reply.child(
+                    let mut room = None;
+                    if has_text {
+                        if !above.is_empty() {
+                            body = body.child(
                                 h_flex()
                                     .w_full()
                                     .min_w_0()
                                     .flex_wrap()
                                     .items_center()
-                                    .gap(t.space.compact)
-                                    .child(self.message_play_button(
-                                        session_id,
-                                        index,
-                                        text,
-                                        "code-play-message",
-                                        cx,
-                                    ))
-                                    .children(
-                                        voice
-                                            .as_ref()
-                                            .map(|state| self.reading_controls(index, state, cx))
-                                            .unwrap_or_default(),
-                                    ),
+                                    .justify_end()
+                                    .gap(t.space.hair)
+                                    .children(above),
                             );
                         }
-                        let (state, room) = self.rows.text(index, text, cx);
-                        reply = reply.when_some(room, gpui_kit::Styled::min_h);
-                        reply = reply.child(
-                            div()
-                                .id(("code-reply-text", index))
-                                .test_support()
-                                .role(Role::Article)
-                                .aria_label(text.clone())
-                                .w_full()
-                                .min_w_0()
-                                .sovra_text(TextRole::Reading, cx)
-                                .child(
-                                    gpui_kit::component::text::TextView::new(&state)
-                                        .selectable(true)
-                                        .scrollable(false),
-                                ),
+                        let (state, reserved) = self.rows.text(index, text, cx);
+                        room = reserved;
+                        // Paragraphs keep the reading measure inside the wider frame.
+                        body = body.child(
+                            design::chat_prose(cx).child(
+                                div()
+                                    .id(("code-reply-text", index))
+                                    .test_support()
+                                    .role(Role::Article)
+                                    .aria_label(text.clone())
+                                    .w_full()
+                                    .min_w_0()
+                                    .child(
+                                        gpui_kit::component::text::TextView::new(&state)
+                                            .style(design::chat_markdown_style(cx))
+                                            .selectable(true)
+                                            .scrollable(false),
+                                    ),
+                            ),
                         );
-                        let (saved_text, session) = (text.clone(), session_id.to_owned());
-                        reply = reply.child(
+                        let (saved_text, saved_from) = (text.clone(), session_id.to_owned());
+                        // Always in sight: everything a helper writes can be saved.
+                        let mut under = design::action_row(cx).child(
                             design::button(("code-save-reply", index), "Save", cx)
                                 .ghost()
+                                .small()
                                 .icon(IconName::Bookmark)
                                 .accessibility_label("Save this answer to Saved work")
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     let from_group = view.shell.upgrade().and_then(|shell| {
-                                        shell.read(cx).state.code.board.notes_from(&session)
+                                        shell.read(cx).state.code.board.notes_from(&saved_from)
                                     });
                                     let draft = sovra_core::artifacts::draft_from_reply(
                                         &saved_text,
@@ -467,7 +610,7 @@ impl CodeView {
                                 })),
                         );
                         if reply_finished && text.len() >= 800 {
-                            reply = reply.child(self.message_play_button(
+                            under = under.child(self.message_play_button(
                                 session_id,
                                 index,
                                 text,
@@ -475,15 +618,51 @@ impl CodeView {
                                 cx,
                             ));
                         }
+                        body = body.child(under);
                     }
-                    reply.into_any_element()
+                    let row = if head {
+                        // Sovra's own helper keeps the logo; a program has its letters.
+                        let mark = match session.engine.as_deref() {
+                            Some(engine) => design::avatar(
+                                ("code-reply-avatar", index),
+                                Some(engine),
+                                AvatarSize::Reply,
+                            )
+                            .into_any_element(),
+                            None => design::logo_mark(
+                                ("code-reply-avatar", index),
+                                AvatarSize::Reply,
+                                None,
+                                cx,
+                            )
+                            .into_any_element(),
+                        };
+                        let caption = design::caption(
+                            ("code-reply-caption", index),
+                            lead,
+                            speaker.place.clone(),
+                            cx,
+                        )
+                        .children(in_caption);
+                        design::reply_row(mark, caption, body, cx)
+                    } else {
+                        design::reply_row_continued(body, cx)
+                    };
+                    // The reply's own 5 above and below are inside this row, so the
+                    // height kept for it holds them.
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .when_some(room, gpui_kit::Styled::min_h)
+                        .child(row)
+                        .into_any_element()
                 }
                 CodeEntry::Call(call) => {
                     let card = question
                         .as_ref()
                         .filter(|(open, _)| *open == call.call_id)
                         .map(|(_, questions)| questions.as_slice());
-                    self.call_row(session, call, card, window, cx)
+                    self.call_row(session, call, card, joint, window, cx)
                 }
                 CodeEntry::Notice { text, error } => {
                     // A conversation saved before a stop was said plainly reads so too.
@@ -492,23 +671,18 @@ impl CodeView {
                     } else {
                         (text.clone(), false)
                     };
-                    div()
-                    .id(("code-notice", index))
-                    .test_support()
-                    .w_full()
-                    .min_w_0()
-                    .whitespace_normal()
-                    // A note says how a turn ended; Status is kept for work under way.
-                    .role(if error { Role::Alert } else { Role::Note })
-                    .aria_label(text.clone())
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(if error {
-                        cx.theme().danger
+                    // How a turn ended is neither good nor bad news: the tick is
+                    // kept for what worked.
+                    let mark = if error {
+                        RoundMark::Problem
                     } else {
-                        t.text_secondary
-                    })
-                    .child(text)
-                    .into_any_element()
+                        RoundMark::Quiet
+                    };
+                    design::event_row(("code-notice", index), mark, text.clone(), cx)
+                        // A note says how a turn ended; Status is kept for work under way.
+                        .role(if error { Role::Alert } else { Role::Note })
+                        .aria_label(text)
+                        .into_any_element()
                 }
             });
         }
@@ -529,14 +703,14 @@ impl CodeView {
                     let summary = readout::turn_summary(changes.len(), added, removed);
                     pass.other();
                     column = column.child(
-                        div()
-                            .id("code-turn-summary")
-                            .test_support()
-                            .role(Role::Note)
-                            .aria_label(summary.clone())
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(t.text_secondary)
-                            .child(summary),
+                        design::event_row(
+                            "code-turn-summary",
+                            RoundMark::Done,
+                            summary.clone(),
+                            cx,
+                        )
+                        .role(Role::Note)
+                        .aria_label(summary),
                     );
                 }
             }
@@ -561,38 +735,24 @@ impl CodeView {
     }
 
     /// One row for a run of the helper's own housekeeping, which opens to show it.
-    fn getting_ready(key: String, steps: usize, open: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn getting_ready(
+        key: String,
+        steps: usize,
+        open: bool,
+        joint: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
-        let words = match steps {
-            1 => format!("{} · 1 step", plain::GETTING_READY),
-            steps => format!("{} · {steps} steps", plain::GETTING_READY),
+        let count = match steps {
+            1 => "1 step".to_owned(),
+            steps => format!("{steps} steps"),
         };
-        h_flex()
-            .id(SharedString::from(format!("code-getting-ready-{key}")))
-            .test_support()
-            .role(Role::ListItem)
-            .aria_label(words.clone())
-            .aria_expanded(open)
+        let words = format!("{} · {count}", plain::GETTING_READY);
+        let line = h_flex()
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
             .items_center()
-            .px(t.space.medium)
-            .py(t.space.small)
-            .sovra_surface(Surface::Subtle, cx)
-            .cursor_pointer()
-            .child(design::status_icon(IconName::Settings, |icon| {
-                icon.small().text_color(t.text_secondary)
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
-                    .child(words),
-            )
+            .gap(t.space.small)
             .child(
                 Icon::new(if open {
                     IconName::ChevronDown
@@ -601,12 +761,35 @@ impl CodeView {
                 })
                 .small(),
             )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cx.theme().foreground)
+                    .child(plain::GETTING_READY),
+            )
+            .child(div().min_w_0().truncate().child(format!("· {count}")));
+        let header = design::step_row(None, line, None, false, cx)
+            .id(SharedString::from(format!("code-getting-ready-{key}")))
+            .test_support()
+            .role(Role::ListItem)
+            .aria_label(words)
+            .aria_expanded(open)
+            .min_h(t.cockpit.fold_height)
+            .items_center()
+            .cursor_pointer()
             .on_click(cx.listener(move |view, _, _, cx| {
                 if !view.expanded.remove(&key) {
                     view.expanded.insert(key.clone());
                 }
                 cx.notify();
-            }))
+            }));
+        div()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .children(joint.then(|| rail_joint(cx)))
+            .child(design::steps_rail([header], cx))
             .into_any_element()
     }
 
@@ -637,7 +820,7 @@ impl CodeView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .sovra_text(TextRole::Body, cx)
+                    .sovra_text(TextRole::Note, cx)
                     .child(headline.clone()),
             );
         if let Some(elapsed) = self.turn_elapsed(session_id) {
@@ -648,7 +831,7 @@ impl CodeView {
                     .role(Role::Timer)
                     .aria_label(elapsed.clone())
                     .flex_shrink_0()
-                    .sovra_text(TextRole::Caption, cx)
+                    .sovra_text(TextRole::Fine, cx)
                     .text_color(t.text_secondary)
                     .child(elapsed),
             );
@@ -658,12 +841,12 @@ impl CodeView {
             .test_support()
             .role(Role::Status)
             .aria_label(headline)
-            .w_full()
+            .flex_1()
             .min_w_0()
-            .gap(t.space.small)
-            .p(t.space.medium)
-            .rounded(t.radius.small)
-            .sovra_surface(Surface::Subtle, cx)
+            .gap(t.space.compact)
+            .p(t.cockpit.inset)
+            .rounded(t.cockpit.line_radius)
+            .bg(t.subtle)
             .child(head);
         if let Some(detail) = &activity.detail {
             card = card.child(
@@ -675,22 +858,26 @@ impl CodeView {
                     .min_w_0()
                     .whitespace_normal()
                     .font_family(cx.theme().mono_font_family.clone())
-                    .sovra_text(TextRole::Caption, cx)
+                    .sovra_text(TextRole::Small, cx)
                     .text_color(t.text_secondary)
                     .child(detail.clone()),
             );
         }
         let progress = activity.progress();
-        card.child(
-            div()
-                .id("code-working-progress")
-                .test_support()
-                .aria_label(progress.clone())
-                .w_full()
-                .min_w_0()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(progress),
+        // In the rail's family: it starts at the edge the replies' words start at.
+        design::chat_inset(
+            card.child(
+                div()
+                    .id("code-working-progress")
+                    .test_support()
+                    .aria_label(progress.clone())
+                    .w_full()
+                    .min_w_0()
+                    .sovra_text(TextRole::Small, cx)
+                    .text_color(t.text_secondary)
+                    .child(progress),
+            ),
+            cx,
         )
         .into_any_element()
     }
@@ -700,6 +887,7 @@ impl CodeView {
         session: &CodeSessionSummary,
         call: &CodeCall,
         question: Option<&[QuestionPrompt]>,
+        joint: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -720,23 +908,19 @@ impl CodeView {
         let exact_differs = !waits && words != call.summary.trim();
         let has_detail = call.change.is_some() || !call.output.is_empty() || exact_differs;
         let toggle_id = call.call_id.clone();
-        let mut header = h_flex()
-            .id(("code-call", hash(&call.call_id)))
-            .test_support()
+        let mut line = h_flex()
             .w_full()
             .min_w_0()
             .gap(t.space.small)
             .items_center()
-            // One step of the helper's work: what it is, then its state. A step that
-            // has a change or output to show says whether that is open.
-            .role(Role::ListItem)
-            .aria_label(readout::step_label(call))
-            .when(has_detail && !asking, |header| header.aria_expanded(open))
             .child(design::status_icon(call_icon(call), |icon| {
                 icon.small().text_color(match call.state {
                     CallState::Failed | CallState::Refused => cx.theme().danger,
                     CallState::Asking => t.accent.amber,
-                    _ => t.text_secondary,
+                    CallState::Running
+                    | CallState::Background
+                    | CallState::Declined
+                    | CallState::Done => t.text_secondary,
                 })
             }))
             .child(
@@ -747,9 +931,11 @@ impl CodeView {
                     // a long one has its own room below.
                     .map(|name| {
                         if waits {
-                            name.whitespace_normal().sovra_text(TextRole::Body, cx)
+                            name.whitespace_normal()
+                                .sovra_text(TextRole::Body, cx)
+                                .text_color(cx.theme().foreground)
                         } else {
-                            name.truncate().sovra_text(TextRole::Caption, cx)
+                            name.truncate()
                         }
                     })
                     .child(words),
@@ -758,33 +944,38 @@ impl CodeView {
             let (added, removed) = call.changes().fold((0, 0), |(added, removed), change| {
                 (added + change.added, removed + change.removed)
             });
-            header = header
+            line = line
                 .child(
                     div()
                         .flex_shrink_0()
-                        .sovra_text(TextRole::Caption, cx)
                         .text_color(t.diff.added_text)
                         .child(format!("+{added}")),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
-                        .sovra_text(TextRole::Caption, cx)
                         .text_color(t.diff.removed_text)
                         .child(format!("−{removed}")),
                 );
         }
         if !asking && call.state != CallState::Done {
-            header = header.child(
+            // The words say how it ended; the colour only repeats it.
+            line = line.child(
                 div()
                     .flex_shrink_0()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
+                    .text_color(match call.state {
+                        CallState::Failed | CallState::Refused => cx.theme().danger,
+                        CallState::Asking
+                        | CallState::Running
+                        | CallState::Background
+                        | CallState::Declined
+                        | CallState::Done => cx.theme().muted_foreground,
+                    })
                     .child(readout::step_state(call.state)),
             );
         } else if let Some(hint) = call.result_hint() {
             // What a finished look or command came back with, without opening it.
-            header = header.child(
+            line = line.child(
                 div()
                     .id(SharedString::from(format!(
                         "code-call-hint-{}",
@@ -793,22 +984,34 @@ impl CodeView {
                     .test_support()
                     .aria_label(hint.clone())
                     .flex_shrink_0()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
+                    .text_color(cx.theme().muted_foreground)
                     .child(hint),
             );
         }
         if has_detail && !asking {
+            line = line.child(
+                Icon::new(if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .small(),
+            );
+        }
+        // One step on the rail: 12.5 words, at least 26 high.
+        let mut header = design::step_row(None, line, None, false, cx)
+            .id(("code-call", hash(&call.call_id)))
+            .test_support()
+            .min_h(t.cockpit.fold_height)
+            .items_center()
+            // One step of the helper's work: what it is, then its state. A step that
+            // has a change or output to show says whether that is open.
+            .role(Role::ListItem)
+            .aria_label(readout::step_label(call))
+            .when(has_detail && !asking, |header| header.aria_expanded(open));
+        if has_detail && !asking {
             header = header
                 .cursor_pointer()
-                .child(
-                    Icon::new(if open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .small(),
-                )
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if !view.expanded.remove(&toggle_id) {
                         view.expanded.insert(toggle_id.clone());
@@ -819,17 +1022,7 @@ impl CodeView {
         let mut row = v_flex()
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
-            .px(t.space.medium)
-            .py(t.space.small)
-            .sovra_surface(
-                if asking {
-                    Surface::Elevated
-                } else {
-                    Surface::Subtle
-                },
-                cx,
-            )
+            .gap(t.space.compact)
             .child(header);
         // A command still running shows its latest lines right here, so a long build
         // or test run is never a silent spinner.
@@ -857,9 +1050,8 @@ impl CodeView {
                     .aria_label(tail.clone())
                     .w_full()
                     .min_w_0()
-                    .pl(t.space.large)
                     .font_family(cx.theme().mono_font_family.clone())
-                    .sovra_text(TextRole::Caption, cx)
+                    .sovra_text(TextRole::Small, cx)
                     .text_color(t.text_secondary)
                     .whitespace_normal()
                     .child(tail),
@@ -878,7 +1070,7 @@ impl CodeView {
                     .w_full()
                     .min_w_0()
                     .whitespace_normal()
-                    .sovra_text(TextRole::Caption, cx)
+                    .sovra_text(TextRole::Small, cx)
                     .text_color(t.text_secondary)
                     .child(note.clone()),
             );
@@ -900,7 +1092,7 @@ impl CodeView {
                         .min_w_0()
                         .whitespace_normal()
                         .font_family(cx.theme().mono_font_family.clone())
-                        .sovra_text(TextRole::Caption, cx)
+                        .sovra_text(TextRole::Small, cx)
                         .text_color(t.text_secondary)
                         .child(call.summary.clone()),
                 );
@@ -918,7 +1110,7 @@ impl CodeView {
                                 .min_w_0()
                                 .truncate()
                                 .font_family(cx.theme().mono_font_family.clone())
-                                .sovra_text(TextRole::Caption, cx)
+                                .sovra_text(TextRole::Small, cx)
                                 .text_color(t.text_secondary)
                                 .child(change.path.clone()),
                         )
@@ -934,12 +1126,22 @@ impl CodeView {
             }
         }
         if asking {
-            row = row.child(match question {
-                Some(questions) => self.question_card(session_id, &call.call_id, questions, cx),
-                None => self.approval(session_id, session.mode, call, cx),
-            });
+            // What waits for the person is the one thing that stands out: a card
+            // in the stream, with the colour of what needs them at its edge.
+            return design::ask_card(("code-ask", hash(&call.call_id)), Standing::Needs, cx)
+                .child(row.child(match question {
+                    Some(questions) => self.question_card(session_id, &call.call_id, questions, cx),
+                    None => self.approval(session_id, session.mode, call, cx),
+                }))
+                .into_any_element();
         }
-        row.into_any_element()
+        div()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .children(joint.then(|| rail_joint(cx)))
+            .child(design::steps_rail([row], cx))
+            .into_any_element()
     }
 
     /// The helper's questions. A lone single-choice question is answered by one
@@ -1386,7 +1588,7 @@ impl CodeView {
                             .flex_1()
                             .min_w_0()
                             .whitespace_normal()
-                            .sovra_text(TextRole::Caption, cx)
+                            .sovra_text(TextRole::Small, cx)
                             .text_color(t.text_secondary)
                             .child(explains),
                     )
@@ -1588,11 +1790,17 @@ fn todos(transcript: &CodeTranscript, cx: &mut Context<CodeView>) -> AnyElement 
         .aria_label(readout::PLAN)
         .w_full()
         .min_w_0()
+        .flex_1()
         .gap(t.space.compact)
-        .px(t.space.medium)
-        .py(t.space.small)
-        .sovra_surface(Surface::Subtle, cx)
-        .child(div().sovra_text(TextRole::Caption, cx).child(readout::PLAN));
+        .p(t.cockpit.inset)
+        .rounded(t.cockpit.line_radius)
+        .bg(t.subtle)
+        .child(
+            div()
+                .sovra_text(TextRole::Small, cx)
+                .font_weight(FontWeight::MEDIUM)
+                .child(readout::PLAN),
+        );
     for (index, item) in transcript.todos.iter().enumerate() {
         let (icon, color) = match item.status {
             TodoStatus::Completed => (IconName::CircleCheck, t.accent.green),
@@ -1617,7 +1825,7 @@ fn todos(transcript: &CodeTranscript, cx: &mut Context<CodeView>) -> AnyElement 
                         .flex_1()
                         .min_w_0()
                         .whitespace_normal()
-                        .sovra_text(TextRole::Caption, cx)
+                        .sovra_text(TextRole::Small, cx)
                         .when(
                             item.status == TodoStatus::Cancelled,
                             gpui_kit::Styled::line_through,
@@ -1626,5 +1834,6 @@ fn todos(transcript: &CodeTranscript, cx: &mut Context<CodeView>) -> AnyElement 
                 ),
         );
     }
-    list.into_any_element()
+    // In the rail's family: it starts at the edge the replies' words start at.
+    design::chat_inset(list, cx).into_any_element()
 }

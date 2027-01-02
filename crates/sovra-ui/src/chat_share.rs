@@ -5,10 +5,11 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, button::ButtonVariants as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
 };
 use sovra_core::Command;
@@ -101,17 +102,40 @@ impl ChatShare {
             .gap(t.space.compact);
         if let Some(group) = self.shared.get(message) {
             return Some(
+                // Done: the tick of something that worked, then the words.
                 row.child(
-                    caption(format!("✓ Shared with {group}"), cx)
-                        .id(("share-message-done", index))
-                        .aria_label(format!("Shared with {group}"))
-                        .test_support(),
+                    design::event_row(
+                        ("share-message-done", index),
+                        design::RoundMark::Done,
+                        format!("Shared with {group}"),
+                        cx,
+                    )
+                    .role(Role::Note)
+                    .aria_label(format!("Shared with {group}"))
+                    .w_auto()
+                    .pl_0()
+                    .pr_0(),
                 )
                 .into_any_element(),
             );
         }
         if self.is_waiting(message) {
-            return Some(row.child(caption("Sharing…", cx)).into_any_element());
+            return Some(
+                row.child(
+                    design::event_row(
+                        ("share-message-going", index),
+                        design::RoundMark::Quiet,
+                        "Sharing…",
+                        cx,
+                    )
+                    .role(Role::Status)
+                    .aria_label("Sharing…")
+                    .w_auto()
+                    .pl_0()
+                    .pr_0(),
+                )
+                .into_any_element(),
+            );
         }
         let send = |group: GroupId| {
             let message = message.to_owned();
@@ -159,9 +183,10 @@ impl ChatShare {
                     row.children(groups.iter().enumerate().map(|(place, group)| {
                         design::button(
                             ("share-message-to", index * 100 + place),
-                            format!("🏠 {}", group.name),
+                            group.name.clone(),
                             cx,
                         )
+                        .icon(IconName::Users)
                         .xsmall()
                         .accessibility_label(format!("Share this with {}", group.name))
                         .on_click(send(group.group))

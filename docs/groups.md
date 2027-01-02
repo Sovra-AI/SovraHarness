@@ -325,7 +325,8 @@ group.**
 
 ## Share files
 
-On **Groups → Shared**, press **Attach File** in the composer (or choose
+On **Groups → Shared**, press the paperclip (**Attach a file to share with your
+group**) in the note box (or choose
 **More options…** to send via `GroupShareSheet` to another group or circle).
 Files are encrypted in 256 KiB chunks verified by BLAKE3 `ContentHash` and
 transferred on demand over `sovra/group/3` streams with progress reporting.
@@ -347,9 +348,12 @@ disk (`AuditEvent::Purged`).
   A longer one becomes a shared document titled with its first line, cut to
   59 characters plus an ellipsis when that line is longer than 60.
 
-- In **Groups → Shared**, write a note in the composer (or attach a file),
-  choose an audience (`Everyone`, a **Circle**, or one person) using the
-  searchable audience dropdown, then press **Share**. Wait for confirmation. If
+- In **Groups → Shared**, write a note in the note box (or attach a file),
+  choose an audience (`Everyone`, a **Circle**, or one person) by pressing the
+  **To** chip at the start of the box, which opens a searchable list under it,
+  then press the round arrow (**Share**). In a narrow window or at a large text
+  size the chip stands above the box. The line under the box says **Sharing…**
+  while the note is on its way. Wait for confirmation. If
   sharing fails, your draft stays available. Once confirmed, the composer
   clears automatically without erasing newer words typed in flight.
 - **Correct** under a note opens its words in place. **Save** shares the right
@@ -487,8 +491,11 @@ group in the chats that should use one.
 
 ## Ask the group or borrow an AI
 
-Open **Groups → AI & Settings**. Type a question and press **Ask group** to
-query participating computers. **Answer questions from my group** lets this
+Open **Groups → AI & Settings**. Type a question and press the round arrow
+(**Ask group**), or Enter, to query participating computers. Your question then
+shows as your own message, and each answer under it as a reply with the name of
+the person, their computer and how long ago that computer saved it. An answer
+is always shown in full. **Answer questions from my group** lets this
 computer answer with the saved details you tick for that group. **Ask this group from
 my chats** lets a chat that [uses this group](#use-a-group-in-a-chat) send its question
 to the group's computers that answer questions. All other chats ask nobody here. Without

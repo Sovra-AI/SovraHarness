@@ -177,22 +177,27 @@ impl CodeView {
         if naming.is_none() && !self.room_for_heading(cx) {
             return None;
         }
+        // In the conversation's own column, so the name lines up with the
+        // messages and the message box. No line under it: the room tells it apart.
         let row = h_flex()
             .w_full()
             .min_w_0()
-            .flex_shrink_0()
             .items_center()
             .gap(t.space.small)
-            .px(t.space.medium)
-            .py(t.space.compact)
-            .border_b_1()
-            .border_color(cx.theme().border);
+            .pt(t.cockpit.gap)
+            .pb(t.space.compact);
+        let placed = |row: gpui_kit::Div, cx: &mut Context<Self>| {
+            design::chat_gutters(cx)
+                .flex_shrink_0()
+                .child(design::chat_frame(cx).child(row))
+                .into_any_element()
+        };
         if let Some(naming) = naming {
-            return Some(row.child(naming).into_any_element());
+            return Some(placed(row.child(naming), cx));
         }
         let title = sovra_core::code::visible::visible(&session.title).into_owned();
-        Some(
-            row.child(
+        let row = row
+            .child(
                 div()
                     .id("code-session-heading")
                     .test_support()
@@ -203,9 +208,8 @@ impl CodeView {
                     .sovra_text(TextRole::SectionTitle, cx)
                     .child(title.clone()),
             )
-            .child(self.name_button("code-heading-rename", who, Spot::Heading, &title, cx))
-            .into_any_element(),
-        )
+            .child(self.name_button("code-heading-rename", who, Spot::Heading, &title, cx));
+        Some(placed(row, cx))
     }
 
     /// Changing the name of another program's session: nothing while that program has

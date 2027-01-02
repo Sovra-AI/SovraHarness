@@ -36,9 +36,10 @@ pub(super) const CONVERSATION: &str = "code-transcript";
 /// smooth however long the conversation is.
 const REDRAWN_AT_ONCE: usize = 24;
 
-/// The room between two rows.
+/// The room between two rows: the 5 of the chosen drawing. A message has 5 more
+/// above and below it inside its own row, so its measured height holds them.
 pub(super) fn space_between(cx: &App) -> Rems {
-    design::tokens(cx).space.medium
+    design::chat_measures(cx).row_gap
 }
 
 /// Which row: an entry by its lasting position, or a run of the helper's housekeeping.

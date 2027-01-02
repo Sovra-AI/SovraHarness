@@ -1,111 +1,139 @@
 //! The live work log at the top of a reply (AG-UI `ACTIVITY_SNAPSHOT`,
 //! `activityType: "sovra.work"`): what Sovra is doing right now, the helpers
 //! working side by side, and each step with how long it took. Open while the
-//! reply is being worked on, folded to one line once it is done.
+//! reply is being worked on, folded to one line once it is done: "Took 11 steps
+//! · last: …" on the rail a reply's steps stand on (`design::steps_header`).
+//! Work that failed or was stopped keeps its mark and says so without a press.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, button::ButtonVariants as _, h_flex,
-    shimmer::ShimmerText, v_flex,
+    ActiveTheme as _, Icon, Sizable as _, h_flex, shimmer::ShimmerText, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    AnyElement, App, Context, Div, HighlightStyle, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    TestSupportExt as _, div,
 };
 use sovra_core::work::{StepKind, StepState, WorkActivity, WorkHelper, WorkStep, format_duration};
 
-use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, RoundMark, SovraStyled as _, Standing, TextRole};
 use crate::shell::Shell;
 
 /// Steps shown while the work is live; the newest ones, so the log never jumps.
 const LIVE_STEPS: usize = 6;
 
-/// `toggled` is the reader's choice for message `index`: it flips the default
-/// (open while working, folded when finished), like the reasoning disclosure.
+/// The blocks a reply folds its work into (its reasoning, then its steps) on
+/// one rail, which stands at the edge the reply's words start at.
+pub(crate) fn on_rail(blocks: Vec<AnyElement>, cx: &App) -> Div {
+    let t = design::tokens(cx);
+    // The rail takes the room that is left in a row, so it gets a row.
+    h_flex().w_full().min_w_0().items_start().child(
+        design::rail(
+            blocks
+                .into_iter()
+                .map(|block| div().w_full().min_w_0().child(block)),
+            cx,
+        )
+        .gap(t.space.hair),
+    )
+}
+
+/// The work log alone on its rail, where no reasoning stands over it.
 pub(crate) fn render(
     work: &WorkActivity,
     index: usize,
     chosen: Option<bool>,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    let block = block(work, index, chosen, cx).into_any_element();
+    on_rail(vec![block], cx)
+}
+
+/// "6 steps" or "1 step".
+fn counted(count: u64, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// The work log as one block of a rail: the line it folds to, what did not
+/// work, the helpers and the steps.
+///
+/// `chosen` is the reader's choice for message `index`: it flips the default
+/// (open while working, folded when finished), like the reasoning disclosure.
+pub(crate) fn block(
+    work: &WorkActivity,
+    index: usize,
+    chosen: Option<bool>,
+    cx: &mut Context<Shell>,
+) -> design::Piece {
     let t = design::tokens(cx);
-    let theme = cx.theme();
-    let (primary, success, warning, danger) =
-        (theme.primary, theme.success, theme.warning, theme.danger);
     let live = !work.finished;
     // Open while working and folded when done, unless the reader chose: their
     // choice is kept as made, so hiding the steps mid-task keeps them hidden.
     // A step that was not finished is shown: whoever asks again has to know.
     let open = chosen.unwrap_or(live || work.cut_off_steps() > 0);
-    let (icon, accent) = match Ending::of(work) {
-        None => (IconName::LoaderCircle, primary),
-        Some(Ending::AllWorked) => (IconName::CircleCheck, success),
-        Some(Ending::SomeFailed) => (IconName::TriangleAlert, warning),
-        Some(Ending::Stopped) => (IconName::CircleAlert, danger),
-    };
+    let ending = Ending::of(work);
     let total = work.total_steps();
-    let mut caption = format!("{total} {}", if total == 1 { "step" } else { "steps" });
-    if work.elapsed_ms > 0 {
-        caption.push_str(" · ");
-        caption.push_str(&format_duration(work.elapsed_ms));
+    let steps = counted(u64::from(total), "step", "steps");
+    let side_by_side = live && work.helpers.len() > 1;
+    let title = match ending {
+        None if side_by_side => format!("{} helpers working side by side", work.helpers.len()),
+        None => format!("{steps} so far"),
+        Some(_) if work.elapsed_ms > 0 => {
+            format!("Took {steps} · {}", format_duration(work.elapsed_ms))
+        }
+        Some(_) => format!("Took {steps}"),
+    };
+    // Folded, the line says where the work stands: what Sovra does now, or the
+    // last thing it did.
+    let tail = match (ending, work.steps.last()) {
+        (None, _) if side_by_side => Some(format!("{steps} so far · {}", work.status)),
+        (None, _) => Some(work.status.clone()),
+        (Some(_), Some(last)) => Some(format!("last: {}", last.label)),
+        (Some(_), None) => None,
     }
-    let status = work.status.clone();
-    let header = h_flex()
+    .map(SharedString::from);
+    // The tick is not drawn: a line with no mark is work in which every step
+    // worked. What did not work has its mark before the first word.
+    let mark = match ending {
+        None => Some(design::status_icon(IconName::LoaderCircle, |icon| {
+            icon.xsmall().text_color(cx.theme().primary)
+        })),
+        Some(Ending::AllWorked) => None,
+        Some(Ending::SomeFailed | Ending::Stopped) => {
+            Some(design::round_mark(RoundMark::Problem, t.layout.badge_size, cx).into_any_element())
+        }
+    };
+    let mut log = v_flex()
+        .id(("work-log", index))
+        .test_support()
+        .aria_label(SharedString::from(format!("Progress: {}", work.status)))
         .w_full()
-        .min_w_0()
-        .gap(t.space.small)
-        .items_center()
-        .child(design::status_icon(icon, |icon| {
-            icon.small().text_color(accent)
-        }))
-        .child(
-            div()
-                .id(("work-log-status", index))
-                .test_support()
-                .flex_1()
-                .min_w_0()
-                .sovra_text(TextRole::Body, cx)
-                // What did not work stands at the end of it, and is not to be cut off.
-                .map(|line| {
-                    if live {
-                        line.text_ellipsis()
-                    } else {
-                        line.whitespace_normal()
-                    }
-                })
-                .child(if live {
-                    ShimmerText::new(status).into_any_element()
-                } else {
-                    div().child(status).into_any_element()
-                }),
+        .min_w_0();
+    if work.steps.is_empty() {
+        // Nothing to open: the words alone.
+        log = log.child(
+            h_flex()
+                .min_h(t.cockpit.fold_height)
+                .items_center()
+                .gap(t.space.small)
+                .children(mark)
+                .child(
+                    div()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(cx.theme().foreground)
+                        .child(title),
+                ),
         );
-    // Counts and the toggle sit on their own wrapping line, so a large text size
-    // on a narrow window never pushes the toggle out of the card.
-    let mut meta = h_flex()
-        .w_full()
-        .min_w_0()
-        .flex_wrap()
-        .gap(t.space.small)
-        .items_center()
-        .child(
-            div()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(caption),
+    } else {
+        let does = if open { "Hide steps" } else { "Show steps" };
+        let says = tail.as_ref().map_or_else(
+            || format!("{title}. {does}"),
+            |tail| format!("{title} · {tail}. {does}"),
         );
-    if !work.steps.is_empty() {
-        let label = if open { "Hide steps" } else { "Show steps" };
-        meta = meta.child(
-            design::button(("work-log-toggle", index), label, cx)
-                .ghost()
-                .xsmall()
-                .accessibility_label(label)
-                .icon(if open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
+        log = log.child(
+            design::steps_header(("work-log-toggle", index), open, title, tail, mark, cx)
+                .accessibility_label(says)
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.chat.work_open.insert(index, !open);
                     shell.chat.remeasure_message(index);
@@ -114,31 +142,41 @@ pub(crate) fn render(
                 .map(design::in_sight),
         );
     }
-    let mut card = v_flex()
-        .id(("work-log", index))
-        .test_support()
-        .aria_label(SharedString::from(format!("Progress: {}", work.status)))
-        .w_full()
-        .min_w_0()
-        .max_w(t.layout.card_max_width)
-        .sovra_surface(Surface::Matte, cx)
-        .px(t.space.medium)
-        .py(t.space.small)
-        .gap(t.space.small)
-        .child(header)
-        .child(meta);
+    // What Sovra does now is read while it is open. What did not work, or that
+    // it was stopped, is read without a press and is never cut off.
+    let status = work.status.clone();
+    let said = match ending {
+        None if open || work.steps.is_empty() => Some(
+            div()
+                .truncate()
+                .child(ShimmerText::new(status))
+                .into_any_element(),
+        ),
+        None | Some(Ending::AllWorked) => None,
+        Some(Ending::SomeFailed | Ending::Stopped) => {
+            Some(div().whitespace_normal().child(status).into_any_element())
+        }
+    };
+    log = log.children(said.map(|said| {
+        div()
+            .id(("work-log-status", index))
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .px(t.space.compact)
+            .py(t.space.hair)
+            .child(said)
+    }));
     if !open {
-        return card;
+        return log;
     }
     if !work.helpers.is_empty() {
-        card = card.child(
-            h_flex()
+        log = log.child(
+            v_flex()
                 .id(("work-log-helpers", index))
                 .test_support()
                 .w_full()
-                .flex_wrap()
-                .gap(t.space.small)
-                .items_start()
+                .min_w_0()
                 .children(
                     work.helpers
                         .iter()
@@ -158,15 +196,16 @@ pub(crate) fn render(
         .test_support()
         .w_full()
         .min_w_0()
-        .gap(t.space.hair);
+        .px(t.space.compact);
     if earlier > 0 {
         list = list.child(
             div()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
+                .py(t.space.hair)
+                .sovra_text(TextRole::Fine, cx)
+                .text_color(cx.theme().muted_foreground)
                 .child(format!(
-                    "{earlier} earlier {} not shown",
-                    if earlier == 1 { "step" } else { "steps" }
+                    "{} not shown",
+                    counted(earlier, "earlier step", "earlier steps")
                 )),
         );
     }
@@ -177,7 +216,7 @@ pub(crate) fn render(
             .skip(shown)
             .map(|(step_index, step)| render_step(step, index, step_index, cx)),
     );
-    card.child(list)
+    log.child(list)
 }
 
 /// How the work went, for the mark on its first line.
@@ -204,15 +243,6 @@ impl Ending {
     }
 }
 
-fn state_colour(state: StepState, cx: &Context<Shell>) -> Hsla {
-    let theme = cx.theme();
-    match state {
-        StepState::Running => theme.primary,
-        StepState::Done => theme.success,
-        StepState::Failed => theme.danger,
-    }
-}
-
 fn kind_icon(kind: StepKind) -> IconName {
     match kind {
         StepKind::Search => IconName::Search,
@@ -228,90 +258,40 @@ fn kind_icon(kind: StepKind) -> IconName {
     }
 }
 
+/// One helper in one line: its state's sign, its name, how it stands, and what
+/// it was asked, what it does and how many steps it took. Nothing is cut.
 fn render_helper(
     helper: &WorkHelper,
     log: usize,
     lane: usize,
     cx: &Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    let accent = state_colour(helper.state, cx);
-    let state = match helper.state {
-        StepState::Running => "Working…",
-        StepState::Done => "Done",
-        StepState::Failed => "Couldn't finish",
+    let (state, standing) = match helper.state {
+        StepState::Running => ("Working…", Standing::Working),
+        StepState::Done => ("Done", Standing::Ready),
+        StepState::Failed => ("Couldn't finish", Standing::Stuck),
     };
-    let mut lane_card = v_flex()
-        .id(SharedString::from(format!("work-helper-{log}-{lane}")))
-        .test_support()
-        .aria_label(SharedString::from(format!("{}: {state}", helper.name)))
-        .prefer_width(t.layout.kanban_lane_width)
-        .gap(t.space.hair)
-        .px(t.space.small)
-        .py(t.space.compact)
-        .rounded(t.radius.card)
-        .border_1()
-        .border_color(t.material_border)
-        .bg(t.subtle)
-        .child(
-            h_flex()
-                .gap(t.space.compact)
-                .items_center()
-                .min_w_0()
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .size(t.space.small)
-                        .rounded(t.radius.pill)
-                        .bg(accent),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_ellipsis()
-                        .child(helper.name.clone()),
-                ),
-        );
     // Two lanes for the same helper differ by what each was asked.
-    if let Some(task) = &helper.task {
-        lane_card = lane_card.child(
-            div()
-                .min_w_0()
-                .sovra_text(TextRole::Caption, cx)
-                .text_ellipsis()
-                .child(format!("“{task}”")),
-        );
-    }
-    lane_card = lane_card.child(
-        div()
-            .sovra_text(TextRole::Caption, cx)
-            .text_color(accent)
-            .child(state),
-    );
-    if let Some(doing) = &helper.doing {
-        lane_card = lane_card.child(
-            div()
-                .min_w_0()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .text_ellipsis()
-                .child(doing.clone()),
-        );
-    }
+    let mut about: Vec<String> = Vec::new();
+    about.extend(helper.task.as_ref().map(|task| format!("“{task}”")));
+    about.extend(helper.doing.clone());
     if helper.steps > 0 {
-        lane_card = lane_card.child(
-            div()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(format!(
-                    "{} {}",
-                    helper.steps,
-                    if helper.steps == 1 { "step" } else { "steps" }
-                )),
-        );
+        about.push(counted(u64::from(helper.steps), "step", "steps"));
     }
-    lane_card
+    let word = div()
+        .text_color(standing.tone(cx).ink)
+        .child(state)
+        .into_any_element();
+    design::compact_line(
+        SharedString::from(format!("work-helper-{log}-{lane}")),
+        design::state_mark(standing),
+        helper.name.clone(),
+        about.join(" · "),
+        Some(word),
+        cx,
+    )
+    .aria_label(SharedString::from(format!("{}: {state}", helper.name)))
+    .px(design::tokens(cx).space.compact)
 }
 
 fn render_step(
@@ -321,7 +301,7 @@ fn render_step(
     cx: &Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let accent = state_colour(step.state, cx);
+    let theme = cx.theme();
     let trailing = match (step.state, step.duration_ms()) {
         (StepState::Running, _) => "Working…".to_owned(),
         (StepState::Failed, _) if step.was_cut_off() => "Not finished".to_owned(),
@@ -329,40 +309,48 @@ fn render_step(
         (StepState::Done, Some(ms)) => format_duration(ms),
         (StepState::Done, None) => "Done".to_owned(),
     };
-    let mut row = h_flex()
+    // What a step was for matters less than that it did not work.
+    let (mark, colour) = match step.state {
+        StepState::Running => (kind_icon(step.kind), theme.primary),
+        StepState::Done => (kind_icon(step.kind), theme.muted_foreground),
+        StepState::Failed if step.was_cut_off() => (IconName::CircleAlert, theme.danger),
+        StepState::Failed => (IconName::CircleX, theme.danger),
+    };
+    // The result stands beside what was done, and the line wraps as one.
+    let words = format!("{} · {trailing}", step.label);
+    let result = HighlightStyle {
+        color: Some(match step.state {
+            StepState::Failed => theme.danger,
+            StepState::Running | StepState::Done => theme.muted_foreground,
+        }),
+        ..HighlightStyle::default()
+    };
+    let line = h_flex()
+        .w_full()
+        .min_w_0()
+        .items_start()
+        .gap(t.space.small)
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .w(t.layout.badge_size)
+                .h(t.layout.badge_size)
+                .items_center()
+                .justify_center()
+                .child(Icon::new(mark).xsmall().text_color(colour)),
+        )
+        .child(
+            div().flex_1().min_w_0().whitespace_normal().child(
+                StyledText::new(words.clone())
+                    .with_highlights([(step.label.len()..words.len(), result)]),
+            ),
+        );
+    design::step_row(None, line, None, false, cx)
         .id(SharedString::from(format!("work-step-{log}-{step_index}")))
         .test_support()
         .aria_label(SharedString::from(format!("{}: {trailing}", step.label)))
-        .w_full()
-        .min_w_0()
-        .gap(t.space.small)
-        .items_center();
-    if !step.helper.is_empty() {
-        row = row.pl(t.space.medium);
-    }
-    // What a step was for matters less than that it did not work.
-    let (mark, colour) = match step.state {
-        StepState::Running => (kind_icon(step.kind), accent),
-        StepState::Done => (kind_icon(step.kind), t.text_secondary),
-        StepState::Failed if step.was_cut_off() => (IconName::CircleAlert, accent),
-        StepState::Failed => (IconName::CircleX, accent),
-    };
-    row.child(Icon::new(mark).xsmall().text_color(colour))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .sovra_text(TextRole::Caption, cx)
-                .text_ellipsis()
-                .child(step.label.clone()),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(accent)
-                .child(trailing),
-        )
+        // The steps of a helper stand under it.
+        .when(!step.helper.is_empty(), |row| row.pl(t.space.medium))
 }
 
 #[cfg(test)]

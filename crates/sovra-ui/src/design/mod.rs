@@ -3,6 +3,7 @@
 //! GPUI components read `cx.theme()`; app-owned surfaces use [`tokens`] and
 //! [`SovraStyled`]. All raw visual values belong in this module tree.
 
+mod chat;
 mod cockpit;
 pub(crate) mod library;
 mod logo;
@@ -29,10 +30,20 @@ use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, highlighter::HighlightT
 use gpui_kit::{App, Global};
 use sovra_core::models::{ChromeKey, UiLanguage};
 
+pub use chat::{
+    ChatMeasures, OwnBubble, action_row, ask_card, ask_label, ask_why, caption, caption_lead,
+    caption_line, caption_rest, caption_words, chat_frame, chat_gutters, chat_inset,
+    chat_markdown_style, chat_measures, chat_prose, choice_row, compact_line, compact_row,
+    emoji_mark, event_row, logo_mark, menu_panel, menu_panel_row, message_chip_button,
+    message_pill_growing, own_bubble, pill_chip_slot, pill_field, pill_slot, rail, reply_body,
+    reply_row, reply_row_compact, reply_row_continued, step_row, steps_header, steps_header_live,
+    steps_rail,
+};
 pub use cockpit::{
-    Avatar, AvatarSize, ChipKind, KeyOn, LineKind, Piece, Standing, StateMark, avatar, key_cap,
-    message_chip, message_pill, program_tone, round_fill_button, send_button, state_mark,
-    status_line, tone_pill, tone_pill_button,
+    Avatar, AvatarSize, ChipKind, KeyOn, LineKind, Piece, RoundMark, Standing, StateMark, avatar,
+    key_cap, message_chip, message_pill, program_tone, round_fill_button, round_mark, send_button,
+    send_button_pressable, state_mark, status_line, status_line_asking, tone_pill,
+    tone_pill_button,
 };
 pub use cockpit::{card_button, danger_words_button, stop_button};
 pub(crate) use logo::logo;

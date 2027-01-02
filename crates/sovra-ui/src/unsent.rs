@@ -5,14 +5,14 @@
 //! takes the message along, as **Try in chat** does. An example cannot, so it waits, and a
 //! line over the box asks which of the two the person wants.
 
-use crate::design::{self, SovraStyled as _, TextRole};
+use crate::design;
 use crate::shell::Shell;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
+    TestSupportExt as _, Window, div,
 };
 use sovra_core::skills::on_one_line;
 
@@ -68,51 +68,45 @@ pub(crate) fn question(
         "Your message is still here, and it has not been sent. Put “{quoted}” in its place?"
     )
     .into();
-    let shown = if short {
-        format!("Replace it with “{quoted}”?").into()
+    // Held, not sent: the status line of an answer that waits, right over the
+    // box. Its words are said when it appears; nothing else has changed.
+    let (lead, rest): (SharedString, SharedString) = if short {
+        ("Replace it".into(), format!(" with “{quoted}”?").into())
     } else {
-        asks.clone()
+        (
+            "Your message is still here.".into(),
+            format!(" It has not been sent. Put “{quoted}” in its place?").into(),
+        )
     };
-    h_flex()
+    let line = design::announced(
+        design::status_line_asking((id, 0_usize), design::LineKind::Held, lead, rest, short, cx)
+            .role(Role::Alert)
+            .aria_label(asks),
+    )
+    .child(
+        h_flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(t.space.compact)
+            .child(
+                design::button((id, 1_usize), "Keep my message", cx)
+                    .small()
+                    .on_click(keep),
+            )
+            .child(
+                design::button((id, 2_usize), "Replace it", cx)
+                    .small()
+                    .ghost()
+                    .accessibility_label("Replace my message")
+                    .on_click(replace),
+            ),
+    );
+    div()
         .id(id)
         .test_support()
         .w_full()
         .min_w_0()
-        .flex_wrap()
-        .items_center()
-        .gap(if short { t.space.hair } else { t.space.compact })
-        .child(
-            // Said when it appears: nothing else on the page has changed.
-            design::announced(
-                div()
-                    .id((id, 0_usize))
-                    .test_support()
-                    .role(Role::Alert)
-                    .aria_label(asks),
-            )
-            .min_w_0()
-            .sovra_text(TextRole::Caption, cx)
-            .map(|line| {
-                if short {
-                    line.w_full().truncate()
-                } else {
-                    line.whitespace_normal()
-                }
-            })
-            .child(shown),
-        )
-        .child(
-            design::button((id, 1_usize), "Keep my message", cx)
-                .small()
-                .on_click(keep),
-        )
-        .child(
-            design::button((id, 2_usize), "Replace it", cx)
-                .small()
-                .ghost()
-                .accessibility_label("Replace my message")
-                .on_click(replace),
-        )
+        .child(line)
         .into_any_element()
 }
 

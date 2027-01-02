@@ -663,8 +663,11 @@ is read, and nothing is sent anywhere.
 ### Talking to it
 
 Replies are written on this computer, up to about 320 pieces of text each, and
-appear as they are written. **Stop** ends one early and **New conversation**
-starts again. A conversation keeps its last 12 messages. Both answers to the
+appear as they are written. The talk looks like the chat: your message is a
+bubble at the right, and each reply has a round mark and the model's name over
+it. You write in one box with the model's name in a chip and a round arrow to
+send; while a reply is being written that arrow is a round **Stop**, which ends
+it early. **New conversation**, under the box beside **Compare**, starts again. A conversation keeps its last 12 messages. Both answers to the
 same message use the same random start, so the comparison is fair.
 
 ### Speed

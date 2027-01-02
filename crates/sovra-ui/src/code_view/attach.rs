@@ -122,15 +122,18 @@ impl CodeView {
                     .id(("code-attached-item", item.id))
                     .test_support()
                     .min_w_0()
+                    .min_h(t.cockpit.pill_height)
                     .items_center()
                     .gap(t.space.hair)
                     .pl(t.space.small)
-                    .sovra_surface(Surface::Subtle, cx)
+                    // A small pill on the plain button ground, inside the message box.
+                    .rounded(t.radius.pill)
+                    .bg(cx.theme().button)
                     .child(
                         div()
                             .min_w_0()
                             .truncate()
-                            .sovra_text(TextRole::Caption, cx)
+                            .sovra_text(TextRole::Small, cx)
                             .child(label.clone()),
                     )
                     .child(

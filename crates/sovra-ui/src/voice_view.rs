@@ -392,7 +392,8 @@ pub(crate) fn composer_status(shell: &Shell, cx: &Context<Shell>) -> Option<AnyE
                 .test_support()
                 .aria_label(label.clone())
                 .px(design::tokens(cx).space.small)
-                .sovra_text(TextRole::Caption, cx)
+                .sovra_text(TextRole::Small, cx)
+                .text_color(cx.theme().muted_foreground)
                 .child(label)
                 .into_any_element(),
         );
@@ -471,7 +472,8 @@ pub(crate) fn composer_status(shell: &Shell, cx: &Context<Shell>) -> Option<AnyE
             .aria_label(description)
             .flex_1()
             .min_w_0()
-            .sovra_text(TextRole::Caption, cx)
+            .sovra_text(TextRole::Small, cx)
+            .text_color(cx.theme().muted_foreground)
             .child(description),
     );
     row = row.child(
@@ -652,21 +654,24 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElem
         let mut header = h_flex().w_full().items_center().gap(t.space.small).child(
             gpui_kit::div()
                 .flex_1()
-                .sovra_text(TextRole::SectionTitle, cx)
+                .sovra_text(TextRole::Body, cx)
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .child(title),
         );
         if !active && state.download.is_none() {
             header = header.child(
-                design::round_icon_button("voice-dismiss", t.chat.send_size)
-                    .ghost()
-                    .icon(IconName::X)
-                    .tooltip("Close voice controls")
-                    .accessibility_label("Close voice controls")
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.voice.open = false;
-                        shell.voice.say_panel = SayPanel::Inactive;
-                        cx.notify();
-                    })),
+                design::round_fill_button(
+                    "voice-dismiss",
+                    IconName::X,
+                    t.cockpit.dismiss,
+                    "Close voice controls",
+                    cx,
+                )
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.voice.open = false;
+                    shell.voice.say_panel = SayPanel::Inactive;
+                    cx.notify();
+                })),
             );
         }
         panel = panel.child(header);

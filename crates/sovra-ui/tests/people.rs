@@ -1106,3 +1106,144 @@ fn find_someone_filters_by_name_or_number(cx: &mut TestAppContext) {
     })
     .expect("people");
 }
+
+/// The message box is the chat's glass pill: who it is for as a chip, the
+/// words, and a round arrow that can be pressed while the box is empty. A long
+/// name never takes the room to write in, and a long draft keeps the arrow in
+/// the box.
+#[gpui_kit::test]
+fn the_message_box_is_the_chat_pill_with_a_long_name_and_a_long_draft(cx: &mut TestAppContext) {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+            let (client, _commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                sovra_ui::design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            });
+            let mut book = PeopleBook::default();
+            assert!(book.observe_handle(
+                Reach::WhatsApp,
+                "+447700900111",
+                "Alexandria Featherstonehaugh-Montgomery of Little Puddleton",
+            ));
+            let mut shell = None;
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let view = cx.new(|cx| Shell::new(0, window, cx));
+                shell = Some(view.clone());
+                Root::new(view, window, cx)
+            });
+            let shell = shell.expect("shell");
+            events
+                .send_blocking(Event::Connections(ConnectionEvent::PeopleChanged(book)))
+                .expect("people");
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            let at = format!("{mode:?} {width}x{height}@{scale}");
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, Shell::open_knowledge_people);
+                window.render_frame(cx);
+                scroll_into(window, ("person-card", 0usize), cx);
+                window.click(("person-card", 0usize), cx);
+                window.render_frame(cx);
+                window.render_frame(cx);
+                scroll_into(window, ("person-prepare", 0usize), cx);
+
+                let pane = window.find("sovra-knowledge-view").bounds();
+                let pill = window.find("people-message-box").bounds();
+                let field = window.find("people-message").bounds();
+                let chip = window.find("people-message-to");
+                let arrow = window.find(("person-prepare", 0usize));
+                assert!(
+                    pill.left() >= pane.left() - px(1.) && pill.right() <= pane.right() + px(1.),
+                    "{at}: the message box is outside the pane: {pill:?} in {pane:?}"
+                );
+                assert!(
+                    field.left() >= pill.left() - px(1.) && field.right() <= pill.right() + px(1.),
+                    "{at}: the words are outside the box: {field:?} in {pill:?}"
+                );
+                assert!(
+                    field.size.width >= px(60.),
+                    "{at}: the long name left no room to write in: {field:?}"
+                );
+                // The chip is in the box, or above it where there is no room.
+                let chip_at = chip.bounds();
+                assert!(
+                    chip_at.left() >= pill.left() - px(1.)
+                        && chip_at.right() <= pill.right() + px(1.),
+                    "{at}: the chip runs past the box: {chip_at:?} and {pill:?}"
+                );
+                assert!(
+                    chip_at.bottom() <= pill.top() + px(1.)
+                        || (chip_at.top() >= pill.top() - px(1.)
+                            && chip_at.bottom() <= pill.bottom() + px(1.)),
+                    "{at}: the chip is neither in the box nor above it"
+                );
+                assert!(
+                    chip.label()
+                        .is_some_and(|label| label.starts_with("To Alexandria")),
+                    "{at}: {:?}",
+                    chip.label()
+                );
+                let arrow_at = arrow.bounds();
+                assert!(
+                    arrow_at.left() >= pill.left() - px(1.)
+                        && arrow_at.right() <= pill.right() + px(1.)
+                        && arrow_at.top() >= pill.top() - px(1.)
+                        && arrow_at.bottom() <= pill.bottom() + px(1.),
+                    "{at}: the arrow is outside the box: {arrow_at:?} in {pill:?}"
+                );
+                assert_eq!(arrow.label(), Some("Message on WhatsApp"), "{at}");
+                // Idle to look at, and still there to press.
+                assert_ne!(arrow.disabled(), Some(true), "{at}");
+                window.click(("person-prepare", 0usize), cx);
+                window.render_frame(cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("people-message-problem").label(),
+                    Some("Write a message first."),
+                    "{at}"
+                );
+            })
+            .expect("the empty box");
+
+            cx.update_window(window.into(), |_, window, cx| {
+                let rest = window.find("people-message-box").bounds();
+                let draft = shell
+                    .read(cx)
+                    .people_message_draft()
+                    .cloned()
+                    .expect("a box to write in");
+                let eight = ["A line of the message that is long enough to be read"; 8].join("\n");
+                draft.update(cx, |draft, cx| draft.set_value(eight, window, cx));
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let pane = window.find("sovra-knowledge-view").bounds();
+                let pill = window.find("people-message-box").bounds();
+                let arrow = window.find(("person-prepare", 0usize)).bounds();
+                assert!(
+                    pill.size.height >= rest.size.height,
+                    "{at}: the box shrank under eight lines: {pill:?} from {rest:?}"
+                );
+                assert!(
+                    pill.left() >= pane.left() - px(1.) && pill.right() <= pane.right() + px(1.),
+                    "{at}: the grown box is outside the pane: {pill:?} in {pane:?}"
+                );
+                assert!(
+                    arrow.left() >= pill.left() - px(1.)
+                        && arrow.right() <= pill.right() + px(1.)
+                        && arrow.top() >= pill.top() - px(1.)
+                        && arrow.bottom() <= pill.bottom() + px(1.),
+                    "{at}: the arrow left the grown box: {arrow:?} in {pill:?}"
+                );
+                // The arrow stays on the last line, at the foot of the box.
+                assert!(
+                    pill.bottom() - arrow.bottom() <= arrow.top() - pill.top() + px(1.),
+                    "{at}: the arrow is not at the foot of the box: {arrow:?} in {pill:?}"
+                );
+            })
+            .expect("the long draft");
+        }
+    }
+}

@@ -3,16 +3,17 @@
 
 use std::collections::HashSet;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    AnyElement, Context, FontWeight, IntoElement as _, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, div, relative,
 };
 use sovra_core::screens::ScreenQuestions;
 
 use crate::Shell;
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, SovraStyled as _, TextRole};
 
 pub(crate) fn render(
     form: &ScreenQuestions,
@@ -23,42 +24,41 @@ pub(crate) fn render(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let t = design::tokens(cx);
-    let mut body = v_flex()
-        .id(("screen-questions", widget))
-        .test_support()
+    // The card that asks: the edge of something that waits for the person, and
+    // a quiet one once it has its answers.
+    let standing = if answered {
+        design::Standing::Idle
+    } else {
+        design::Standing::Needs
+    };
+    let mut body = design::ask_card(("screen-questions", widget), standing, cx)
         .role(Role::Group)
-        .aria_label("Questions about your screen")
-        .w_full()
-        .min_w_0()
-        .gap(t.space.medium)
-        .p(t.space.medium)
-        .sovra_surface(Surface::Subtle, cx);
+        .aria_label("Questions about your screen");
     for (at, question) in form.questions.iter().enumerate() {
         let (several, count) = (question.several, question.choices.len());
         body = body.child(
             v_flex()
                 .w_full()
                 .min_w_0()
-                .gap(t.space.compact)
+                .gap(t.space.small)
                 .child(
                     div()
                         .min_w_0()
                         .whitespace_normal()
-                        .sovra_text(TextRole::SectionTitle, cx)
+                        .sovra_text(TextRole::Body, cx)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(question.question.clone()),
                 )
-                .children(several.then(|| {
-                    div()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child("Pick as many as you like")
-                }))
+                .children(several.then(|| design::ask_why("Pick as many as you like", cx)))
                 .child(
+                    // Two choices side by side where the card has room for
+                    // two, one under the other where it has not.
                     h_flex()
                         .w_full()
                         .min_w_0()
                         .flex_wrap()
-                        .gap(t.space.compact)
+                        .items_stretch()
+                        .gap(t.space.small)
                         .children(question.choices.iter().enumerate().map(|(choice, text)| {
                             let key = (widget, at, choice);
                             let on = chosen.contains(&key);
@@ -67,53 +67,51 @@ pub(crate) fn render(
                             } else {
                                 format!("{}: {}", text.label, text.detail)
                             };
-                            let mut card = v_flex()
-                                .min_w_0()
-                                .items_start()
-                                .px(t.space.compact)
-                                .py(t.space.compact)
-                                .child(div().whitespace_normal().child(text.label.clone()));
-                            if !text.detail.is_empty() {
-                                card = card.child(
-                                    div()
-                                        .whitespace_normal()
-                                        .sovra_text(TextRole::Caption, cx)
-                                        .text_color(t.text_secondary)
-                                        .child(text.detail.clone()),
-                                );
-                            }
-                            let mut button = design::button(
+                            let detail =
+                                (!text.detail.is_empty()).then(|| text.detail.clone().into());
+                            let button = design::choice_row(
                                 ("screen-choice", widget * 1_000 + at * 10 + choice),
-                                "",
+                                text.label.clone(),
+                                detail,
                                 cx,
                             )
-                            .h_auto()
-                            .max_w_full()
+                            .h_full()
                             .selected(on)
                             .accessibility_label(name)
-                            .child(card);
-                            if on {
-                                button = button.border_color(cx.theme().primary);
-                            }
+                            // Chosen is said by a tick and a deeper ground,
+                            // not by a colour alone.
+                            .when(on, |button| {
+                                button.icon(IconName::Check).bg(cx.theme().button_active)
+                            });
+                            let cell = div()
+                                .flex_grow(1.)
+                                .flex_shrink(1.)
+                                // As wide as a card's least, so two stand in a
+                                // row only where both fit; never three, and
+                                // never wider than the card.
+                                .flex_basis(t.layout.card_min_width)
+                                .min_w(relative(0.4))
+                                .max_w_full();
                             if answered {
-                                return design::in_sight(button).into_any_element();
+                                return cell.child(design::in_sight(button));
                             }
-                            button
-                                .on_click(cx.listener(move |shell, _, _, cx| {
-                                    let answers = &mut shell.chat.screen_answers;
-                                    if !answers.remove(&key) {
-                                        if !several {
-                                            for other in 0..count {
-                                                answers.remove(&(widget, at, other));
+                            cell.child(
+                                button
+                                    .on_click(cx.listener(move |shell, _, _, cx| {
+                                        let answers = &mut shell.chat.screen_answers;
+                                        if !answers.remove(&key) {
+                                            if !several {
+                                                for other in 0..count {
+                                                    answers.remove(&(widget, at, other));
+                                                }
                                             }
+                                            answers.insert(key);
                                         }
-                                        answers.insert(key);
-                                    }
-                                    shell.chat.remeasure_message(message);
-                                    shell.refresh_transcript(cx);
-                                }))
-                                .map(design::in_sight)
-                                .into_any_element()
+                                        shell.chat.remeasure_message(message);
+                                        shell.refresh_transcript(cx);
+                                    }))
+                                    .map(design::in_sight),
+                            )
                         })),
                 ),
         );
@@ -147,7 +145,7 @@ pub(crate) fn render(
                     div()
                         .min_w_0()
                         .whitespace_normal()
-                        .sovra_text(TextRole::Caption, cx)
+                        .sovra_text(TextRole::Small, cx)
                         .text_color(t.text_secondary)
                         .child("Or tell me in your own words below."),
                 ),

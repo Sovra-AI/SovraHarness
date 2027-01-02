@@ -9,7 +9,8 @@ use sovra_core::models::ModelCommand;
 /// Lines the box grows between on its own.
 const AUTO_LINES: (usize, usize) = (2, 8);
 /// The same in a session cut short by the terminal under it, where a second empty
-/// line would push **Send** out of view.
+/// line would push **Send** out of view, and in a box that rests as the drawing's
+/// one pill, 52 high.
 const SHORT_LINES: (usize, usize) = (1, 8);
 /// The least and most lines it can be dragged to.
 const MIN_LINES: usize = 2;
@@ -105,7 +106,25 @@ impl CodeView {
                 design::tokens(cx).chat.composer_line.0,
             )
         });
-        lines_shown(self.box_lines, self.cut_short(cx), fits)
+        lines_shown(self.box_lines, self.cut_short(cx) || self.box_rests, fits)
+    }
+
+    /// Whether the conversation's box may rest as one pill with everything on one
+    /// line: nobody dragged it taller, the terminal leaves the session its height,
+    /// and the pane has the width for the gutters, the chip, the words' least
+    /// room, what does the work and the round buttons. Decided from the pane the
+    /// conversation was last drawn in; a pane not measured yet keeps two rows.
+    pub(super) fn rests_now(&self, window: &Window, cx: &App) -> bool {
+        let t = design::tokens(cx);
+        let needed = gpui_kit::Rems(
+            t.cockpit.gutter.0 * 2.
+                + t.layout.filter_width.0 * 3.
+                + t.chat.send_size.0 * 2.
+                + t.cockpit.chip_height.0,
+        );
+        self.box_lines.is_none()
+            && !self.cut_short(cx)
+            && self.scroll.bounds().size.width >= needed.to_pixels(window.rem_size())
     }
 
     /// The least and most lines a message box shows on the page in front.

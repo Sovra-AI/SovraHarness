@@ -608,9 +608,12 @@ impl CodeView {
                 .min_w_0()
                 .flex_wrap()
                 .items_center()
-                .gap(t.space.medium)
-                .p(t.space.medium)
-                .sovra_surface(Surface::Subtle, cx)
+                .gap(t.cockpit.inset)
+                .p(t.cockpit.inset)
+                // One family with the lines that say what happened: the quiet
+                // ground, a radius of 10 and 13 words.
+                .rounded(t.cockpit.line_radius)
+                .bg(t.subtle)
                 .child(
                     design::announced(div().id("code-live-note-text").test_support())
                         .role(Role::Status)
@@ -618,7 +621,7 @@ impl CodeView {
                         .flex_1()
                         .min_w(t.layout.filter_width)
                         .whitespace_normal()
-                        .sovra_text(TextRole::Body, cx)
+                        .sovra_text(TextRole::Note, cx)
                         .child(words),
                 )
                 .child(button.accessibility_label(name).on_click(

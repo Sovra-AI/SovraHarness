@@ -1698,6 +1698,39 @@ fn the_card_fits_and_is_answered_by_keyboard_at_every_size(cx: &mut TestAppConte
                     card.size.width <= widest.to_pixels(window.rem_size()) + px(1.),
                     "{where_}: {card:?}"
                 );
+                // The name is the caption over the words, as over a reply,
+                // wherever the card has room for it.
+                if there(window, part(0, "title")) {
+                    let title = window.find(part(0, "title")).bounds();
+                    let words = window.find(part(0, "words")).bounds();
+                    assert!(
+                        title.bottom() <= words.top() + px(1.),
+                        "{where_}: {title:?} over {words:?}"
+                    );
+                }
+                // What a yes does is one card: its values are whole inside
+                // it, and it is inside the question.
+                let does = window.find(part(0, "covered")).bounds();
+                for inside in ["about", "covers", "place-0", "place-1"] {
+                    let line = window.find(part(0, inside)).bounds();
+                    assert!(
+                        line.left() >= does.left() && line.right() <= does.right() + px(1.),
+                        "{where_}: {inside} {line:?} in {does:?}"
+                    );
+                }
+                assert!(
+                    does.left() >= card.left() - px(1.) && does.right() <= card.right() + px(1.),
+                    "{where_}: {does:?} in {card:?}"
+                );
+                // Yes and No weigh the same.
+                let (yes, no) = (
+                    window.find(part(0, "yes")).bounds(),
+                    window.find(part(0, "no")).bounds(),
+                );
+                assert!(
+                    (yes.size.width - no.size.width).abs() <= px(1.),
+                    "{where_}: {yes:?} {no:?}"
+                );
                 let around = if there(window, IN_THE_CHAT) {
                     THE_CHAT
                 } else {

@@ -4762,5 +4762,7 @@ fn a_missing_helper_is_installed_with_one_press_at_every_size(cx: &mut TestAppCo
 
 #[path = "code_change_while_running.rs"]
 mod code_change_while_running;
+#[path = "code_chat_look.rs"]
+mod code_chat_look;
 #[path = "code_more.rs"]
 mod code_more;

@@ -3799,3 +3799,184 @@ fn file_erase_requires_two_step_confirmation_and_toast_clears_on_tab_switch(
     })
     .expect("window open");
 }
+
+/// The note box and the box that asks the group are the chat's glass pill:
+/// the chip, the words and the round arrow in one row, inside the column.
+#[gpui_kit::test]
+fn the_note_box_and_the_ask_box_are_the_chat_pill_in_every_layout(cx: &mut TestAppContext) {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+            let (window, shell, _commands, events) = open(cx, width, height);
+            in_group_as(&events, MUM, family());
+            settle(cx);
+            cx.update(|cx| {
+                Theme::change(mode, None, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let at = format!("{mode:?} {width}x{height}@{scale}");
+                let column = window.find("groups-column").bounds();
+                let pill = window.find("groups-composer-pill").bounds();
+                assert!(
+                    pill.left() >= column.left() - px(1.)
+                        && pill.right() <= column.right() + px(1.),
+                    "{at}: the note box is outside the column: {pill:?} in {column:?}"
+                );
+                for id in ["groups-share-input", "groups-attach-file", "groups-share"] {
+                    let part = window.find(id).bounds();
+                    assert!(
+                        part.left() >= pill.left() - px(1.)
+                            && part.right() <= pill.right() + px(1.)
+                            && part.top() >= pill.top() - px(1.)
+                            && part.bottom() <= pill.bottom() + px(1.),
+                        "{at}: {id} is outside the note box: {part:?} in {pill:?}"
+                    );
+                }
+                let field = window.find("groups-share-input").bounds();
+                assert!(
+                    field.size.width >= px(60.),
+                    "{at}: there is no room left to write in: {field:?}"
+                );
+                let arrow = window.find("groups-share");
+                assert_eq!(arrow.label(), Some("Share"), "{at}");
+                assert_eq!(arrow.disabled(), Some(true), "{at}: nothing to share yet");
+                assert_eq!(
+                    window.find("groups-attach-file").label(),
+                    Some("Attach a file to share with your group"),
+                    "{at}"
+                );
+                let chip = window.find("groups-audience-toggle");
+                assert!(
+                    chip.label()
+                        .is_some_and(|label| label.starts_with("Choose audience")),
+                    "{at}: {:?}",
+                    chip.label()
+                );
+                assert!(
+                    chip.bounds().right() <= column.right() + px(1.),
+                    "{at}: the audience chip runs out of the column"
+                );
+
+                // The chip opens the choice of audience under the box.
+                press(window, cx, "groups-audience-toggle");
+                let column = window.find("groups-column").bounds();
+                let pill = window.find("groups-composer-pill").bounds();
+                let picker = window.find("groups-audience-picker").bounds();
+                assert!(
+                    picker.top() >= pill.bottom() - px(1.),
+                    "{at}: the choice of audience is not under the box"
+                );
+                assert!(
+                    picker.left() >= column.left() - px(1.)
+                        && picker.right() <= column.right() + px(1.),
+                    "{at}: the choice of audience is wider than the column"
+                );
+                for id in ["groups-audience-search", "groups-audience-everyone"] {
+                    let part = window.find(id).bounds();
+                    assert!(
+                        part.left() >= picker.left() - px(1.)
+                            && part.right() <= picker.right() + px(1.),
+                        "{at}: {id} runs out of the choice of audience"
+                    );
+                }
+                press(window, cx, "groups-audience-everyone");
+                assert!(window.try_find("groups-audience-picker").is_none());
+
+                // Words make the arrow ready.
+                press(window, cx, "groups-share-input");
+                window.input("Bin day is Tuesday", cx);
+                window.render_frame(cx);
+                assert_ne!(window.find("groups-share").disabled(), Some(true), "{at}");
+
+                page(window, cx, "ask");
+                let card = window.find("groups-federated").bounds();
+                let ask = window.find("groups-ask-box").bounds();
+                assert!(
+                    ask.left() >= card.left() - px(1.) && ask.right() <= card.right() + px(1.),
+                    "{at}: the ask box is outside its card"
+                );
+                for id in ["groups-ask-to", "groups-ask-input", "groups-ask"] {
+                    let part = window.find(id).bounds();
+                    assert!(
+                        part.left() >= ask.left() - px(1.) && part.right() <= ask.right() + px(1.),
+                        "{at}: {id} is outside the ask box: {part:?} in {ask:?}"
+                    );
+                }
+                assert_eq!(window.find("groups-ask").label(), Some("Ask group"), "{at}");
+                assert_eq!(window.find("groups-ask").disabled(), Some(true), "{at}");
+            })
+            .expect("window open");
+        }
+    }
+}
+
+/// The question is the person's own bubble and each answer a reply that wraps
+/// in full, with who it came from over it.
+#[gpui_kit::test]
+fn a_long_group_answer_wraps_in_full_under_the_question(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (window, shell, _commands, events) = open(cx, width, height);
+        in_group_as(&events, MUM, family());
+        group_event(
+            &events,
+            GroupEvent::Answers {
+                question: "who is our dentist".into(),
+                answers: vec![GroupAnswer {
+                    statement: "Dad's dentist is Dr Shah on the high street. ".repeat(12),
+                    from: "Dad".into(),
+                    computer: "Dad's desktop".into(),
+                    recorded_at: Timestamp(3),
+                }],
+            },
+        );
+        settle(cx);
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::from_percent(scale), cx));
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+            window.render_frame(cx);
+            window.render_frame(cx);
+            page(window, cx, "ask");
+            let at = format!("{width}x{height}@{scale}");
+            let list = window.find("groups-answers");
+            assert_eq!(
+                list.label(),
+                Some("Answers to “who is our dentist”"),
+                "{at}"
+            );
+            let list = list.bounds();
+            let question = window.find("groups-question").bounds();
+            assert!(
+                question.left() >= list.left() - px(1.)
+                    && question.right() <= list.right() + px(1.),
+                "{at}: the question runs out of the answers: {question:?} in {list:?}"
+            );
+            // The person's own words stand at the far side.
+            assert!(
+                question.right() - list.left() > list.right() - question.right(),
+                "{at}: the question is not at the far side: {question:?} in {list:?}"
+            );
+            let answer = window.find(("groups-answer", 0usize)).bounds();
+            assert!(
+                answer.left() >= list.left() - px(1.) && answer.right() <= list.right() + px(1.),
+                "{at}: the answer runs out of the column: {answer:?} in {list:?}"
+            );
+            // Twelve sentences do not fit one line at any of these sizes.
+            let caption = window.find(("groups-answer-caption", 0usize));
+            assert!(
+                answer.size.height > caption.bounds().size.height * 3.,
+                "{at}: the answer is cut to one line: {answer:?}"
+            );
+            assert!(
+                caption
+                    .label()
+                    .is_some_and(|label| label.starts_with("Dad · Dad's desktop")),
+                "{at}: {:?}",
+                caption.label()
+            );
+        })
+        .expect("window open");
+    }
+}
