@@ -968,8 +968,8 @@ fn drawn_with(name: &str) -> Vec<(gpui_kit::ElementId, AgUiWidget)> {
 }
 
 /// A person presses it, but an AI wrote it. So the words go where every message of a
-/// chat goes, and the runtime refuses a workflow's name there
-/// (`a_schedule_and_a_prompt_do_not_start_a_workflow`).
+/// chat goes, without the sign of a shortcut, and the runtime refuses a workflow's name
+/// there too (`a_schedule_and_a_prompt_do_not_start_a_workflow`).
 #[gpui_kit::test]
 fn what_an_ai_draws_in_a_chat_does_not_start_a_workflow(cx: &mut TestAppContext) {
     let mine = model("wf-1", "Morning summary");
@@ -1011,7 +1011,7 @@ fn what_an_ai_draws_in_a_chat_does_not_start_a_workflow(cx: &mut TestAppContext)
                 _ => None,
             })
             .collect();
-        assert_eq!(prompts, [name], "{control:?}");
+        assert_eq!(prompts, ["morning-summary"], "{control:?}");
         desk.with(cx, |window, _| {
             assert!(!there(window, "workflow-pane"), "{control:?}");
             window.remove_window();

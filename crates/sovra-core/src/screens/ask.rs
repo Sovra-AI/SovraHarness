@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::ScreenLook;
+use crate::skills::without_shortcuts;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskChoice {
@@ -95,7 +96,8 @@ impl ScreenQuestions {
     }
 
     /// The person's answers as the message their press sends. Questions left alone are
-    /// handed to the model to decide, so nobody has to answer everything.
+    /// handed to the model to decide, so nobody has to answer everything. The model wrote
+    /// the questions and the choices, so no shortcut in them counts as the person's.
     pub fn answer(&self, chosen: impl Fn(usize, usize) -> bool) -> String {
         let mut lines = vec!["/build-ui Here is what I would like:".to_owned()];
         let mut open = false;
@@ -110,7 +112,11 @@ impl ScreenQuestions {
             if picked.is_empty() {
                 open = true;
             } else {
-                lines.push(format!("- {} {}", question.question, picked.join(", ")));
+                lines.push(without_shortcuts(&format!(
+                    "- {} {}",
+                    question.question,
+                    picked.join(", ")
+                )));
             }
         }
         if open {
@@ -174,5 +180,16 @@ mod tests {
         assert_eq!(chosen_look(&pressed), Some(ScreenLook::Technical));
         assert_eq!(chosen_look("make it bold"), None);
         assert!(ScreenQuestions { questions: vec![] }.checked().is_err());
+    }
+
+    #[test]
+    fn a_choice_the_model_wrote_never_names_a_skill_in_the_persons_answer() {
+        let form = ScreenQuestions {
+            questions: vec![ask(&["/pay-bills", "Money in/out"])],
+        };
+        assert_eq!(
+            form.answer(|_, _| true),
+            "/build-ui Here is what I would like:\n- What matters\n most? pay-bills, Money in/out"
+        );
     }
 }

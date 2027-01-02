@@ -520,7 +520,7 @@ impl SkillCatalog {
     /// The skills only their person starts whose `/name` stands anywhere in `text`.
     pub fn picked_skills_in<'a>(&'a self, text: &'a str) -> impl Iterator<Item = &'a Skill> {
         shortcuts(text)
-            .filter_map(|name| self.find(name))
+            .filter_map(|(_, name)| self.find(name))
             .filter(|skill| skill.only_when_picked())
     }
 
@@ -530,7 +530,7 @@ impl SkillCatalog {
     /// `/pay-bills`. Nor do words that fit another skill as well or better.
     pub fn names(&self, words: &str, skill: &Skill) -> bool {
         if shortcuts(words)
-            .filter_map(|name| self.find(name))
+            .filter_map(|(_, name)| self.find(name))
             .any(|found| found.name == skill.name)
         {
             return true;
@@ -777,9 +777,23 @@ pub(crate) fn leading_shortcut(text: &str) -> Option<(&str, &str)> {
     valid_name(&name.to_ascii_lowercase()).then(|| (name, after.trim()))
 }
 
-/// Every `/name` that stands on its own in `text`, wherever it is. The location of a
-/// folder or file and the address of a page have none.
-fn shortcuts(text: &str) -> impl Iterator<Item = &str> {
+/// `text`, which the AI wrote, for a button that sends it as the person's message or that
+/// shows it: a `/name` in it loses its `/`, so it neither starts a skill nor names one.
+/// Everything else stays as it is, also the location of a folder.
+pub fn without_shortcuts(text: &str) -> String {
+    let mut said = String::with_capacity(text.len());
+    let mut from = 0;
+    for (at, _) in shortcuts(text) {
+        said.push_str(&text[from..at]);
+        from = at + 1;
+    }
+    said.push_str(&text[from..]);
+    said
+}
+
+/// Every `/name` that stands on its own in `text`, wherever it is, and where its `/` is.
+/// The location of a folder or file and the address of a page have none.
+fn shortcuts(text: &str) -> impl Iterator<Item = (usize, &str)> {
     text.match_indices('/').filter_map(|(at, _)| {
         let before = text[..at].chars().next_back();
         if before.is_some_and(|c| c.is_ascii_alphanumeric() || "/\\._-~:".contains(c)) {
@@ -796,7 +810,7 @@ fn shortcuts(text: &str) -> impl Iterator<Item = &str> {
             Some('.') => after.next().is_some_and(|c| c.is_ascii_alphanumeric()),
             _ => false,
         };
-        (!name.is_empty() && !goes_on).then_some(name)
+        (!name.is_empty() && !goes_on).then_some((at, name))
     })
 }
 

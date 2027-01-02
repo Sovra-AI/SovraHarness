@@ -4171,6 +4171,18 @@ impl Shell {
         self.return_to_message_box(window, cx);
     }
 
+    /// Sends the words on a button that the AI wrote. They go out as the person's
+    /// message, so a `/name` in them neither starts a skill nor names one.
+    pub(crate) fn send_ai_words(
+        &mut self,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let words = sovra_core::skills::without_shortcuts(words);
+        self.send_prompt_text(&words, window, cx);
+    }
+
     pub fn send_prompt_text(&mut self, prompt: &str, _window: &mut Window, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
         if !prompt.trim().is_empty() {

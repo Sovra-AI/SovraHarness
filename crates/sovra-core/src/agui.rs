@@ -39,6 +39,21 @@ pub struct ClarifyChip {
     pub prompt: String,
 }
 
+impl ClarifyChip {
+    /// What a press sends as the person's message. Sovra begins some of these with a
+    /// shortcut of its own. Any other `/name` in it is the AI's, and starts and names
+    /// nothing.
+    pub fn message(&self) -> String {
+        let research = format!("/{} ", crate::DEEP_RESEARCH_SKILL);
+        let own = [crate::screens::CHANGE_REQUEST, research.as_str()]
+            .into_iter()
+            .find(|own| self.prompt.starts_with(own))
+            .unwrap_or_default();
+        let rest = crate::skills::without_shortcuts(&self.prompt[own.len()..]);
+        format!("{own}{rest}")
+    }
+}
+
 /// Native AG-UI surface widget attached to an assistant message.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1014,6 +1029,31 @@ impl From<StoredComponent> for UiComponent {
 #[cfg(test)]
 mod shared_message_tests {
     use super::*;
+
+    #[test]
+    fn a_chip_starts_only_what_sovra_put_in_front_of_it() {
+        let message = |prompt: &str| {
+            ClarifyChip {
+                label: "Go on".into(),
+                prompt: prompt.into(),
+            }
+            .message()
+        };
+        for (prompt, sent) in [
+            ("/pay-bills now", "pay-bills now"),
+            (
+                "/build-ui Change my screen: add /pay-bills",
+                "/build-ui Change my screen: add pay-bills",
+            ),
+            (
+                "/deep-research Heat pumps\n\nDepth: quick",
+                "/deep-research Heat pumps\n\nDepth: quick",
+            ),
+            ("Yes, go on", "Yes, go on"),
+        ] {
+            assert_eq!(message(prompt), sent);
+        }
+    }
 
     #[test]
     fn a_copy_is_shared_until_one_of_the_two_is_written_to() {
