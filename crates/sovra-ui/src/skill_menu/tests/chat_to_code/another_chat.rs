@@ -239,3 +239,24 @@ fn the_first_message_in_a_project_stays_in_the_chat_it_was_written_in(cx: &mut T
         assert_eq!(chosen, sovra_core::chat_group::ChatFor::JustMe);
     }
 }
+
+/// Sovra writes the message anew for a shortcut that names a project.
+#[gpui_kit::test]
+fn a_note_for_a_project_goes_there_as_what_it_was(cx: &mut TestAppContext) {
+    for group in [None, Some(WORK)] {
+        for typed in [true, false] {
+            let desk = Desk::with_a_project(group, cx);
+            let (chat, theirs) = (desk.chat(cx), format!("@Garden {SECRET}"));
+            desk.holds(&format!("/note {theirs}"), &theirs, typed, cx);
+            desk.asked();
+            desk.sends(cx);
+            let note = format!("Add note {SECRET}");
+            if group.is_some() && !typed {
+                desk.stayed(&chat, &format!("@project Garden: {note}"), cx);
+            } else {
+                assert_ne!(desk.chat(cx), chat);
+                assert_eq!(desk.last(cx), Some(as_it_was(&note, typed)), "{group:?}");
+            }
+        }
+    }
+}
