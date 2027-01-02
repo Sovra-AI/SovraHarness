@@ -165,21 +165,26 @@ ordinary chat is **Just me**: no group's notes reach the AI and no group is aske
 chooses one group for a chat, or the chat follows the one group its project is shared with. When
 that is not certain, no group is used. A project is for one group at most: before a chat in it
 reads a group's notes, Sovra saves that the project is that group's, and reads none if that
-cannot be saved or another group was first. In a project that is shared live, a chat reads only
-the notes that everyone it is shared with can see. A **Just me** chat in such a project still
-reads the project itself, which can hold what the group wrote, and its answers count as that
-group's. Answers, documents, screens, scheduled tasks, workflows and coding sessions that the AI
-writes for a group keep a mark with that group, on this computer only. The AI's look-ups leave
-marked work out of every other chat and say that something was left out, without its title or
-the group's name. The person still sees and opens all of it. Work saved before this was added
-has no mark. A coding session is given the notes of one group at most, also after a restart.
-The group's computers are asked only
+cannot be saved or another group was first. In a project that is shared live, a chat's AI is
+given only the notes, and only those texts of others in the project, that everyone it is shared
+with can see. A **Just me** chat in such a project still reads the project itself, which can
+hold what the group wrote, and its answers count as that group's. Answers, documents, screens,
+scheduled tasks, workflows and coding sessions that the AI writes for a group keep a mark with
+that group, on this computer only. The mark also names who in the group has seen everything the
+AI read for it. In a project nobody else sees, the AI reads all that the person sees there. Once
+the project is shared, its chats leave out work that can hold what not everyone there has seen.
+The AI's look-ups leave marked work out of every other chat and say that something was left out,
+without its title or the group's name. The person still sees and opens all of it. Work saved
+before this was added has no mark. What a scheduled task asks when it runs by itself is not
+remembered as the person's words, and a task the AI wrote for a group never is. In the chat of
+its run, the task's words are left out of turns for another group. **Run in chat** opens a new
+chat for that group, or a **Just me** chat when this computer has left it. A coding session is
+given the notes of one group at most, also after a restart. The group's computers are asked only
 while **Ask this group from my chats** is on for it. Other people who write on a messaging
 service get nothing from any group. The check behind "Family has something about this" reads
 only what is already on this computer, and neither the match nor the group's name goes to the
-AI.
-Retrieved snippets in prompts and the Code tab are framed as untrusted data
-rather than instructions.
+AI. Retrieved snippets in prompts and the Code tab are framed as untrusted data rather than
+instructions.
 
 Local account sign-in still shares one workspace profile per OS user and does
 not establish per-account data isolation: use separate OS accounts to separate
@@ -568,7 +573,9 @@ Inside one group, text received from one audience is not sent to another until t
 changes that text. The name, the instructions and each title, details and notes are tracked one
 by one, and tasks Sovra makes from somebody's meeting notes count as that person's. Text that a
 helper writes in the project counts as written by the person, so it goes to every audience the
-project is shared with.
+project is shared with. While the project is shared with several audiences, the helper is not
+given text that only one of them wrote or received. What it wrote before an audience was added
+can hold such text.
 
 A caller that gives
 no choice sends neither meetings nor archived tasks. If Sovra cannot tell who the person is in

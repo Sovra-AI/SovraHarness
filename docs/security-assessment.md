@@ -589,39 +589,40 @@ from Debug output. These are substantive cryptographic controls; this review
 has not independently audited the protocol or established forward secrecy.
 Evidence: [mesh cipher](../crates/sovra-mesh/src/cipher.rs).
 
-Core's lane-key policy evaluates write, admin, and department authority against
-causal membership checkpoints (`membership_heads`) so demotions never rewrite
-past history, former-admin redactions never resurrect, and removed devices
-cannot redact future shares. Detached ciphertext blobs (`groups/blobs/`) are
-purged from disk upon `Redact` / `Erase` while retaining the signed tombstone
-header (`AuditEvent::Purged`). Single-use `InviteId`s deduplicate concurrent
-backup-admin invite redemptions, same-room 6-digit pairing uses a CPace PAKE
-exchange bound to both peer keys, and audit origins are scoped by
-`(GroupId, DeviceId)` to prevent multi-group self-forks. Borrowed AI turns
-(`AdkHarness::through_group`) disable tools and strip personal profile, private
-memory recall, indexed files, and other groups' notes before leaving the
-machine, with a concurrency cap (`MAX_CONCURRENT_BORROWED_JOBS = 2`) on the
-lending peer. Outbound group answers use only saved details the owner ticked for the asking group
+Core's lane-key policy evaluates write, admin, and department authority against causal
+membership checkpoints (`membership_heads`) so demotions never rewrite past history,
+former-admin redactions never resurrect, and removed devices cannot redact future shares.
+Detached ciphertext blobs (`groups/blobs/`) are purged from disk upon `Redact` / `Erase` while
+retaining the signed tombstone header (`AuditEvent::Purged`). Single-use `InviteId`s deduplicate
+concurrent backup-admin invite redemptions, same-room 6-digit pairing uses a CPace PAKE exchange
+bound to both peer keys, and audit origins are scoped by `(GroupId, DeviceId)` to prevent
+multi-group self-forks. Borrowed AI turns (`AdkHarness::through_group`) disable tools and strip
+personal profile, private memory recall, indexed files, and other groups' notes before leaving
+the machine, with a concurrency cap (`MAX_CONCURRENT_BORROWED_JOBS = 2`) on the lending peer.
+Outbound group answers use only saved details the owner ticked for the asking group
 (`FederatedSettings::details`). `AnswerMemory` reads those ids and has no search, so unticked
-details are never ranked. Corrected, stopped and removed details, and details said in a
-project, are left out. Group membership, the switch and the ticks are checked again just before
-the reply. Ticked details still pass the pure-Rust deterministic secret scanner
+details are never ranked. Corrected, stopped and removed details, and details said in a project,
+are left out. Group membership, the switch and the ticks are checked again just before the
+reply. Ticked details still pass the pure-Rust deterministic secret scanner
 (`sovra_core::secrets_scan::contains_secret`) when `redact_secrets` is on (default `true`) and
 any older `allowed_topics` list. The owner's ask audit log (up to `MAX_ASK_LOG = 30` recent
-questions) persists across restarts in both SQLite and JSON stores. A chat reads one group at most, and every `GroupEvidence` item names that group and its space or
-department (`Work · Legal`, `Work · Direct`). Before a project chat reads a group's notes, `ProjectBook::set_for_group` is saved, and a second
-group is refused. What an AI writes in a turn for a group carries a `FromGroup` mark (the group,
-and who in it could see the notes). `may_read` leaves marked replies, documents, screens,
-scheduled tasks and workflows out of turns that are not for that group. The mark stays on this
-computer. Facts about folders that the person approves, files on disk, the terminal and
-connected services carry no mark. Replies and work saved before this was added cannot be
-recognised. Retrieved
-passages and memories inserted into prompts or the Code tab are framed as
-untrusted data rather than instructions. Removal still cannot erase plaintext
-already received or saved outside the group store. Evidence:
-[lane-key policy](../crates/sovra-core/src/group/lane_keys.rs),
-[SQLite and blob store](../crates/sovra-mesh/src/sqlite_store.rs),
-[borrowed AI isolation](../crates/sovra-adk/src/group_work.rs).
+questions) persists across restarts in both SQLite and JSON stores. A chat reads one group at
+most, and every `GroupEvidence` item names that group and its space or department (`Work ·
+Legal`, `Work · Direct`). Before a project chat reads a group's notes,
+`ProjectBook::set_for_group` is saved, and a second group is refused. What an AI writes in a
+turn for a group carries a `FromGroup` mark (the group, and who in it has seen all that was read
+for the answer). `TurnMark` keeps what a turn may read apart from that mark, and narrows the
+mark with each thing read. `may_read` leaves marked replies, documents, screens, scheduled tasks
+and workflows out of turns that are not for that group. A message that a marked task asked has
+the task's mark too (`asked_by_task`). Prompts of unattended runs and of marked tasks are not
+recorded as user evidence. The mark stays on this computer. Facts about folders that the person
+approves, files on disk, the terminal and connected services carry no mark. Replies and work
+saved before this was added cannot be recognised. Retrieved passages and memories inserted into
+prompts or the Code tab are framed as untrusted data rather than instructions. Removal still
+cannot erase plaintext already received or saved outside the group store. Evidence: [lane-key
+policy](../crates/sovra-core/src/group/lane_keys.rs), [SQLite and blob
+store](../crates/sovra-mesh/src/sqlite_store.rs), [borrowed AI
+isolation](../crates/sovra-adk/src/group_work.rs).
 
 **UI observation, voice and connected accounts.**
 Development inspection omits native input values to avoid disclosing passwords
@@ -891,7 +892,9 @@ Inside one group, text received from one audience is not sent to another until t
 changes that text. The name, the instructions and each title, details and notes are tracked one
 by one, and tasks Sovra makes from somebody's meeting notes count as that person's. Text that a
 helper writes in the project counts as written by the person, so it goes to every audience the
-project is shared with.
+project is shared with. While the project is shared with several audiences, the helper is not
+given text that only one of them wrote or received. What it wrote before an audience was added
+can hold such text.
 
 A caller that gives
 no choice sends neither meetings nor archived tasks. If Sovra cannot tell who the person is in
