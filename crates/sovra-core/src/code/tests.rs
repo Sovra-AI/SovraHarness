@@ -22,6 +22,7 @@ fn session(id: &str, mode: PermissionMode) -> CodeSessionSummary {
         language: None,
         worktree_root: None,
         project: None,
+        surface: crate::code::Surface::Transcript,
     }
 }
 
@@ -804,4 +805,67 @@ fn unused_settings_are_said_in_plain_words_naming_the_file() {
         &super::unused_settings_note("opencode.json", false, &keys)
     ));
     assert!(!super::is_unused_settings_note("Trying again."));
+}
+
+#[test]
+fn a_session_saved_before_terminals_is_a_conversation_and_saves_the_same() {
+    use super::Surface;
+    let saved = serde_json::to_string(&session("a", PermissionMode::Manual)).expect("a session");
+    assert!(!saved.contains("surface"), "{saved}");
+    let read: CodeSessionSummary = serde_json::from_str(&saved).expect("an older session");
+    assert_eq!(read.surface, Surface::Transcript);
+    assert_eq!(Surface::default(), Surface::Transcript);
+
+    let mut own_screen = session("b", PermissionMode::Manual);
+    own_screen.surface = Surface::Terminal;
+    let saved = serde_json::to_string(&own_screen).expect("a session");
+    assert!(saved.contains(r#""surface":"Terminal""#), "{saved}");
+    let read: CodeSessionSummary = serde_json::from_str(&saved).expect("a terminal session");
+    assert_eq!(read, own_screen);
+}
+
+#[test]
+fn the_latest_terminal_state_is_kept_per_session_until_it_is_archived() {
+    use super::terminal_state::TerminalState;
+    let tells = |id: &str, state, working_on: &str| CodeEvent::TerminalAgent {
+        session_id: id.into(),
+        state,
+        working_on: working_on.into(),
+    };
+    let mut state = loaded(
+        vec![
+            session("a", PermissionMode::Manual),
+            session("b", PermissionMode::Manual),
+        ],
+        false,
+    );
+    assert!(state.terminal_states.is_empty());
+    state.apply(&tells("a", TerminalState::Starting, ""));
+    state.apply(&tells("a", TerminalState::Working, "Fix the gate"));
+    state.apply(&tells("b", TerminalState::Waiting { rang: true }, "Paint"));
+    assert_eq!(
+        state.terminal_states.get("a"),
+        Some(&(TerminalState::Working, "Fix the gate".to_owned()))
+    );
+    assert_eq!(
+        state.terminal_states.get("b"),
+        Some(&(TerminalState::Waiting { rang: true }, "Paint".to_owned()))
+    );
+    assert_eq!(state.board.wants_a_look(), 1, "the board hears it too");
+
+    state.apply(&tells("gone", TerminalState::Working, ""));
+    assert!(!state.terminal_states.contains_key("gone"));
+
+    state.apply(&CodeEvent::Archived {
+        session_id: "b".into(),
+    });
+    assert!(!state.terminal_states.contains_key("b"));
+    state.apply(&tells("b", TerminalState::Ended { ok: true }, ""));
+    assert!(!state.terminal_states.contains_key("b"), "a late word");
+
+    state.apply(&CodeEvent::Loaded {
+        sessions: vec![session("b", PermissionMode::Manual)],
+        sandboxed: false,
+    });
+    assert!(state.terminal_states.is_empty());
 }

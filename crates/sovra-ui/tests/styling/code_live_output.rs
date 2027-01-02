@@ -98,6 +98,7 @@ fn session() -> CodeSessionSummary {
         language: None,
         worktree_root: None,
         project: None,
+        surface: sovra_core::code::Surface::Transcript,
     }
 }
 
@@ -617,9 +618,15 @@ fn the_terminal_stands_under_the_page(cx: &mut TestAppContext) {
                 "{at:?}: the edge can be grabbed: {body:?}, {grip:?}"
             );
         });
-        // With room for both, the page and then the terminal go one at a time.
+        // With room for both, the page and then the terminal go one at a time. Esc
+        // belongs to the program while the terminal has the keyboard, so the
+        // terminal goes by its own button.
         if at.0 > 1000. {
             desk.frame(cx, |window, cx| window.press("escape", cx));
+            desk.frame(cx, |window, _| {
+                assert!(window.try_find("code-console-panel").is_some(), "{at:?}");
+            });
+            desk.frame(cx, |window, cx| window.click("code-console-hide", cx));
             desk.frame(cx, |window, _| {
                 assert!(window.try_find("code-console-panel").is_none(), "{at:?}");
                 assert!(window.try_find("live-pane").is_some(), "{at:?}");

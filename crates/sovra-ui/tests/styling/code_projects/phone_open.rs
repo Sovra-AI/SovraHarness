@@ -138,6 +138,8 @@ fn a_phone_leaves_an_open_question_in_front(cx: &mut TestAppContext) {
                 mode: PermissionMode::Manual,
                 own_copy: true,
                 starting_point: StartingPoint::Ask,
+                surface: sovra_core::code::Surface::Transcript,
+                engine_model: None,
             },
             files: 12,
             private: 0,

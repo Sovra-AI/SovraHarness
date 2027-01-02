@@ -346,6 +346,7 @@ fn code_reply_play_survives_shell_refresh_and_reads_the_reply(cx: &mut TestAppCo
                 thinking: ThinkingLevel::default(),
                 engine: None,
                 agent: None,
+                surface: sovra_core::code::Surface::Transcript,
             };
             for event in [
                 CodeEvent::Loaded {
@@ -522,6 +523,7 @@ fn earlier_code_replies_keep_their_play_button_while_a_new_reply_streams(cx: &mu
         thinking: ThinkingLevel::default(),
         engine: None,
         agent: None,
+        surface: sovra_core::code::Surface::Transcript,
     };
     for event in [
         CodeEvent::Loaded {

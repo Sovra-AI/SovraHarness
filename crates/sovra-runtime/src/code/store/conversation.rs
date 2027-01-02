@@ -266,6 +266,7 @@ mod tests {
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             engine: None,
             agent: None,
+            surface: sovra_core::code::Surface::Transcript,
         }
     }
 

@@ -22,6 +22,7 @@ pub(crate) fn session(id: &str, folder: &str) -> CodeSessionSummary {
         engine: None,
         agent: None,
         feature: None,
+        surface: crate::code::Surface::Transcript,
     }
 }
 
@@ -1294,4 +1295,148 @@ fn a_linked_checkout_is_visible_without_claiming_it_as_a_managed_copy() {
     let moved = state.board.get("b").unwrap();
     assert_eq!(moved.linked_root(), None);
     assert!(!moved.workspace_details().contains(root));
+}
+
+fn terminal(id: &str, state: TerminalState, working_on: &str) -> CodeEvent {
+    CodeEvent::TerminalAgent {
+        session_id: id.into(),
+        state,
+        working_on: working_on.into(),
+    }
+}
+
+#[test]
+fn a_program_in_its_own_terminal_stands_as_working_then_needs_you() {
+    let mut desk = Desk::with(&[session("a", "/garden"), session("b", "/garden")]);
+    assert_eq!(
+        desk.see(&terminal("a", TerminalState::Starting, "")),
+        AgentState::Working
+    );
+    let card = desk.board.get("a").unwrap();
+    assert_eq!(card.doing, "Starting…");
+    assert_eq!(card.last_active, Some(Timestamp(2)));
+    assert!(card.active, "other agents are told about it");
+
+    assert_eq!(
+        desk.see(&terminal("a", TerminalState::Working, "Fix the gate")),
+        AgentState::Working
+    );
+    let card = desk.board.get("a").unwrap();
+    assert_eq!(card.doing, "Fix the gate");
+    assert_eq!(card.since, Timestamp(2), "still the same stretch of work");
+    assert_eq!(desk.board.wants_a_look(), 0);
+
+    // Quiet long enough: the same state a question puts an agent in, so the count
+    // and "next that needs you" include it without knowing it is a terminal.
+    assert_eq!(
+        desk.see(&terminal(
+            "a",
+            TerminalState::Waiting { rang: false },
+            "Fix the gate"
+        )),
+        AgentState::NeedsYou
+    );
+    let card = desk.board.get("a").unwrap();
+    assert_eq!(card.doing, "Fix the gate");
+    assert_eq!(card.since, Timestamp(4));
+    assert!(card.changing().is_empty());
+    assert_eq!(desk.board.wants_a_look(), 1);
+    assert_eq!(desk.board.count(AgentState::NeedsYou), 1);
+    assert_eq!(
+        desk.board
+            .next_needing_you(Some("b"))
+            .map(|c| c.id.as_str()),
+        Some("a")
+    );
+
+    // The bell changes its words only when the program gave none.
+    desk.see(&terminal("a", TerminalState::Waiting { rang: true }, ""));
+    let card = desk.board.get("a").unwrap();
+    assert_eq!(
+        (card.state, card.doing.as_str()),
+        (AgentState::NeedsYou, "Asked for you")
+    );
+    assert_eq!(
+        card.since,
+        Timestamp(4),
+        "it has waited since it went quiet"
+    );
+    assert_eq!(
+        card.last_active,
+        Some(Timestamp(4)),
+        "waiting is not activity"
+    );
+    desk.see(&terminal("a", TerminalState::Waiting { rang: false }, ""));
+    assert_eq!(desk.board.get("a").unwrap().doing, "Waiting for you");
+
+    // Looking at it does not answer it; only the program working again does.
+    let seen = CodeEvent::Seen {
+        session_id: "a".into(),
+    };
+    assert_eq!(desk.see(&seen), AgentState::NeedsYou);
+    assert_eq!(
+        desk.see(&terminal("a", TerminalState::Working, "")),
+        AgentState::Working
+    );
+    assert_eq!(desk.board.get("a").unwrap().doing, "Working…");
+    assert_eq!(desk.board.wants_a_look(), 0);
+    assert_eq!(desk.board.get("b").unwrap().state, AgentState::Quiet);
+}
+
+#[test]
+fn a_program_that_ended_is_finished_or_could_not_finish() {
+    let mut desk = Desk::with(&[session("a", "/garden"), session("b", "/garden")]);
+    desk.see(&terminal("a", TerminalState::Working, "Fix the gate"));
+    assert_eq!(
+        desk.see(&terminal(
+            "a",
+            TerminalState::Ended { ok: true },
+            "Fix the gate"
+        )),
+        AgentState::Finished
+    );
+    assert_eq!(desk.board.get("a").unwrap().doing, "Fix the gate");
+    let seen = CodeEvent::Seen {
+        session_id: "a".into(),
+    };
+    assert_eq!(desk.see(&seen), AgentState::Quiet, "read, like any agent");
+
+    desk.see(&terminal("b", TerminalState::Starting, ""));
+    assert_eq!(
+        desk.see(&terminal("b", TerminalState::Ended { ok: false }, "")),
+        AgentState::Stuck
+    );
+    assert_eq!(desk.board.get("b").unwrap().doing, "Ended with a problem");
+    assert_eq!(
+        desk.see(&terminal("a", TerminalState::Ended { ok: true }, "")),
+        AgentState::Finished
+    );
+    assert_eq!(desk.board.get("a").unwrap().doing, "Finished");
+}
+
+#[test]
+fn a_terminal_card_keeps_one_short_line_and_ignores_strangers_and_archived_sessions() {
+    let mut desk = Desk::with(&[session("a", "/garden")]);
+    let long = format!("{}\nsecond line", "é".repeat(300));
+    desk.see(&terminal("a", TerminalState::Working, &long));
+    let doing = &desk.board.get("a").unwrap().doing;
+    assert_eq!(doing.chars().count(), 201);
+    assert!(doing.ends_with('…'));
+
+    assert_eq!(
+        desk.see(&terminal(
+            "nobody",
+            TerminalState::Waiting { rang: true },
+            ""
+        )),
+        AgentState::Quiet
+    );
+    assert!(desk.board.get("nobody").is_none());
+
+    desk.see(&CodeEvent::Archived {
+        session_id: "a".into(),
+    });
+    desk.see(&terminal("a", TerminalState::Waiting { rang: true }, ""));
+    assert_eq!(desk.board.get("a").unwrap().state, AgentState::Quiet);
+    assert_eq!(desk.board.wants_a_look(), 0);
 }

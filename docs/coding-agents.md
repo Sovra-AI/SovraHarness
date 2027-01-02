@@ -15,6 +15,8 @@ Already running a helper in a terminal? [Find it in your project](#agents-in-oth
    work, and press **Start**. Check the project before you start. Choosing a different
    project fills in its last session’s helper and permission setting. **Another folder…**
    starts with **Sovra** and **Ask first**. You can change both here.
+   Claude, Codex, Grok, OpenCode and Antigravity start in
+   [their own screen](code-tab.md#use-its-own-screen) unless you switch that off.
    **Start and add another** keeps the page
    open for the next one. `/new-session fix the login page` does the same from chat or
    from Code's own message box.
@@ -1049,6 +1051,10 @@ it or start them as a separate goal in a new session beside it, which joins the 
 overall goal.
 
 ### One message to several sessions
+
+A session that runs a program in [its own screen](code-tab.md#use-its-own-screen)
+has the message typed into that program, followed by Enter. The program queues
+it if it is busy, as it does for you at its keyboard.
 
 When a project has two or more sessions started through Sovra, open
 **Sessions → Live panes** and choose **Message several sessions…**. You can

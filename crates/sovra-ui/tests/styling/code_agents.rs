@@ -40,6 +40,10 @@ mod several;
 #[path = "code_goal_choice.rs"]
 mod goal_choice;
 
+/// A session that is a coding program's own screen: its page, its pane, its start.
+#[path = "code_program.rs"]
+mod code_program;
+
 /// One project's agents at a time, and the way to the others.
 #[path = "code_projects.rs"]
 mod projects;
@@ -94,6 +98,7 @@ fn agent(id: &str, title: &str, engine: Option<&str>) -> CodeSessionSummary {
         language: None,
         worktree_root: None,
         project: None,
+        surface: sovra_core::code::Surface::Transcript,
     }
 }
 
@@ -396,6 +401,10 @@ fn a_new_agent_starts_from_one_box_and_gets_its_own_copy_when_one_is_busy(cx: &m
                 mode: PermissionMode::Manual,
                 own_copy: true,
                 starting_point: sovra_core::code::starting_point::StartingPoint::Ask,
+                // Codex has its own screen, and a session starts in it unless
+                // that is switched off.
+                surface: sovra_core::code::Surface::Terminal,
+                engine_model: None,
             })
         );
         // It could not start: the words come back and the reason is said.

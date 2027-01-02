@@ -596,6 +596,139 @@ pub fn engine(id: &str) -> Option<&'static CodeEngine> {
     ENGINES.iter().find(|engine| engine.id == id)
 }
 
+/// How one engine's own terminal interface is started, as its `--help` prints it.
+struct TuiRow {
+    engine: &'static str,
+    /// A program name looked up on the person's `PATH`, never a path.
+    program: &'static str,
+    /// Comes before the model's name. Always ahead of everything else: Codex only
+    /// takes it before its `resume` subcommand. `None` where the program's own
+    /// screen takes no model when it starts and the person picks one inside it.
+    model: Option<&'static str>,
+    /// Comes before the first request; `None` where the request is given bare.
+    prompt: Option<&'static str>,
+    /// Comes before the id of the conversation to carry on.
+    resume: &'static str,
+    /// Carries on the newest conversation in the folder it is started in.
+    carry_on: &'static [&'static str],
+}
+
+/// One row per engine that has a terminal interface Sovra can run.
+const TUI: &[TuiRow] = &[
+    TuiRow {
+        engine: "claude",
+        program: "claude",
+        model: Some("--model"),
+        prompt: None,
+        resume: "--resume",
+        carry_on: &["--continue"],
+    },
+    TuiRow {
+        engine: "codex",
+        program: "codex",
+        model: Some("-m"),
+        prompt: None,
+        resume: "resume",
+        carry_on: &["resume", "--last"],
+    },
+    TuiRow {
+        engine: "grok",
+        program: "grok",
+        model: Some("-m"),
+        prompt: None,
+        resume: "-r",
+        carry_on: &["--continue"],
+    },
+    TuiRow {
+        engine: "opencode",
+        program: "opencode",
+        // OpenCode 2 takes `--model` on `opencode run` only: its own screen ends
+        // with "Unrecognized flag" when given one.
+        model: None,
+        prompt: Some("--prompt"),
+        resume: "--session",
+        carry_on: &["--continue"],
+    },
+    TuiRow {
+        engine: "antigravity",
+        program: "agy",
+        model: Some("--model"),
+        prompt: Some("-i"),
+        resume: "--conversation",
+        carry_on: &["--continue"],
+    },
+];
+
+/// The program and arguments that open `engine`'s own terminal interface: with a
+/// first request, or carrying on the conversation `resume` names, where the request
+/// is not sent again. Blank text counts as not given. `None` for an engine Sovra has
+/// no terminal command for. The words are separate arguments, never a shell line:
+/// whoever runs them through a shell quotes each one.
+pub fn tui_command(
+    engine: &str,
+    prompt: Option<&str>,
+    model: Option<&str>,
+    resume: Option<&str>,
+) -> Option<Vec<String>> {
+    fn given(text: Option<&str>) -> Option<&str> {
+        text.map(str::trim).filter(|text| !text.is_empty())
+    }
+    let row = TUI.iter().find(|row| row.engine == engine)?;
+    let mut command = vec![row.program];
+    if let (Some(flag), Some(model)) = (row.model, given(model)) {
+        if !valid_terminal_model(model) {
+            return None;
+        }
+        command.extend([flag, model]);
+    }
+    let padded;
+    if let Some(id) = given(resume) {
+        if id.starts_with('-') {
+            return None;
+        }
+        command.extend([row.resume, id]);
+    } else if let Some(prompt) = given(prompt) {
+        command.extend(row.prompt);
+        // These programs use different option parsers. Keep the request one
+        // argument and protect a leading dash even for a bulleted first line.
+        if prompt.starts_with('-') {
+            padded = format!(" {prompt}");
+            command.push(&padded);
+        } else {
+            command.push(prompt);
+        }
+    }
+    Some(command.into_iter().map(str::to_owned).collect())
+}
+
+/// Check before making a project copy or passing the model to an external CLI.
+pub fn valid_terminal_model(model: &str) -> bool {
+    !model.trim_start().starts_with('-') && !model.chars().any(char::is_control)
+}
+
+/// Whether `engine`'s own terminal interface can be started on a named model.
+pub fn tui_takes_model(engine: &str) -> bool {
+    TUI.iter()
+        .any(|row| row.engine == engine && row.model.is_some())
+}
+
+/// The program and arguments that open `engine`'s own terminal interface on the
+/// newest conversation of the folder it is started in. A session has its own folder,
+/// so that is the session's conversation, with no id of the program's to keep.
+pub fn tui_continue(engine: &str, model: Option<&str>) -> Option<Vec<String>> {
+    let row = TUI.iter().find(|row| row.engine == engine)?;
+    let mut command = vec![row.program];
+    let model = model.map(str::trim).filter(|model| !model.is_empty());
+    if let (Some(flag), Some(model)) = (row.model, model) {
+        if !valid_terminal_model(model) {
+            return None;
+        }
+        command.extend([flag, model]);
+    }
+    command.extend(row.carry_on);
+    Some(command.into_iter().map(str::to_owned).collect())
+}
+
 /// The engine an official plugin sets up, by the plugin's repository.
 pub fn engine_for_plugin(repository: &str) -> Option<&'static CodeEngine> {
     ENGINES.iter().find(|engine| {
@@ -1320,6 +1453,130 @@ mod tests {
             engine_mode(&["build".to_owned()], PermissionMode::Auto),
             None
         );
+    }
+
+    #[test]
+    fn every_engine_carries_on_the_newest_conversation_of_its_folder() {
+        let rows = [
+            ("claude", "claude --model m --continue"),
+            ("codex", "codex -m m resume --last"),
+            ("grok", "grok -m m --continue"),
+            ("opencode", "opencode --continue"),
+            ("antigravity", "agy --model m --continue"),
+        ];
+        assert_eq!(rows.len(), TUI.len(), "a row for every engine");
+        for (engine, line) in rows {
+            let with: Vec<String> = line.split(' ').map(str::to_owned).collect();
+            assert_eq!(tui_continue(engine, Some(" m ")), Some(with.clone()));
+            let without: Vec<String> = with
+                .into_iter()
+                .filter(|word| !["--model", "-m", "m"].contains(&word.as_str()))
+                .collect();
+            assert_eq!(tui_continue(engine, None), Some(without.clone()));
+            assert_eq!(tui_continue(engine, Some("  ")), Some(without));
+        }
+        assert_eq!(tui_continue("nobody", None), None);
+        // OpenCode's own screen takes no model: the person picks one inside it.
+        assert!(!tui_takes_model("opencode"));
+        assert!(tui_takes_model("claude"));
+        assert!(!tui_takes_model("nobody"));
+    }
+
+    #[test]
+    fn every_engine_has_a_terminal_command() {
+        let words = |line: &str| -> Option<Vec<String>> {
+            Some(line.split('|').map(str::to_owned).collect())
+        };
+        // (engine, with a request and a model, carried on, carried on with a model)
+        let rows = [
+            (
+                "claude",
+                "claude|--model|m|fix it",
+                "claude|--resume|abc",
+                "claude|--model|m|--resume|abc",
+            ),
+            (
+                "codex",
+                "codex|-m|m|fix it",
+                "codex|resume|abc",
+                "codex|-m|m|resume|abc",
+            ),
+            (
+                "grok",
+                "grok|-m|m|fix it",
+                "grok|-r|abc",
+                "grok|-m|m|-r|abc",
+            ),
+            (
+                "opencode",
+                "opencode|--prompt|fix it",
+                "opencode|--session|abc",
+                "opencode|--session|abc",
+            ),
+            (
+                "antigravity",
+                "agy|--model|m|-i|fix it",
+                "agy|--conversation|abc",
+                "agy|--model|m|--conversation|abc",
+            ),
+        ];
+        assert_eq!(rows.len(), ENGINES.len(), "a row for every engine");
+        for (id, start, resume, resume_on) in rows {
+            assert!(engine(id).is_some(), "{id} is an engine Sovra knows");
+            assert_eq!(
+                tui_command(id, Some("fix it"), Some("m"), None),
+                words(start),
+                "{id}"
+            );
+            assert_eq!(
+                tui_command(id, None, None, Some("abc")),
+                words(resume),
+                "{id}"
+            );
+            // Carrying on never sends the first request again.
+            assert_eq!(
+                tui_command(id, Some("fix it"), Some("m"), Some("abc")),
+                words(resume_on),
+                "{id}"
+            );
+            let program = words(start).map(|words| words[..1].to_vec());
+            assert_eq!(tui_command(id, None, None, None), program, "{id}");
+            assert_eq!(
+                tui_command(id, Some("  \n"), Some(" "), Some("")),
+                program,
+                "{id}: blank text is not given"
+            );
+        }
+        assert_eq!(
+            tui_command("opencode", Some("fix it"), None, None),
+            words("opencode|--prompt|fix it")
+        );
+        assert_eq!(
+            tui_command("claude", Some("fix it\nand test it"), None, None),
+            words("claude|fix it\nand test it"),
+            "a request stays one argument"
+        );
+    }
+
+    #[test]
+    fn a_dash_at_the_start_of_a_request_is_text_for_every_program() {
+        for row in TUI {
+            let args = tui_command(row.engine, Some("  - check this"), None, None).unwrap();
+            let request = args.last().unwrap();
+            assert!(!request.starts_with('-'));
+            assert_eq!(request.trim(), "- check this");
+            if row.model.is_some() {
+                assert!(tui_command(row.engine, None, Some("--help"), None).is_none());
+                assert!(tui_continue(row.engine, Some("--help")).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_engine_has_no_terminal_command() {
+        assert_eq!(tui_command("emacs", Some("fix it"), None, None), None);
+        assert_eq!(tui_command("", None, None, Some("abc")), None);
+        assert_eq!(tui_command("Claude", None, None, None), None);
     }
 
     #[test]

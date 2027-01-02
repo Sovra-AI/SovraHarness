@@ -29,6 +29,7 @@ mod sign_ins;
 mod skill_files;
 mod slash;
 mod store;
+mod terminal_agent;
 mod terminal_agents;
 #[cfg(target_os = "linux")]
 pub use terminal_agents::run_terminal_hook;
@@ -223,6 +224,7 @@ struct Template {
     engine: Option<String>,
     /// The overall goal a new agent shares with others; a copy of a session has none.
     feature: Option<sovra_core::code::feature::Feature>,
+    surface: sovra_core::code::Surface,
 }
 
 /// A name for a session, worked out from its first request while it ran.
@@ -273,6 +275,8 @@ enum Report {
         result: Result<git::CreatedWorktree, git::CopyError>,
     },
     /// A helper offers no sign-in of its own: its login command runs in a terminal.
+    /// Time to look at a program that runs as a session again.
+    TerminalLook { session_id: String },
     SignInTerminal {
         engine: &'static sovra_core::code::engine::CodeEngine,
         press: sign_ins::Press,
@@ -760,6 +764,7 @@ impl CodeRuntime {
                 redo: HashMap::new(),
                 attached: HashMap::new(),
                 consoles: HashMap::new(),
+                terminal_runs: HashMap::new(),
                 pages,
                 service_prompts: HashMap::new(),
                 shell_runs: HashSet::new(),
@@ -860,7 +865,9 @@ impl CodeRuntime {
                             | CodeCommand::NewWorktree { .. }
                             | CodeCommand::RemoveWorktree { .. }
                     );
-                actor.dispatch(command).await;
+                // A start now carries more, which took this future past the size
+                // that is kept on the stack.
+                Box::pin(actor.dispatch(command)).await;
                 if follow {
                     actor.follow_terminal_projects(refresh).await;
                 }
@@ -1034,6 +1041,8 @@ struct Actor {
     /// Open terminals by session, project or sign-in key and terminal number.
     /// Dropping one ends its shell.
     consoles: HashMap<(String, u32), console::Console>,
+    /// The programs that run as sessions, each in its session's terminal `AGENT`.
+    terminal_runs: HashMap<String, terminal_agent::TerminalRun>,
     /// The page of each session's running project.
     pages: live_output::Keeper,
     /// Each session's service prompts by command name: the service and the prompt.
@@ -1100,6 +1109,8 @@ impl Actor {
             .cloned()
             .collect();
         ending.sort();
+        self.terminal_runs
+            .retain(|id, _| session_id.is_some_and(|ending| ending != id));
         // All shells can handle their hangups together. Keep the notifications
         // in order even when one process takes longer to exit.
         let closing = ending
@@ -1259,6 +1270,7 @@ impl Actor {
                         .await;
                 }
             }
+            Report::TerminalLook { session_id } => self.terminal_look(&session_id).await,
             Report::SignInTerminal {
                 engine,
                 press,
@@ -2298,6 +2310,9 @@ impl Actor {
                 self.save(next).await?;
                 self.emit(CodeEvent::DraftSaved { session_id, draft }).await;
             }
+            CodeCommand::Send { session_id, prompt } if self.is_terminal(&session_id) => {
+                self.tell_terminal(&session_id, &prompt)?;
+            }
             CodeCommand::Send { session_id, prompt } => {
                 self.can_carry_attachments(&session_id, &prompt)?;
                 self.talk_budget.person_spoke(&session_id);
@@ -2348,6 +2363,9 @@ impl Actor {
             CodeCommand::Goal { session_id, input } => {
                 self.own_helper_only(&session_id, "Goals work")?;
                 self.goal_command(session_id, input).await?;
+            }
+            CodeCommand::Stop { session_id } if self.is_terminal(&session_id) => {
+                self.interrupt_terminal(&session_id)?;
             }
             CodeCommand::Stop { session_id } => {
                 self.paused_background.insert(session_id.clone());
@@ -2690,8 +2708,22 @@ impl Actor {
                 let key = (session_id, console);
                 let screen = if let Some(open) = self.consoles.get(&key) {
                     open.screen()
+                } else if console == sovra_core::code::console::AGENT {
+                    // A session's own program: opening it again carries it on.
+                    if !self.is_terminal(&key.0) {
+                        return Err("This session has no program of its own to run.".into());
+                    }
+                    return self
+                        .run_terminal(&key.0, terminal_agent::Begin::CarryOn, (cols, rows))
+                        .await;
                 } else {
-                    let for_agent = self.consoles.keys().filter(|(id, _)| *id == key.0).count();
+                    let for_agent = self
+                        .consoles
+                        .keys()
+                        .filter(|(id, number)| {
+                            *id == key.0 && *number != sovra_core::code::console::AGENT
+                        })
+                        .count();
                     sovra_core::code::console::may_open(for_agent, self.consoles.len())?;
                     let folder =
                         if let Some(project) = sovra_core::code::console::project_folder(&key.0) {
@@ -2735,9 +2767,12 @@ impl Actor {
             } => {
                 self.pages.pages().typed(&session_id, console, &data);
                 self.consoles
-                    .get(&(session_id, console))
+                    .get(&(session_id.clone(), console))
                     .ok_or("Open the terminal first.")?
                     .input(&data)?;
+                if console == sovra_core::code::console::AGENT {
+                    self.terminal_answered(&session_id);
+                }
             }
             CodeCommand::ConsoleResize {
                 session_id,
@@ -2746,6 +2781,9 @@ impl Actor {
                 rows,
             } => {
                 let key = (session_id, console);
+                if console == sovra_core::code::console::AGENT {
+                    self.terminal_resized(&key.0);
+                }
                 if let Some(open) = self.consoles.get(&key) {
                     open.resize(cols, rows)?;
                     // An idle program need not print anything after a resize.
@@ -2778,6 +2816,9 @@ impl Actor {
                 console,
             } => {
                 self.pages.pages().closed(&session_id, console);
+                if console == sovra_core::code::console::AGENT {
+                    self.terminal_closed(&session_id).await;
+                }
                 // Always acknowledge the request, even if the terminal has closed.
                 if let Some(open) = self.consoles.remove(&(session_id.clone(), console)) {
                     open.close().await;
@@ -3585,6 +3626,7 @@ impl Actor {
                     project,
                     engine: source.engine,
                     feature: None,
+                    surface: sovra_core::code::Surface::Transcript,
                 }),
             )
             .await;
@@ -5217,7 +5259,7 @@ impl Actor {
         }
         // What was asked of this session while it stopped or was saved, in order.
         for command in run.deferred {
-            self.dispatch(command).await;
+            Box::pin(self.dispatch(command)).await;
         }
     }
 
@@ -5848,6 +5890,7 @@ impl Actor {
                 project: session.project.clone(),
                 engine: None,
                 feature: None,
+                surface: sovra_core::code::Surface::Transcript,
             }),
         )
         .await?;
@@ -6027,6 +6070,7 @@ impl Actor {
                 project: session.project.clone(),
                 engine: None,
                 feature: None,
+                surface: sovra_core::code::Surface::Transcript,
             }),
         )
         .await?;
@@ -7092,6 +7136,7 @@ impl Actor {
                 .filter_map(|saved| saved.worktree_root.as_ref())
                 .find(|root| folder_path.starts_with(root))
                 .cloned(),
+            surface: sovra_core::code::Surface::Transcript,
         };
         if let Some(like) = like {
             session.title = like.title;
@@ -7105,6 +7150,7 @@ impl Actor {
             session.project = like.project;
             session.engine = like.engine;
             session.feature = like.feature;
+            session.surface = like.surface;
         }
         let group = self.group_at_start(&session).await;
         let before = self.book.notes_from.clone();

@@ -18,6 +18,7 @@ use super::feature::Feature;
 use super::goal::GoalStatus;
 use super::inbox::{Delivery, QueuedMessage};
 use super::question::QuestionPrompt;
+use super::terminal_state::TerminalState;
 use super::unfinished::{Interrupted, Leftovers};
 use super::visible::visible;
 use super::{
@@ -682,6 +683,41 @@ impl AgentCard {
         self.enter(AgentState::Finished, now);
     }
 
+    /// Where the program in a terminal session stands. It reports no steps and no
+    /// questions, so the state is taken as told: quiet long enough means it waits
+    /// for the person.
+    fn terminal(&mut self, state: TerminalState, working_on: &str, now: Timestamp) {
+        let line = short(working_on, MAX_LINE);
+        let otherwise = state.words();
+        let stands = match state {
+            TerminalState::Starting | TerminalState::Working => AgentState::Working,
+            TerminalState::Waiting { .. } => AgentState::NeedsYou,
+            TerminalState::Ended { ok: true } => AgentState::Finished,
+            TerminalState::Ended { ok: false } => AgentState::Stuck,
+        };
+        self.turn = match state {
+            TerminalState::Starting | TerminalState::Working => true,
+            TerminalState::Waiting { .. } | TerminalState::Ended { .. } => false,
+        };
+        // Told again in the same state (only its line changed) is no new activity,
+        // and waiting is the program doing nothing.
+        if self.turn || self.state != stands {
+            self.last_active = Some(now);
+        }
+        if self.turn {
+            self.active = true;
+            // It is at work again: what stopped its work last time may be settled.
+            self.to_bring_in = self.own_copy;
+            self.blocked = None;
+        }
+        self.doing = if line.is_empty() {
+            otherwise.to_owned()
+        } else {
+            line
+        };
+        self.enter(stands, now);
+    }
+
     fn said(&mut self, text: &str) {
         if !self.replying {
             self.last_words.clear();
@@ -1108,6 +1144,18 @@ impl AgentBoard {
             }
             CodeEvent::Renamed { session_id, title } => {
                 self.card(session_id)?.title.clone_from(title);
+                Some(session_id)
+            }
+            CodeEvent::TerminalAgent {
+                session_id,
+                state,
+                working_on,
+            } => {
+                let card = self.card(session_id)?;
+                // A late word from a program that is being ended with its session.
+                if !card.archived {
+                    card.terminal(*state, working_on, now);
+                }
                 Some(session_id)
             }
             CodeEvent::EngineChanged { session_id, engine } => {

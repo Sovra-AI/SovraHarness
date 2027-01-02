@@ -13,11 +13,11 @@ use sovra_core::code::bring_in::{self, Blocked};
 use sovra_core::code::feature::{self, Feature, Reach, Reached};
 use sovra_core::code::goal::Alike;
 use sovra_core::code::starting_point::{NoCopy, StartingPoint};
-use sovra_core::code::{AgentStart, CodeSessionSummary, PermissionMode, inbox::Delivery};
+use sovra_core::code::{AgentStart, CodeSessionSummary, PermissionMode, Surface, inbox::Delivery};
 
 use super::{
     Actor, CodeEvent, Event, Events, GitTask, MAX_PROMPT_BYTES, Report, Sender, Template, git,
-    store,
+    store, terminal_agent,
 };
 
 /// One agent's way to the others. Who is asking comes from here (the engine's own
@@ -153,6 +153,12 @@ impl Actor {
         }
         if start.prompt.len() > MAX_PROMPT_BYTES {
             return Err("This request is over 64 KiB. Shorten it and try again.".into());
+        }
+        if start.surface == Surface::Terminal
+            && let Some(model) = &start.engine_model
+            && !sovra_core::code::engine::valid_terminal_model(model)
+        {
+            return Err("Enter just the model name or leave it blank.".into());
         }
         if start.folder.trim().is_empty() {
             return Err("Choose the project it should work on.".into());
@@ -324,6 +330,11 @@ impl Actor {
             .is_none()
             .then(|| sovra_core::code::goal::start_objective(&start.prompt))
             .flatten();
+        // Only another company's program has a screen of its own to run.
+        let surface = match start.surface {
+            Surface::Terminal if start.engine.is_some() => Surface::Terminal,
+            Surface::Terminal | Surface::Transcript => Surface::Transcript,
+        };
         self.open_session(
             folder,
             None,
@@ -337,6 +348,7 @@ impl Actor {
                 project,
                 engine: start.engine,
                 feature,
+                surface,
             }),
         )
         .await?;
@@ -346,6 +358,14 @@ impl Actor {
         let goal = objective.is_some();
         let sent = match objective {
             Some(objective) => self.goal_command(session.id.clone(), objective).await,
+            None if surface == Surface::Terminal => {
+                let begin = terminal_agent::Begin::First {
+                    prompt: start.prompt.clone(),
+                    model: start.engine_model.clone(),
+                };
+                self.run_terminal(&session.id, begin, terminal_agent::START_SIZE)
+                    .await
+            }
             None => self.send(session.id.clone(), start.prompt.clone()).await,
         };
         let Err(message) = sent else {
@@ -427,6 +447,16 @@ impl Actor {
         let session = self.book.sessions[self.index(session_id)?].clone();
         if session.archived {
             return Err("This session was archived. Resume it first.".into());
+        }
+        // A program in its own screen is told by typing: it queues what arrives
+        // while it works, as it does for the person at its keyboard.
+        if session.surface == Surface::Terminal {
+            let reach = self
+                .events
+                .with_board(|board| board.get(session_id).map(|card| Reach::of(card, false)))
+                .ok_or("This session is no longer open.")?;
+            self.tell_terminal(session_id, message)?;
+            return Ok(reach);
         }
         // One that is being stopped, or whose turn is over and being saved, has no
         // turn left to read it in: a message put in its box now would be held
