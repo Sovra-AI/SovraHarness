@@ -875,13 +875,15 @@ Meeting records stay out of Group copies unless the person ticks **Meetings with
 their notes** for a live copy. Selected cards can include meeting
 titles and actions, and selected chats and saved work can quote notes.
 
-Sharing sends one reviewed text copy to the selected group, circle, or person. A live copy
-(**Live Sync**) sends `ProjectSyncBody` changes instead: the project's name and instructions
-and the tasks on its first board. Meetings with their notes and archived tasks go only if the
-person ticked them for that exact group and audience. Notes, files, chats, coding links,
-reminders and other boards never go. The choice and the exact place (group, people and the
-project's name there) are saved with the project. Later changes go only to recorded places, and
-Sovra never looks for another group that holds a project of the same name.
+Sharing sends one reviewed text copy to the selected group, circle, or person. Sovra never takes
+the group on screen as the one to share with. With several groups, the share sheet has none
+chosen and sends nothing until the person chooses, unless the item is already for one group. A
+live copy (**Live Sync**) sends `ProjectSyncBody` changes instead: the project's name and
+instructions and the tasks on its first board. Meetings with their notes and archived tasks go
+only if the person ticked them for that exact group and audience. Notes, files, chats, coding
+links, reminders and other boards never go. The choice and the exact place (group, people and
+the project's name there) are saved with the project. Later changes go only to recorded places,
+and Sovra never looks for another group that holds a project of the same name.
 
 A project is for one group at most. The group is saved when the project is first shared live or
 added from a group, as a live or a one-time copy, and it stays when sharing ends. Sovra checks
