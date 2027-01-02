@@ -58,6 +58,8 @@ pub(super) struct Shown {
     /// A request that arrived while another session is in front, and why it
     /// waits.
     pub(super) arrival: Option<(String, Option<Need>)>,
+    /// Who is next once the session in front is dealt with.
+    pub(super) next: Option<rules::NextUp>,
 }
 
 impl CodeView {
@@ -191,6 +193,7 @@ impl CodeView {
                 .sent_words()
                 .map(|words| (words, rules::back_label(state, &cards))),
             note: state.note.clone(),
+            next: rules::next_up(state, &cards, &model, now),
             arrival,
             queue,
             front,
