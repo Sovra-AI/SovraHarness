@@ -32,6 +32,10 @@ mod title_presence;
 #[path = "code_cockpit_box_frame.rs"]
 mod box_frame;
 
+/// The rail and the calm screen as the chosen drawing has them.
+#[path = "code_cockpit_rail_calm.rs"]
+mod rail_calm;
+
 const RECIPES: &str = "/projects/recipes";
 const COPY: &str = "/projects/garden-photo-page";
 
