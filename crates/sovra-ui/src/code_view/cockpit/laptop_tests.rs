@@ -114,7 +114,6 @@ fn the_conversation_scrolls_by_itself_in_a_laptop_window(cx: &mut TestAppContext
             room.size.height >= t.cockpit.talk_min_height.to_pixels(rem),
             "the card and the band leave the conversation room: {room:?}"
         );
-        // What is said twice gave it that room.
         // What is said twice gave it that room: the keys are on their
         // buttons, and what was last said is the newest row right here.
         assert!(window.try_find("code-cockpit-keys").is_none());
@@ -416,6 +415,25 @@ fn the_rail_never_says_nothing_changed_over_changes(cx: &mut TestAppContext) {
         // One finished step reads in the same shape as several.
         let step = label(window, "code-cockpit-steps-1");
         assert!(step.starts_with("Took 1 step · last: "), "{step}");
+        // The card of finished work is the tallest of the ordinary ones, and
+        // it was under this one that the page was seen to scroll as a whole.
+        // It does not: the conversation keeps a room of its own on the page.
+        assert!(window.try_find("code-cockpit-save").is_some());
+        assert_eq!(
+            code(&shell, cx).read(cx).cockpit.page.max_offset().y,
+            Pixels::ZERO,
+            "the page does not scroll as a whole under a finished card"
+        );
+        let t = design::tokens(cx);
+        let page = window.find("code-cockpit").bounds();
+        let room = window.find("code-cockpit-conversation").bounds();
+        assert!(inside(room, page), "{room:?} in {page:?}");
+        assert!(
+            room.size.height >= t.cockpit.talk_floor.to_pixels(window.rem_size()),
+            "{room:?}"
+        );
+        let message = window.find("code-cockpit-message").bounds();
+        assert!(inside(message, page), "{message:?} in {page:?}");
     })
     .expect("the window is open");
 }

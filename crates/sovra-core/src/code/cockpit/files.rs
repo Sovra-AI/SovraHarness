@@ -143,10 +143,12 @@ pub enum FilesPart {
 /// said: the part is left out and **Changes** says what is there.
 #[must_use]
 pub fn files_part(files: usize, save: Save) -> FilesPart {
-    match (files, save) {
-        (0, Save::Ready | Save::Clashing) => FilesPart::Hidden,
-        (0, Save::Nothing | Save::Checking | Save::NoCheckpoints) => FilesPart::Nothing,
-        (_, _) => FilesPart::List,
+    if files > 0 {
+        return FilesPart::List;
+    }
+    match save {
+        Save::Ready | Save::Clashing => FilesPart::Hidden,
+        Save::Nothing | Save::Checking | Save::NoCheckpoints => FilesPart::Nothing,
     }
 }
 
