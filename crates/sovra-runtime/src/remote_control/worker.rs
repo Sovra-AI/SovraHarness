@@ -63,6 +63,19 @@ pub(super) async fn serve(
             | RemoteOperation::Hello {}
             | RemoteOperation::Disconnect {} => IO_TIMEOUT,
         };
+        let op = match &incoming.request.operation {
+            RemoteOperation::Pair { .. } => "pair",
+            RemoteOperation::Hello {} => "hello",
+            RemoteOperation::Disconnect {} => "disconnect",
+            RemoteOperation::Control { .. } => "control",
+            RemoteOperation::Data { .. } => "data",
+            RemoteOperation::Agent { .. } => "agent",
+            RemoteOperation::Workflow { .. } => "workflow",
+            RemoteOperation::Research { .. } => "research",
+            RemoteOperation::Workspace { .. } => "workspace",
+        };
+        let started = std::time::Instant::now();
+        tracing::info!(connection = id, op, "phone trace: request");
         let (reply, received) = oneshot::channel();
         if messages
             .try_send(WorkerMessage::Request {
@@ -107,14 +120,33 @@ pub(super) async fn serve(
         }
         // A large reply gets time in proportion to its size, so a window snapshot still
         // reaches a phone on a slow relay instead of timing out and dropping the link.
-        if !matches!(
-            tokio::time::timeout(reply_deadline(&response), incoming.reply.send(response)).await,
-            Ok(Ok(()))
-        ) || refusals >= MAX_REFUSALS
-        {
+        let (outcome, bytes) = match &response {
+            RemoteResponse::Error { code, message, .. } => (format!("{code:?}: {message}"), 0),
+            RemoteResponse::Result { value } => (
+                "result".to_owned(),
+                format!("{value:?}").len(),
+            ),
+            RemoteResponse::Ready { .. } => ("ready".to_owned(), 0),
+            _ => ("other".to_owned(), 0),
+        };
+        let handled_ms = started.elapsed().as_millis();
+        let sent = tokio::time::timeout(reply_deadline(&response), incoming.reply.send(response)).await;
+        tracing::info!(
+            connection = id,
+            op,
+            %outcome,
+            approx_bytes = bytes,
+            handled_ms,
+            total_ms = started.elapsed().as_millis(),
+            sent = matches!(sent, Ok(Ok(()))),
+            timed_out = sent.is_err(),
+            "phone trace: reply"
+        );
+        if !matches!(sent, Ok(Ok(()))) || refusals >= MAX_REFUSALS {
             break;
         }
     }
+    tracing::info!(connection = id, "phone trace: connection ended");
     connection.close();
     id
 }
