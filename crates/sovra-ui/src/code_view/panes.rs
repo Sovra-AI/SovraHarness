@@ -127,14 +127,39 @@ pub(super) fn keep_place(
     slack: gpui_kit::Pixels,
 ) {
     let offset = scroll.offset().y;
-    if offset <= -(scroll.max_offset().y - slack) {
-        *follow = true;
-    } else if offset > *last_offset {
-        *follow = false;
-    }
+    *follow = follows(*follow, offset, *last_offset, scroll.max_offset().y, slack);
     *last_offset = offset;
     if *follow {
         scroll.scroll_to_bottom();
+    }
+}
+
+/// Whether the end of a log is still followed. `offset` is where it is
+/// scrolled to now and `last` where it was a frame ago (nothing at its start,
+/// less than nothing further down); `max` is how far down it goes.
+///
+/// A move up lets go of the end however small it is: a wheel or a trackpad
+/// sends a few points at a time, and a reader who was pulled back to the end
+/// after each of them could never leave it. Only a move up that is still at
+/// the very end is not the reader's: the log got shorter, or its room taller.
+/// The end is followed again once the reader is back within `slack` of it
+/// without having just moved away.
+fn follows(
+    follow: bool,
+    offset: gpui_kit::Pixels,
+    last: gpui_kit::Pixels,
+    max: gpui_kit::Pixels,
+    slack: gpui_kit::Pixels,
+) -> bool {
+    let end = -max;
+    if offset > last && offset > end {
+        false
+    } else if offset <= end + slack {
+        // Someone who stopped a little short of the end stays there: only
+        // arriving at it, or being at it, takes the end up again.
+        follow || offset < last || offset <= end
+    } else {
+        follow
     }
 }
 
@@ -1953,3 +1978,7 @@ impl CodeView {
         foot.into_any_element()
     }
 }
+
+#[cfg(test)]
+#[path = "panes_follow_tests.rs"]
+mod follow_tests;

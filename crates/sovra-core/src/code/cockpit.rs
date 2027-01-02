@@ -24,10 +24,13 @@ pub use bands::{
     Context, Focus, GoalLine, PROJECT_FOLDER, Place, READY_FOR_A_TASK, Seat, doing, focus,
     goal_line, monogram, name, seats, title, waited,
 };
-pub use card::{Card, CopyState, card, instead_commands, save_message};
+pub use card::{
+    Card, CopyState, WANTS_TO_CHANGE, WANTS_TO_RUN, Wants, card, instead_commands, save_message,
+    wants,
+};
 pub use files::{
-    EditedFile, NOT_SAVED, Save, changes_line, changes_note, copy_line, edited, files_count,
-    more_words, save, touches, trouble,
+    EditedFile, FilesPart, NOT_SAVED, Save, changes_line, changes_note, copy_line, edited,
+    files_count, files_part, more_words, rail_line, save, touches, trouble,
 };
 pub use lines::{
     Calm, CalmKind, Line, NOTHING_NEXT, NextUp, READS_MESSAGE, WORKING_NOTE, arrival_line,

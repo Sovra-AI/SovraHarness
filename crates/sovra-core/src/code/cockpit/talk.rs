@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use super::bands::Seat;
+use crate::code::board::line_said;
 use crate::code::tail::{LiveTail, StepState, TailEntry, TailKind};
 use crate::{LocalZone, Timestamp};
 
@@ -24,11 +25,12 @@ pub const NOTHING_SAID: &str = "Nothing said yet.";
 pub const NOT_LOADED: &str = "Sovra could not load this conversation.";
 
 /// A run of steps in one line: "Took 11 steps · last: Ran npm test", and
-/// "· 2 failed" when some did not work. `last` is the last step's words
+/// "· 2 failed" when some did not work. One step reads in the same shape:
+/// "Took 1 step · last: Ran a command (exit 0)". `last` is the last step's words
 /// ([`TalkRow::Steps`]); that it is done goes without saying.
 #[must_use]
 pub fn steps_words(count: usize, last: &str, failed: usize) -> String {
-    steps_line(&format!("Took {count} steps"), last, failed)
+    steps_line(&format!("Took {}", steps(count)), last, failed)
 }
 
 /// The same run as one line among every session's: "4 steps so far · last:
@@ -36,7 +38,15 @@ pub fn steps_words(count: usize, last: &str, failed: usize) -> String {
 /// ones above a reply are, so the line does not say they were all it took.
 #[must_use]
 pub fn steps_so_far(count: usize, last: &str, failed: usize) -> String {
-    steps_line(&format!("{count} steps so far"), last, failed)
+    steps_line(&format!("{} so far", steps(count)), last, failed)
+}
+
+/// "1 step", "11 steps".
+fn steps(count: usize) -> String {
+    match count {
+        1 => "1 step".to_owned(),
+        count => format!("{count} steps"),
+    }
 }
 
 fn steps_line(lead: &str, last: &str, failed: usize) -> String {
@@ -52,9 +62,10 @@ fn steps_line(lead: &str, last: &str, failed: usize) -> String {
 /// One row of the conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TalkRow<'a> {
-    /// A message, a reply, a note, or a step that stands alone.
+    /// A message, a reply, a note, or a step that is not over.
     Entry(&'a TailEntry),
-    /// A run of steps that are over: "Took 11 steps · last: Ran npm test".
+    /// The steps that are over, one or a run of them: "Took 11 steps · last:
+    /// Ran npm test".
     Steps {
         /// The first step's number among everything the tail has seen
         /// ([`LiveTail::dropped`] plus its index), so an opened fold stays open
@@ -107,8 +118,8 @@ pub fn fold(tail: &LiveTail) -> Vec<TalkRow<'_>> {
 fn close<'a>(run: &mut Vec<&'a TailEntry>, first: usize, rows: &mut Vec<TalkRow<'a>>) {
     match run.as_slice() {
         [] => {}
-        // One step is said as itself: a fold of one would only hide it.
-        [only] => rows.push(TalkRow::Entry(only)),
+        // One step reads in the same shape as several ("Took 1 step · last:
+        // …"), so a finished step looks the same in every conversation.
         [.., last] => rows.push(TalkRow::Steps {
             first,
             count: run.len(),
@@ -356,14 +367,16 @@ fn other<'a>(seat: &'a Seat, row: &TalkRow<'_>, at: Option<Timestamp>, seq: u64)
     }
 }
 
-/// The first line of `words` that says something.
+/// The first line of `words` that says something ([`line_said`]): never the
+/// line that opens a block of code. A reply kept only by its end says so first
+/// ("… "), and that mark stays before the line.
 fn one_line(words: &str) -> String {
-    words
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_owned()
+    const CUT: &str = "… ";
+    let (cut, rest) = match words.strip_prefix(CUT) {
+        Some(rest) => (CUT, rest),
+        None => ("", words),
+    };
+    format!("{cut}{}", line_said(rest).unwrap_or_default())
 }
 
 #[cfg(test)]

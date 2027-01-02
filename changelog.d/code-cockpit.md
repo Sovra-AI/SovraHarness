@@ -205,3 +205,19 @@
   previous; the numbers a question really has) and ends with how many sessions the
   project has. Every band of what is read shares one column, narrower than before,
   with the same room at both sides.
+- **The Cockpit in an ordinary laptop window, and what it said that was not so.**
+  The conversation now scrolls by itself while the rest of the page stays where it
+  is: it takes all the room left under the card, and a small scroll up (a trackpad
+  sends a few points at a time) is no longer pulled back to the end. So that it has
+  that room in a window about 800 high, the line that names the keys is left out
+  (each key is on its button) and "You last said …" is read under **More**. The card
+  says a verb once: "Wants to run" and then `touch notes.txt`, "Wants to read" and
+  then the file, and a seat keeps "Asks to run …" while your answer is held. "After
+  this, nothing else needs you." is only said in front of a session that itself
+  waits. The rail no longer says "Nothing changed yet" over "Not saved yet: 1 file
+  changed": when the session edited no file itself and its folder has changes,
+  **Changes** speaks alone. One finished step reads like several ("Took 1 step ·
+  last: Ran a command (exit 0)"). Another session's line is never the line that
+  opens a block of code. A seat in the presence bar is no wider than a seat, so one
+  session is not a tab across the whole bar. The screen with nothing in front no
+  longer shows a cut-off violet frame after a key is pressed.

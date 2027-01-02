@@ -1992,12 +1992,26 @@ fn said_by_person(prompt: &str) -> Option<String> {
 /// A line that only opens or closes a block of code is passed over: its one word
 /// names a language ("text", "sh"), and is not something the helper said.
 fn first_line(text: &str) -> Option<String> {
-    text.lines()
-        .filter(|line| !fence(line))
-        .map(str::trim)
+    lines_said(text)
         .map(|line| line.trim_start_matches(['#', '*', '-', '>', ' ']))
         .find(|line| !line.is_empty())
         .map(|line| short(&line.replace(['*', '`'], ""), MAX_LINE))
+}
+
+/// The first line of `text` that says something, as it was written: blank
+/// lines are passed over, and so is a line that only opens or closes a block
+/// of code, so a reply that is nothing but a block is told by what is in it.
+/// Everything that shows "the first line" of what was said takes it from here.
+pub(crate) fn line_said(text: &str) -> Option<&str> {
+    lines_said(text).next()
+}
+
+/// The lines of `text` that say something ([`line_said`]).
+fn lines_said(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .filter(|line| !fence(line))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
 }
 
 /// Whether `line` only opens or closes a block of code in Markdown.

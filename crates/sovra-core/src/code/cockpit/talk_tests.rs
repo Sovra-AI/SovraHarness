@@ -160,6 +160,70 @@ fn timeline_shows_other_sessions_as_one_line() {
     assert!(everyone(&state, Some("b"))[2].starts_with("own | Took 3 steps · last: "));
 }
 
+/// A reply that is only a block of code is told by what is in it, never by
+/// the line that opens the block.
+#[test]
+fn another_sessions_line_is_never_the_fence_of_a_code_block() {
+    for (reply, line) in [
+        (
+            "```text\nOn branch main\nnothing to commit\n```",
+            "On branch main",
+        ),
+        ("\n~~~sh\nnpm test\n~~~\nAll passed.", "npm test"),
+        ("```\n\n  indented first\n```", "indented first"),
+        ("Here it is:\n```text\nOn branch main\n```", "Here it is:"),
+        // A block with nothing in it says nothing.
+        ("```text\n```", ""),
+    ] {
+        let mut state = desk(2);
+        at(&mut state, 1_000, &told("a", "Go"));
+        at(&mut state, 2_000, &told("b", "Run git status"));
+        at(&mut state, 3_000, &says("b", reply));
+        let rows = everyone(&state, Some("a"));
+        assert_eq!(
+            rows.last().map(String::as_str),
+            Some(format!("#2 Agent b | {line} | 3000").as_str()),
+            "{reply:?}"
+        );
+    }
+    // The same rule as a card's own first line and what it said last.
+    assert_eq!(one_line("```text\nOn branch main\n```"), "On branch main");
+    assert_eq!(
+        line_said("```text\nOn branch main\n```"),
+        Some("On branch main")
+    );
+    // A reply kept only by its end says so before the line, fence or not.
+    assert_eq!(one_line("… ```text\nlast lines\n```"), "… last lines");
+    assert_eq!(one_line("… and so it ends"), "… and so it ends");
+}
+
+/// One finished step reads in the same shape as several, in front and as
+/// another session's line.
+#[test]
+fn a_single_finished_step_is_a_run_of_one() {
+    let mut state = desk(2);
+    at(&mut state, 1_000, &told("a", "Go"));
+    at(&mut state, 2_000, &call("a", "1", CallState::Done, None));
+    at(&mut state, 3_000, &says("a", "Done."));
+    let front = everyone(&state, Some("a"));
+    assert!(
+        front[1].starts_with("own | Took 1 step · last: "),
+        "{front:?}"
+    );
+    assert!(!front[1].contains("Done: "), "{front:?}");
+    let other = everyone(&state, Some("b"));
+    assert!(
+        other[1].starts_with("#1 Agent a | 1 step so far · last: "),
+        "{other:?}"
+    );
+    // A step that is not over is still said as itself.
+    let mut state = desk(1);
+    at(&mut state, 1_000, &told("a", "Go"));
+    at(&mut state, 2_000, &call("a", "1", CallState::Running, None));
+    let rows = everyone(&state, Some("a"));
+    assert!(rows[1].starts_with("own | Running: "), "{rows:?}");
+}
+
 #[test]
 fn untimed_rows_come_first_under_a_divider() {
     let mut state = desk(3);

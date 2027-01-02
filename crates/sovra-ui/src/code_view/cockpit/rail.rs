@@ -6,11 +6,16 @@
 //! Everything here is read, nothing is pressed: each line is a fact Sovra
 //! already has (`sovra_core::code::cockpit::files`). A part with nothing true
 //! to say is left out: there is no **Checks** part until Sovra reads what a
-//! test run reported, and no **Changes** part for a session that changed nothing.
+//! test run reported, no **Changes** part for a session that changed nothing,
+//! and no **Files edited** part for a session that edited no file itself in a
+//! folder that has changes: "Nothing changed yet" over "Not saved yet: 1 file
+//! changed" would contradict itself.
 
 use super::*;
 use gpui_kit::FontWeight;
-use sovra_core::code::cockpit::{EditedFile, changes_note, files, files_count, more_words};
+use sovra_core::code::cockpit::{
+    EditedFile, FilesPart, changes_note, files, files_count, files_part, more_words, rail_line,
+};
 
 /// The files a rail beside the card lists before it says how many more there are.
 pub(super) const DOCKED_FILES: usize = 50;
@@ -18,12 +23,13 @@ pub(super) const DOCKED_FILES: usize = 50;
 /// rest of the page follow it.
 pub(super) const INLINE_FILES: usize = 6;
 
-/// "Files edited 6 · Changes not saved yet": the rail as one line.
+/// "Files edited 6 · Not saved yet: 6 files changed": the rail as one line.
 fn line_words(front: &Front) -> String {
-    match front.files.len() + front.more_files {
-        0 => format!("No files edited · {}", front.changes),
-        count => format!("Files edited {count} · {}", front.changes),
-    }
+    rail_line(
+        front.files.len() + front.more_files,
+        front.save,
+        &front.changes,
+    )
 }
 
 /// "Files edited: 6", or "Files edited: none".
@@ -65,7 +71,11 @@ impl CodeView {
             .role(Role::List)
             .aria_label(files_says(front))
             .min_w_0();
-        if front.files.is_empty() {
+        // What the session edited through its own steps and what its folder
+        // holds are two sources (`files_part`): with no file of its own and
+        // changes in the folder, this part is left out and Changes speaks.
+        let part = files_part(count, front.save);
+        if part == FilesPart::Nothing {
             listed = listed.child(
                 quiet(files::NO_FILES.to_owned(), cx)
                     .id("code-cockpit-no-files")
@@ -118,12 +128,15 @@ impl CodeView {
         let inside = v_flex()
             .w_full()
             .min_w_0()
-            .child(Self::rail_part(
-                "Files edited",
-                Some(files_count(count)),
-                listed.into_any_element(),
-                cx,
-            ))
+            .children(match part {
+                FilesPart::List | FilesPart::Nothing => Some(Self::rail_part(
+                    "Files edited",
+                    Some(files_count(count)),
+                    listed.into_any_element(),
+                    cx,
+                )),
+                FilesPart::Hidden => None,
+            })
             .children(changes);
         let rail = div()
             .id("code-cockpit-rail")

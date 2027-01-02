@@ -169,29 +169,45 @@ fn sessions_words(sessions: usize) -> String {
     }
 }
 
+/// Whether the group that takes the Cockpit's letters shows an edge while the
+/// keyboard is on it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Edge {
+    /// The card: all of it is on the page, so its edge is whole.
+    Shown,
+    /// The calm screen's list: it scrolls in a room of its own, where an edge
+    /// round all of it is cut off. The keyboard is shown on its rows.
+    None,
+}
+
 impl CodeView {
     /// Makes `group` the one that takes the Cockpit's letters while it has the
     /// keyboard itself. Nothing a person types into may stand inside it.
     /// `letters` is false for a card that holds a text box (a question with
-    /// several parts): that one is only where the keyboard rests.
+    /// several parts): that one is only where the keyboard rests. `edge` says
+    /// whether the group shows that it has the keyboard.
     pub(super) fn cockpit_keyed(
         &self,
         group: gpui_kit::Div,
         letters: bool,
+        edge: Edge,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let t = design::tokens(cx);
         let ring = cx.theme().ring;
-        let group = group
-            .rounded(t.radius.small)
-            .border_1()
-            .border_color(design::unseen())
-            .track_focus(&self.cockpit.card_focus)
-            // The page gives this group the keyboard by itself, so an edge
-            // shown whenever it has it would stand round the card all day.
-            // It is shown to someone who is using the keyboard, as on every
-            // control: after a key, not after a press of the mouse.
-            .focus_visible(move |style| style.border_color(ring));
+        let group = group.track_focus(&self.cockpit.card_focus);
+        let group = match edge {
+            Edge::Shown => group
+                .rounded(t.radius.small)
+                .border_1()
+                .border_color(design::unseen())
+                // The page gives this group the keyboard by itself, so an edge
+                // shown whenever it has it would stand round the card all day.
+                // It is shown to someone who is using the keyboard, as on every
+                // control: after a key, not after a press of the mouse.
+                .focus_visible(move |style| style.border_color(ring)),
+            Edge::None => group,
+        };
         if !letters {
             return group;
         }

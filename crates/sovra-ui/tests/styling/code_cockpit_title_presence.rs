@@ -143,7 +143,9 @@ fn seats_share_the_bar_and_the_one_in_front_is_a_tab(cx: &mut TestAppContext) {
             );
             if at == SIZES[2] {
                 // A wide page: every seat fits, none is under the drawn 192, and
-                // they divide the bar between them.
+                // they are of one width, side by side from the start of the
+                // bar. None is wider than a seat: on a bar with room to
+                // spare, the rest of it is empty, as the drawing has it.
                 assert!(window.try_find("code-cockpit-all-seats").is_none());
                 let least = t.cockpit.seat_min_width.to_pixels(rem);
                 let seats: Vec<_> = IDS
@@ -167,9 +169,25 @@ fn seats_share_the_bar_and_the_one_in_front_is_a_tab(cx: &mut TestAppContext) {
                     );
                 }
                 let gap = t.space.small.to_pixels(rem) + px(3.);
+                let cap = t.cockpit.seat_width.to_pixels(rem);
                 assert!(
-                    row.right() - seats[5].right() <= gap && seats[0].left() - row.left() <= gap,
-                    "the seats fill the bar: {seats:?} in {row:?}"
+                    seats[0].left() - row.left() <= gap,
+                    "the seats start at the start of the bar: {seats:?} in {row:?}"
+                );
+                for pair in seats.windows(2) {
+                    assert!(
+                        pair[1].left() - pair[0].right() <= gap
+                            && pair[1].left() >= pair[0].right() - px(1.),
+                        "the seats stand side by side: {seats:?}"
+                    );
+                }
+                assert!(
+                    seats[0].size.width <= cap + px(1.) && seats[0].size.width >= cap - px(3.),
+                    "a seat takes a seat's width and no more: {seats:?}"
+                );
+                assert!(
+                    seats[5].right() <= row.right() + px(1.),
+                    "{seats:?} in {row:?}"
                 );
             }
         });

@@ -24,7 +24,7 @@ const SENT: &str = "Your answer was sent. It carries on from here.";
 /// What one kind of card is made of.
 pub(super) struct Parts {
     /// The state in a word or two, in the state's colour: "Wants to run".
-    pub(super) label: &'static str,
+    pub(super) label: SharedString,
     /// Beside the label: what it is about, in a line. Always what is read aloud.
     pub(super) about: String,
     /// The line stands out: what is asked, what went wrong, what was finished.
@@ -48,16 +48,16 @@ pub(super) struct Parts {
 
 impl Parts {
     /// A card whose line stands out.
-    pub(super) fn strong(label: &'static str, about: impl Into<String>) -> Self {
+    pub(super) fn strong(label: impl Into<SharedString>, about: impl Into<String>) -> Self {
         Self {
             strong: true,
             ..Self::new(label, about)
         }
     }
 
-    pub(super) fn new(label: &'static str, about: impl Into<String>) -> Self {
+    pub(super) fn new(label: impl Into<SharedString>, about: impl Into<String>) -> Self {
         Self {
-            label,
+            label: label.into(),
             about: about.into(),
             strong: false,
             drawn: None,
@@ -240,7 +240,7 @@ impl CodeView {
                 div()
                     .id("code-cockpit-card-label")
                     .test_support()
-                    .aria_label(parts.label)
+                    .aria_label(parts.label.clone())
                     .flex_shrink_0()
                     .sovra_text(TextRole::Small, cx)
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
@@ -288,6 +288,7 @@ impl CodeView {
             self.cockpit_keyed(
                 group.w_full().min_w_0().gap(t.cockpit.card_gap),
                 letters,
+                keys::Edge::Shown,
                 cx,
             )
         };
@@ -344,27 +345,19 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> Parts {
         let t = design::tokens(cx);
-        let changes = matches!(
-            &front.ask,
-            Some(AgentAsk::Step { changes, .. }) if !changes.is_empty()
-        );
-        let mut parts = Parts::strong(
-            if changes {
-                "Wants to change"
-            } else {
-                "Wants to run"
-            },
-            headline,
-        );
-        // A short request of one line is the chip beside the label and is said
-        // once. Anything longer keeps the sentence and its room to be read in.
-        let inline = front
+        // The label and the chip are one rule (`rules::wants`): a short
+        // request of one line is the chip beside the label, without the verb
+        // the label already says, and is said once. Anything longer keeps the
+        // sentence and its room to be read in, whole.
+        let wants = front
             .ask
             .as_ref()
-            .and_then(AgentAsk::brief)
-            .filter(|whole| {
-                !whole.trim().contains('\n') && whole.chars().count() <= INLINE_REQUEST_CHARS
-            });
+            .map(|ask| rules::wants(ask, INLINE_REQUEST_CHARS));
+        let (label, inline) = match wants {
+            Some(wants) => (wants.label, wants.chip),
+            None => (rules::WANTS_TO_RUN.to_owned(), None),
+        };
+        let mut parts = Parts::strong(label, headline);
         if let Some(whole) = inline {
             parts.chip = Some(
                 div()
@@ -383,7 +376,7 @@ impl CodeView {
                     .whitespace_normal()
                     .sovra_text(TextRole::Detail, cx)
                     .font_family(cx.theme().mono_font_family.clone())
-                    .child(whole.trim().to_owned())
+                    .child(whole)
                     .into_any_element(),
             );
         } else if let Some(ask) = &front.ask {

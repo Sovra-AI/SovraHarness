@@ -287,7 +287,10 @@ fn a_long_request_scrolls_inside_the_card(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn focus_band_names_the_session_place_goal_and_last_words(cx: &mut TestAppContext) {
-    let (shell, window, commands) = desk(cx);
+    // A window tall enough for the line under the goal: a snug one gives
+    // that line's room to the conversation (`laptop_tests`).
+    let tall = gpui_kit::size(Pixels::from(1280_u32), Pixels::from(1000_u32));
+    let (shell, window, commands) = tests::desk_of(cx, tall, 100);
     cx.update_window(window.into(), |_, window, cx| {
         // It started needing the person a little over four minutes ago.
         let now = crate::notifications_view::now().millis();

@@ -39,9 +39,10 @@ fn the_session_in_front_and_its_answers_fit_at_every_size(cx: &mut TestAppContex
                         "{part} is no wider than the page at {at:?}: {bounds:?} in {page:?}"
                     );
                 }
+                // After "Wants to run", which says the verb: it is said once.
                 assert_eq!(
                     label(window, "code-cockpit-request"),
-                    "Run the tests: npm test",
+                    "the tests: npm test",
                     "the exact request is on the card at {at:?}"
                 );
                 assert_eq!(label(window, "code-cockpit-card-label"), "Wants to run");

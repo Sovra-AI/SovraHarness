@@ -548,7 +548,9 @@ impl CodeView {
                 .w_full()
                 .min_w_0()
                 .flex_1()
-                .min_h(t.cockpit.talk_min_height)
+                // All the room left under the card is its own. Only a page
+                // with less than a few rows left for it scrolls as a whole.
+                .min_h(t.cockpit.talk_floor)
                 .child(
                     log.absolute()
                         .top_0()

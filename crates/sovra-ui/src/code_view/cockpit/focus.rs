@@ -97,9 +97,11 @@ impl CodeView {
                     cx,
                 ));
         // A narrow page keeps the goal and folds the line under it away with
-        // the other ways on.
-        if let Some((whose, said)) = context_line(&focus.context).filter(|_| !compact || more_open)
-        {
+        // the other ways on. So does a snug one: what was last said or done
+        // is the newest rows of the conversation right under the card, and
+        // that conversation needs the room.
+        let folded = compact || self.cockpit_snug();
+        if let Some((whose, said)) = context_line(&focus.context).filter(|_| !folded || more_open) {
             words = words.child(Self::cockpit_fact(
                 "code-cockpit-context",
                 whose,

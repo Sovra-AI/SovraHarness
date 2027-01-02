@@ -186,7 +186,9 @@ fn the_waiting_step_is_answered_in_the_card_only(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         worked(&shell, cx);
         open_cockpit(&shell, window, cx);
-        assert_eq!(label(window, "code-cockpit-request"), "Run make bake");
+        // After "Wants to run": the verb is said once.
+        assert_eq!(label(window, "code-cockpit-card-label"), "Wants to run");
+        assert_eq!(label(window, "code-cockpit-request"), "make bake");
         assert_eq!(
             label(window, "code-cockpit-talk-above"),
             "Waiting for your answer above"

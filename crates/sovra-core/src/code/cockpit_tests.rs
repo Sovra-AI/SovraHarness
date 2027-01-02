@@ -1621,8 +1621,10 @@ fn consecutive_finished_steps_fold_into_one_row() {
     ));
 }
 
+/// One finished step reads in the same shape as a run of them: "Took 1 step ·
+/// last: …". It is still a row of its own, between what was said around it.
 #[test]
-fn a_single_step_is_not_folded() {
+fn a_single_step_is_a_run_of_one() {
     let tail = tail_of(&[
         told("a", "Fix the login form"),
         call("a", "1", CallState::Done, None),
@@ -1630,8 +1632,36 @@ fn a_single_step_is_not_folded() {
         call("a", "2", CallState::Failed, None),
     ]);
     let rows = fold(&tail);
-    assert_eq!(rows.len(), 4);
-    assert!(rows.iter().all(|row| matches!(row, TalkRow::Entry(_))));
+    assert!(
+        matches!(
+            rows.as_slice(),
+            [
+                TalkRow::Entry(_),
+                TalkRow::Steps {
+                    first: 1,
+                    count: 1,
+                    failed: 0,
+                    ..
+                },
+                TalkRow::Entry(_),
+                TalkRow::Steps {
+                    first: 3,
+                    count: 1,
+                    failed: 1,
+                    ..
+                },
+            ]
+        ),
+        "{rows:?}"
+    );
+    // A step that did not work still says so in the one line.
+    let TalkRow::Steps { last, failed, .. } = &rows[3] else {
+        panic!("the last row is the failed step: {rows:?}");
+    };
+    assert_eq!(
+        steps_words(1, last, *failed),
+        "Took 1 step · last: Didn't work: Run 2 (didn't work) · 1 failed"
+    );
     assert_eq!(fold(&LiveTail::default()), []);
 }
 

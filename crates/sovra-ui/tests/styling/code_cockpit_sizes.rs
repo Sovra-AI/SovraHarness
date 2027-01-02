@@ -268,13 +268,14 @@ fn the_line_that_starts_a_session_works_at_every_size(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_keys_row_stays_inside_the_page_where_it_first_shows(cx: &mut TestAppContext) {
     // Around the width at which a page is first wide enough to name its keys,
-    // and at double text size where the same page is wide in points only.
+    // in a window tall enough to spare the line, and at double text size
+    // where the same page is wide in points only.
     let mut shown = 0;
     for at in [
-        (1400., 820., 100),
-        (1460., 820., 100),
-        (1480., 820., 100),
-        (1560., 820., 100),
+        (1400., 1000., 100),
+        (1460., 1000., 100),
+        (1480., 1000., 100),
+        (1560., 1000., 100),
         (2960., 1440., 200),
         (3200., 1440., 200),
     ] {
@@ -314,6 +315,13 @@ fn the_keys_row_stays_inside_the_page_where_it_first_shows(cx: &mut TestAppConte
         none_sent(&desk, &format!("looking at the keys at {at:?}"));
     }
     assert!(shown >= 2, "the row shows from a wide page on: {shown}");
+    // A wide page that is not tall gives the line to the conversation: each
+    // key is still on its button.
+    let desk = cockpit(cx, (1560., 820., 100));
+    desk.draw(cx, |window, _| {
+        assert!(window.try_find("code-cockpit-keys").is_none());
+        assert!(label(window, "code-cockpit-allow").starts_with("Allow once"));
+    });
 }
 
 /// Each seat shows its program's letters in the ring of its state, at the drawn

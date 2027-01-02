@@ -453,7 +453,9 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   needs you, is stuck or is ready also has a small solid badge: a dot, an exclamation
   mark or a tick. In a narrow window a session is that mark alone. The session in front
   is a tab in the colour of the page, with a violet line along its top. On a wide page
-  the sessions share the bar evenly; where they do not all fit the row scrolls sideways
+  the sessions share the bar evenly from its start, and a seat is never wider than a
+  seat: one or two sessions are one or two seats, with the rest of the bar empty.
+  Where they do not all fit the row scrolls sideways
   and the bar ends with **All 9** (with the number of sessions), which shows every
   session in a list.
 - A session run outside Sovra that needs you is named in a line under the title, with
@@ -463,7 +465,11 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   previous and next. **More** shows the whole goal and opens the full conversation or the
   Sessions page.
 - **Its card** shows what it needs. A step that waits shows the exact request with
-  **Allow once**, **Always allow**, **Tell it what to do instead** and **Deny**; a
+  **Allow once**, **Always allow**, **Tell it what to do instead** and **Deny**. A
+  short request is one chip after the card's first words, and the verb is said once:
+  "Wants to run" and then `touch notes.txt`, "Wants to read" and then the file. A
+  request in another program's own wording, or one of several lines, is shown whole,
+  and a step that changes files says "Wants to change" over the change itself. A
   question with a few answers is answered with one press; a stuck session offers **Give
   a hint** and **Leave it for now**; an interrupted one **Carry on** and **Leave it**; a
   finished one says what it said and whether its changes are saved, with **Save
@@ -511,32 +517,46 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   **Show it**.
 - **The rail** beside the card lists the files the session edited, with the file the
   waiting request is about first and filled in amber, with why in words. The heading
-  counts them, or says **none** over "Nothing changed yet." Under **Changes** it says
+  counts them, or says **none** over "Nothing changed yet." These are the files the
+  session changed with its own edits; **Changes** is what its folder holds. A command
+  the session ran can change a file too, and so can someone else at work in the folder,
+  and Sovra cannot tell which it was. So when the session edited no file itself and
+  the folder has changes, **Files edited** is left out and **Changes** says what is
+  there: the rail never says "Nothing changed yet" over "Not saved yet: 1 file
+  changed". Under **Changes** it says
   whether the session's changes are saved, and where the ones that are not saved are
   ("Not saved yet: 4 files changed in checkout-validation."). For a session that
   works in its own copy it also says that the project itself has not changed yet, in
   the words the Sessions page uses. A session that changed nothing, in a folder where
   everything is saved, has no **Changes** part. Sovra does not read test results yet,
   so the rail says nothing of checks. In a window with no room beside the card it is
-  one line under the card ("Files edited 6 · Changes not saved yet") that opens in
+  one line under the card ("Files edited 6 · Not saved yet: 6 files changed", or the
+  part about the changes alone where **Files edited** is left out) that opens in
   place when pressed; opened there, the list stops at six files and says how many
   more there are.
 - **The conversation** under the card is one chat of every session of the project, in
   time order. The session in front is read in full: what it wrote stands under its
   program's letters and its name, model and place; what you told it is a bubble at the
   far side under "You to #1 checkout-validation"; each run of steps is one row on a
-  rail ("Took 11 steps · last: Ran npm test") that opens to one line per step; what
+  rail ("Took 11 steps · last: Ran npm test") that opens to one line per step, and one
+  finished step reads the same way ("Took 1 step · last: Ran a command (exit 0)"); what
   Sovra notes has a tick before it. Every other session is one line (its letters, its
-  name and what was said or done) and pressing the line shows that session. A time
+  name and what was said or done) and pressing the line shows that session. That line
+  is the first thing the session said: a reply that is only a block of code is told
+  by what is in the block, never by the line that opens it. A time
   stands beside a row only where one was recorded: rows of conversations saved
   before Sovra kept times come first, under **Earlier, time not recorded**, and get
   no time. **Everyone** and **Only #1**, at the right of the heading, switch between
   that chat and the session in front alone; Everyone is what a project starts with.
   At the start of the row over the message box, **Next: #2 Codex**
-  with what it asks and how long it has waited shows that session when pressed, or
-  the line says "After this, nothing else needs you." What a command printed is never shown,
-  and the request on the card is not repeated. Scrolled up, you are left where you
-  read; at the end you see new lines. Each session keeps its own place. A long reply
+  with what it asks and how long it has waited shows that session when pressed. When
+  the session in front waits and no other does, the line says "After this, nothing
+  else needs you." In front of a session that does not wait, with nobody waiting,
+  there is no such line. What a command printed is never shown,
+  and the request on the card is not repeated. The conversation scrolls by itself, in
+  the room left under the card, while the rest of the page stays where it is. Scrolled
+  up, even a little, you are left where you read; back at the end you see new lines.
+  Each session keeps its own place. A long reply
   kept only in part ends with a button, **Open the full conversation to read all of
   it**. When the saved conversation cannot be read, the page says so and why, with
   **Try again** and **Open full conversation**; the card above still answers the
@@ -575,14 +595,22 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   **Z** or Esc cancels a held answer.
   A letter typed in any box is only a letter, and Enter never answers a request
   unless a button has the keyboard. A key pressed in the moment after the screen
-  moved is not taken. A wide window names, in a line under the page, the keys
+  moved is not taken. The card shows a thin edge while it has the keyboard after a
+  key was pressed; the list of the screen with nothing in front shows none round
+  itself, and the row or button the keyboard moves to shows it. A window that is
+  wide and tall enough names, in a line under the page, the keys
   that work on what is in front: no **A** or **D** where nothing waits to be
   allowed, and no line at all for a question with several parts, whose card has a
   text box and takes no letters.
 - **In any window.** On a wide monitor the card, the conversation and the message box
   are one column no wider than a page is read at, with the rail beside them. In a
   narrow window the rail is one line, the answers stand under each other, and each
-  session in the row is its round mark. In a low window the page is one scroll,
+  session in the row is its round mark. In an ordinary laptop window everything is
+  on the page at once and only the conversation scrolls; so that it has room, the
+  line that names the keys is left out (each key is on its button) and the line
+  under the goal ("You last said …") is read under **More**, since the same words
+  are the newest rows of the conversation right under the card. In a low window
+  the page is one scroll,
   with the message box straight under the card and the conversation after it.
 
 An answer that is still held when Sovra quits is not sent: the request waits, and is

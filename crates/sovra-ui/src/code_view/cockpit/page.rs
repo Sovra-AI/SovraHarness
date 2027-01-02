@@ -86,8 +86,10 @@ impl CodeView {
         let docked = self.cockpit_docks();
         // A low room is one scroll, with the box before the conversation.
         let low = self.cockpit_low();
-        // Only the letters that work on what is in front are named.
-        let hints = (self.cockpit.width >= design::WidthClass::Large && !low)
+        // Only the letters that work on what is in front are named, and only
+        // where the page has a line to spare: in a snug room the line goes to
+        // the conversation.
+        let hints = (self.cockpit.width >= design::WidthClass::Large && !self.cockpit_snug())
             .then(|| {
                 let card = shown.front.as_ref().map(|front| &front.card);
                 Self::cockpit_key_hints(card, shown.seats.len(), cx)
@@ -179,7 +181,21 @@ impl CodeView {
             let calm = self.cockpit_calm(calm, cx);
             // The list takes the letters; the line that starts a session stands
             // beside it, never inside, so what is typed there stays typed.
-            let calm = self.cockpit_keyed(v_flex().w_full().min_w_0().child(calm), true, cx);
+            // It shows no edge of its own while it has the keyboard: it is as
+            // long as its list and scrolls in the room over the pill, so an
+            // edge round it would be a frame cut off at the foot. The rows
+            // and the controls in it show the keyboard when it is on them.
+            let calm = div()
+                .id("code-cockpit-calm-keys")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .child(self.cockpit_keyed(
+                    v_flex().w_full().min_w_0().child(calm),
+                    true,
+                    keys::Edge::None,
+                    cx,
+                ));
             // The line that starts a session is the same pill as a session's
             // message box and stands where that one does: at the foot of the
             // column. The calm screen takes the room over it and scrolls
@@ -233,7 +249,9 @@ impl CodeView {
             .min_w_0()
             .min_h_0()
             // A short window at a large text size has less room than the bands
-            // take: the page scrolls as one.
+            // take: the page scrolls as one. In an ordinary window it has
+            // nothing to scroll: the conversation takes the room that is left
+            // (down to `cockpit.talk_floor`) and scrolls by itself.
             .overflow_y_scroll()
             .track_scroll(&self.cockpit.page)
             .child(design::width_probe(cx, |view: &mut Self| {

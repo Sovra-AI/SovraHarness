@@ -364,8 +364,9 @@ pub struct CockpitTokens {
     pub title_height: Rems,
     /// The presence bar. It grows with the text size; this is its least.
     pub presence_height: Rems,
-    /// The widest a seat of the presence bar gets on a page of medium width. On a
-    /// wider one the seats share the bar evenly, as the drawing has them.
+    /// The widest a seat of the presence bar gets. Seats share the bar evenly
+    /// up to this and stand at its start, as the drawing has them: one or two
+    /// sessions are one or two seats, never a tab as wide as the bar.
     pub seat_width: Rems,
     /// The least a seat with its words takes; past that the row scrolls sideways.
     pub seat_min_width: Rems,
@@ -398,8 +399,13 @@ pub struct CockpitTokens {
     pub calm_mark: Rems,
     /// The tick or the grid in that mark.
     pub calm_sign: Rems,
-    /// The least the conversation under the card keeps of a short page.
+    /// The least the conversation keeps where the page is one scroll and it is
+    /// as tall as its rows, and the least the list of the calm screen keeps.
     pub talk_min_height: Rems,
+    /// The least the conversation keeps where it scrolls in a room of its own:
+    /// a few rows. It takes all the room left under the card, and only a page
+    /// with less than this left for it scrolls as a whole.
+    pub talk_floor: Rems,
     /// The widest the person's own message gets in the conversation.
     pub bubble_width: Rems,
     /// One line of another session in the conversation.
@@ -682,6 +688,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             calm_mark: rem(56.),
             calm_sign: rem(26.),
             talk_min_height: rem(160.),
+            talk_floor: rem(96.),
             bubble_width: rem(560.),
             talk_row: rem(28.),
             fold_height: rem(26.),

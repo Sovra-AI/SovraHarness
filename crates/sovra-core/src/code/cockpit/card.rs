@@ -6,7 +6,7 @@
 //! itself, so nothing is said twice in two wordings.
 
 use super::Skip;
-use super::bands::GoalLine;
+use super::bands::{GoalLine, asked_verb};
 use super::state::Hold;
 use crate::code::board::{AgentAsk, AgentCard, AgentState};
 use crate::code::question::QuestionPrompt;
@@ -57,6 +57,73 @@ pub enum Card {
     /// What it needed was dealt with here and sent; the session has not shown
     /// yet that it carries on. Nothing is offered again meanwhile.
     Sent,
+}
+
+/// What the card of a step that waits says first: its label, and the request
+/// beside it where that is short enough to be one chip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wants {
+    /// "Wants to run", "Wants to read", "Wants to change".
+    pub label: String,
+    /// The request on one line, without the verb the label already says:
+    /// "touch notes.txt" after "Wants to run". `None` for a request that needs
+    /// room of its own, which is then shown whole, exactly as it was asked.
+    pub chip: Option<String>,
+}
+
+/// Said before a step that would change files, which the card shows as the
+/// change itself.
+pub const WANTS_TO_CHANGE: &str = "Wants to change";
+/// Said of a question, which is asked and not run.
+pub const ASKS: &str = "Asks";
+/// Said before any other step whose verb Sovra does not know.
+pub const WANTS_TO_RUN: &str = "Wants to run";
+
+/// How the card leads into `ask`. A request of one line and at most
+/// `chip_chars` characters is a chip beside the label. Where it starts with a
+/// verb Sovra wrote ("Run touch notes.txt") the label takes the verb and the
+/// chip the rest, so the card never reads "Wants to run Run …"; the seat says
+/// the same step as "Asks to run touch notes.txt" ([`super::bands::doing`]).
+/// A request in any other wording is kept whole after "Wants to run".
+#[must_use]
+pub fn wants(ask: &AgentAsk, chip_chars: usize) -> Wants {
+    let changes = match ask {
+        AgentAsk::Step { changes, .. } => !changes.is_empty(),
+        // A question is answered on a card of its own and is nothing to run:
+        // its first word is never read as a verb.
+        AgentAsk::Question { .. } => {
+            return Wants {
+                label: ASKS.to_owned(),
+                chip: None,
+            };
+        }
+    };
+    if changes {
+        return Wants {
+            label: WANTS_TO_CHANGE.to_owned(),
+            chip: None,
+        };
+    }
+    let whole = ask
+        .brief()
+        .map(|whole| whole.trim().to_owned())
+        .filter(|whole| !whole.contains('\n') && whole.chars().count() <= chip_chars);
+    let Some(whole) = whole else {
+        return Wants {
+            label: WANTS_TO_RUN.to_owned(),
+            chip: None,
+        };
+    };
+    match asked_verb(&whole) {
+        Some((verb, rest)) => Wants {
+            label: format!("Wants to {verb}"),
+            chip: Some(rest.to_owned()),
+        },
+        None => Wants {
+            label: WANTS_TO_RUN.to_owned(),
+            chip: Some(whole),
+        },
+    }
 }
 
 /// Where a finished session's work is.
@@ -237,3 +304,7 @@ pub fn save_message(goal: &GoalLine, number: Option<u32>) -> String {
     }
     message
 }
+
+#[cfg(test)]
+#[path = "card_tests.rs"]
+mod tests;

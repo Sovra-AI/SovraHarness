@@ -177,11 +177,7 @@ pub fn doing(card: &AgentCard, need: Option<Need>) -> String {
         // An interrupted session asks nothing yet: its line is already a
         // sentence on where Sovra stopped.
         Some(Need::Request) if card.unfinished.is_some() => said.to_owned(),
-        Some(Need::Request) => match card.asks.first() {
-            Some(ask @ AgentAsk::Step { .. }) => asks_to(&ask.line()),
-            Some(ask @ AgentAsk::Question { .. }) => format!("Asks: {}", ask.line()),
-            None => led("Asks"),
-        },
+        Some(Need::Request) => card.asks.first().map_or_else(|| led("Asks"), asked),
         Some(Need::Stuck) => led("Stuck"),
         Some(Need::CheckFailing) => led(Need::CheckFailing.pill()),
         // How much it changed says more than the first words of its reply,
@@ -192,11 +188,19 @@ pub fn doing(card: &AgentCard, need: Option<Need>) -> String {
             files => format!("Finished: {files} files changed"),
         },
         None if said.is_empty() && card.state == AgentState::Quiet => READY_FOR_A_TASK.to_owned(),
-        // Dealt with here and not yet moved on: what it asked still stands.
-        None => card
-            .asks
-            .first()
-            .map_or_else(|| said.to_owned(), AgentAsk::line),
+        // Dealt with here and not yet moved on: what it asked still stands,
+        // and is still said as something asked. While an answer is held the
+        // seat keeps its lead ("Asks to run …"), never the bare step.
+        None => card.asks.first().map_or_else(|| said.to_owned(), asked),
+    }
+}
+
+/// What `ask` asks, as the line of a seat: "Asks to run npm test" for a step,
+/// "Asks: freeze the clock, or fix the cause?" for a question.
+fn asked(ask: &AgentAsk) -> String {
+    match ask {
+        AgentAsk::Step { .. } => asks_to(&ask.line()),
+        AgentAsk::Question { .. } => format!("Asks: {}", ask.line()),
     }
 }
 
@@ -204,15 +208,24 @@ pub fn doing(card: &AgentCard, need: Option<Need>) -> String {
 /// wrote, "Asks: …" for any other, so no program's own wording is bent into a
 /// sentence it does not fit.
 fn asks_to(line: &str) -> String {
-    let line = line.trim();
-    let verb = ASKED_VERBS.iter().find(|verb| {
-        line.strip_prefix(**verb)
-            .is_some_and(|rest| rest.starts_with(' '))
-    });
-    match verb {
-        Some(verb) => format!("Asks to {}{}", verb.to_lowercase(), &line[verb.len()..]),
-        None => format!("Asks: {line}"),
+    match asked_verb(line) {
+        Some((verb, rest)) => format!("Asks to {verb} {rest}"),
+        None => format!("Asks: {}", line.trim()),
     }
+}
+
+/// The verb Sovra wrote first in a step's `line`, in small letters, and the
+/// step without it: `("run", "npm test")` for "Run npm test". `None` for a
+/// line in any other wording. Every place that says the verb itself ("Asks to
+/// run", "Wants to run") takes the rest from here, so the verb is said once.
+pub(super) fn asked_verb(line: &str) -> Option<(String, &str)> {
+    let line = line.trim();
+    ASKED_VERBS.iter().find_map(|verb| {
+        let rest = line.strip_prefix(verb)?;
+        let bare = rest.trim_start();
+        // A whole word, with something after it.
+        (bare.len() < rest.len() && !bare.is_empty()).then(|| (verb.to_lowercase(), bare))
+    })
 }
 
 /// `model` when it says something.

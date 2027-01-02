@@ -283,14 +283,18 @@ impl CodeView {
                     .rounded_b(t.space.hair)
                     .bg(t.accent.violet_light)
             }));
+        // A seat is never wider than `cockpit.seat_width`, and the seats stand
+        // at the start of the bar: one session is one seat, as in the drawing,
+        // not a tab across the whole bar.
+        let tab = tab.max_w(t.cockpit.seat_width);
         if full {
-            // Seats share the bar evenly and never get under the drawing's 192;
-            // past that the row scrolls.
+            // Seats share the bar evenly up to that and never get under the
+            // drawing's 192; past that the row scrolls.
             tab.flex_grow(1.)
                 .flex_basis(t.cockpit.seat_min_width)
                 .into_any_element()
         } else {
-            tab.max_w(t.cockpit.seat_width).into_any_element()
+            tab.into_any_element()
         }
     }
 }

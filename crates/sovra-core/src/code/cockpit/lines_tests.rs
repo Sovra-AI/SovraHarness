@@ -268,6 +268,15 @@ fn steps_are_said_in_one_line() {
         steps_words(3, "Didn't work: npm test (exit 1)", 2),
         "Took 3 steps · last: Didn't work: npm test (exit 1) · 2 failed"
     );
+    // One step reads in the same shape as several.
+    assert_eq!(
+        steps_words(1, "Done: Ran a command (exit 0)", 0),
+        "Took 1 step · last: Ran a command (exit 0)"
+    );
+    assert_eq!(
+        super::super::steps_so_far(1, "Done: Ran a command (exit 0)", 0),
+        "1 step so far · last: Ran a command (exit 0)"
+    );
 }
 
 #[test]
@@ -387,6 +396,37 @@ fn next_up_says_when_nothing_else_needs_the_person() {
     let mut calm = cockpit;
     feed(&mut calm, &desk, Input::Show(None), 1_000);
     assert_eq!(next_up(&calm, &cards, &|_| None, Timestamp(1_000)), None);
+}
+
+/// "After this" is only true of a session that itself waits.
+#[test]
+fn nothing_is_next_in_front_of_a_session_that_does_not_wait() {
+    // Nobody waits, and the person looks at a session that asks nothing.
+    let (desk, mut cockpit) = pit(&[]);
+    feed(
+        &mut cockpit,
+        &desk,
+        Input::Show(Some(super::super::tests::item("a"))),
+        1_000,
+    );
+    let cards = desk.board.by_number();
+    assert_eq!(cockpit.front, Some(super::super::tests::item("a")));
+    assert_eq!(cockpit.queue(&cards), []);
+    assert_eq!(next_up(&cockpit, &cards, &|_| None, Timestamp(1_000)), None);
+
+    // With someone else waiting, that one is still named from there.
+    let (desk, mut cockpit) = pit(&["b"]);
+    feed(
+        &mut cockpit,
+        &desk,
+        Input::Show(Some(super::super::tests::item("a"))),
+        1_000,
+    );
+    let cards = desk.board.by_number();
+    assert!(matches!(
+        next_up(&cockpit, &cards, &|_| None, Timestamp(1_000)),
+        Some(NextUp::Session { name, .. }) if name == "#2 Sovra"
+    ));
 }
 
 #[test]

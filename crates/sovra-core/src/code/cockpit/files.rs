@@ -105,7 +105,8 @@ pub fn trouble(git: Option<&SessionGit>) -> Option<String> {
     Some(format!("That did not work: {error}{stop} {on}"))
 }
 
-/// Said under **Files edited** for a session that changed nothing.
+/// Said under **Files edited** for a session that changed nothing, in a folder
+/// with no change of anyone's ([`files_part`]).
 pub const NO_FILES: &str = "Nothing changed yet.";
 /// Said beside **Files edited** in place of a count, for the same session.
 pub const NONE: &str = "none";
@@ -118,6 +119,47 @@ pub fn files_count(files: usize) -> String {
     match files {
         0 => NONE.to_owned(),
         files => files.to_string(),
+    }
+}
+
+/// What the rail shows under **Files edited**.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilesPart {
+    /// The files the session edited, as a list.
+    List,
+    /// [`NO_FILES`]: it edited nothing and its folder has no change either.
+    Nothing,
+    /// Nothing at all, not even the heading: **Changes** speaks alone.
+    Hidden,
+}
+
+/// What **Files edited** shows, so it and **Changes** are true together. The
+/// two read different things: `files` is how many files the session changed
+/// through its own edit steps (what the board saw), `save` is the folder's own
+/// state from git's last report ([`save`]). A command the session ran can
+/// change a file without an edit step, and so can anyone else at work in the
+/// folder; Sovra cannot tell which it was. So with no file of its own and
+/// changes in the folder, "Nothing changed yet" would be untrue and is not
+/// said: the part is left out and **Changes** says what is there.
+#[must_use]
+pub fn files_part(files: usize, save: Save) -> FilesPart {
+    match (files, save) {
+        (0, Save::Ready | Save::Clashing) => FilesPart::Hidden,
+        (0, Save::Nothing | Save::Checking | Save::NoCheckpoints) => FilesPart::Nothing,
+        (_, _) => FilesPart::List,
+    }
+}
+
+/// The rail as one line, where it has no room beside the card: "Files edited 6
+/// · Not saved yet: 6 files changed", "No files edited · All changes saved",
+/// and the line about the changes alone where **Files edited** is left out
+/// ([`files_part`]). `line` is [`changes_line`].
+#[must_use]
+pub fn rail_line(files: usize, save: Save, line: &str) -> String {
+    match files_part(files, save) {
+        FilesPart::List => format!("Files edited {files} · {line}"),
+        FilesPart::Nothing => format!("No files edited · {line}"),
+        FilesPart::Hidden => line.to_owned(),
     }
 }
 

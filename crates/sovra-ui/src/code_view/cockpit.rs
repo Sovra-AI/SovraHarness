@@ -46,6 +46,15 @@ const TICK: Duration = Duration::from_millis(250);
 /// A page with less room than this down, in points, is read as one scroll.
 const LOW_ROOM: u16 = 420;
 
+/// A page with less room than this down, in points, is snug: an ordinary
+/// laptop window. Everything is still pinned and the conversation still
+/// scrolls in a room of its own, so what is said twice gives its room to it:
+/// the bar that names the keys (each key is on its button) and the line under
+/// the goal (the same words are the newest rows of the conversation, and the
+/// line is still read under More). With these the card, a conversation of
+/// several rows and the message box fit without the page scrolling as a whole.
+const SNUG_ROOM: u16 = 800;
+
 /// What the Cockpit keeps between frames.
 pub(super) struct View {
     /// Which session is in front, what is held and what was just sent.
@@ -390,6 +399,12 @@ impl CodeView {
         self.cockpit.room.is_some_and(|(_, down)| down < LOW_ROOM)
     }
 
+    /// Whether the page's room is snug ([`SNUG_ROOM`]): what is said twice
+    /// leaves, so the conversation keeps room to be read and scrolled in.
+    fn cockpit_snug(&self) -> bool {
+        self.cockpit.room.is_some_and(|(_, down)| down < SNUG_ROOM)
+    }
+
     /// Whether the rail stands beside the card: from a page wide enough to
     /// keep both readable. Narrower, it is one line under the card that opens.
     fn cockpit_docks(&self) -> bool {
@@ -727,6 +742,8 @@ mod below_tests;
 mod card_tests;
 #[cfg(test)]
 mod keys_tests;
+#[cfg(test)]
+mod laptop_tests;
 #[cfg(test)]
 mod message_tests;
 #[cfg(test)]

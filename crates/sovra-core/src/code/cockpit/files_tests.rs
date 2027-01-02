@@ -40,3 +40,43 @@ fn unsaved_changes_say_where_they_are() {
         Some("Not saved yet: 4 files changed in the project folder.")
     );
 }
+
+/// The session's own edit steps and the folder's state are two sources. With
+/// no file of its own and changes in the folder, "Nothing changed yet" over
+/// "Not saved yet: 1 file changed" would contradict itself.
+#[test]
+fn files_edited_never_says_nothing_changed_over_changes_in_the_folder() {
+    for dirty in [Save::Ready, Save::Clashing] {
+        assert_eq!(files_part(0, dirty), FilesPart::Hidden, "{dirty:?}");
+        // Changes speaks alone, and still says what is there.
+        assert_eq!(
+            changes_note("Not saved yet: 1 file changed", dirty, PROJECT_FOLDER, 0).as_deref(),
+            Some("Not saved yet: 1 file changed in the project folder.")
+        );
+        assert_eq!(files_part(2, dirty), FilesPart::List);
+    }
+    // Nothing of its own and nothing in the folder: that is said.
+    for clean in [Save::Nothing, Save::Checking, Save::NoCheckpoints] {
+        assert_eq!(files_part(0, clean), FilesPart::Nothing, "{clean:?}");
+        assert_eq!(files_part(3, clean), FilesPart::List, "{clean:?}");
+    }
+}
+
+#[test]
+fn the_rail_in_one_line_is_as_true_as_its_parts() {
+    let dirty = "Not saved yet: 1 file changed";
+    assert_eq!(rail_line(0, Save::Ready, dirty), dirty);
+    assert_eq!(rail_line(0, Save::Clashing, dirty), dirty);
+    assert_eq!(
+        rail_line(6, Save::Ready, "Not saved yet: 6 files changed"),
+        "Files edited 6 · Not saved yet: 6 files changed"
+    );
+    assert_eq!(
+        rail_line(0, Save::Nothing, "All changes saved"),
+        "No files edited · All changes saved"
+    );
+    assert_eq!(
+        rail_line(0, Save::Checking, CHECKING),
+        format!("No files edited · {CHECKING}")
+    );
+}

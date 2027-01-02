@@ -32,7 +32,8 @@ pub fn idle_note(helper: &str, place: &str) -> String {
     format!("Write below to give {helper} something to do in {place}.")
 }
 
-/// Said in place of the next session when no other waits.
+/// Said in place of the next session when no other waits and the one in front
+/// does.
 pub const NOTHING_NEXT: &str = "After this, nothing else needs you.";
 
 /// A line in two weights: what was done, said strongly, and the rest of the
@@ -205,8 +206,11 @@ impl NextUp {
 }
 
 /// Who is next once the session in front is dealt with: the first that waits
-/// and is not the one in front, in the same order **Next** goes. `None` with no
-/// session in front, where the screen already lists every session. `model`
+/// and is not the one in front, in the same order **Next** goes. With no other
+/// waiting it is [`NextUp::Nothing`] ("After this, nothing else needs you.")
+/// only while the one in front itself waits: "after this" is untrue of a
+/// session that asks nothing. `None` then, and with no session in front,
+/// where the screen already lists every session. `model`
 /// names what a session runs on when that is known, as for the seats.
 #[must_use]
 pub fn next_up(
@@ -221,16 +225,22 @@ pub fn next_up(
         .iter()
         .filter(|waiting| waiting.item != *front)
         .find_map(|waiting| Some((waiting, find(cards, &waiting.item)?)));
-    Some(match next {
-        Some((waiting, card)) => NextUp::Session {
+    match next {
+        Some((waiting, card)) => Some(NextUp::Session {
             item: waiting.item.clone(),
             name: who(card, None),
             model: known(model(card)),
             doing: doing(card, Some(waiting.need)),
             minutes: waited_minutes(card, waiting.need, now),
-        },
-        None => NextUp::Nothing,
-    })
+        }),
+        // "After this" is only true of a session that itself waits. In front
+        // of one that does not, with nobody else waiting, nothing is next and
+        // nothing is said.
+        None => queue
+            .iter()
+            .any(|waiting| waiting.item == *front)
+            .then_some(NextUp::Nothing),
+    }
 }
 
 /// The messages that wait for a session, in one line: "1 message waiting:
