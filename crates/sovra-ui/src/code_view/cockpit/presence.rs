@@ -37,7 +37,8 @@ pub(super) fn ring(
 
 impl CodeView {
     /// The row of seats. It scrolls sideways when there are many, and moves by
-    /// itself only to bring a newly shown seat into view.
+    /// itself only to bring a newly shown seat into view. Where the seats do not
+    /// all fit, the bar ends with the way to every session in a list.
     pub(super) fn cockpit_presence(
         &mut self,
         seats: &[Seat],
@@ -51,61 +52,146 @@ impl CodeView {
             }
             self.cockpit.revealed = front;
         }
+        let more = self.seats_overflow(seats.len(), cx);
+        // The drawing's bar: 82 high at the least, six over the seats and
+        // nothing under them, so the tab of the seat in front meets the page.
         let row = h_flex()
             .id("code-cockpit-presence")
             .test_support()
             .role(Role::List)
             .aria_label(readout::COCKPIT_SESSIONS)
-            .w_full()
+            .flex_1()
             .min_w_0()
-            .flex_shrink_0()
             .items_stretch()
             .gap(t.space.hair)
             .px(t.space.small)
-            .py(t.space.compact)
+            .pt(t.space.snug)
+            .overflow_x_scroll()
+            .track_scroll(&self.cockpit.presence);
+        let row = if seats.is_empty() {
+            row.items_center().child(
+                agents::caption(
+                    "No sessions in this project yet. New session starts one.",
+                    cx,
+                )
+                .id("code-cockpit-no-seats")
+                .test_support(),
+            )
+        } else {
+            row.children(seats.iter().map(|seat| self.cockpit_seat(seat, cx)))
+        };
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .min_h(t.cockpit.presence_height)
+            .flex_shrink_0()
+            .items_stretch()
             .sovra_surface(Surface::Chrome, cx)
             .border_b_1()
             .border_color(cx.theme().border)
-            .overflow_x_scroll()
-            .track_scroll(&self.cockpit.presence);
-        if seats.is_empty() {
-            return row
-                .child(
-                    agents::caption(
-                        "No sessions in this project yet. New session starts one.",
-                        cx,
+            // A sideways scroll over the seats moves the seats. Without this the
+            // page under them would take the same movement as up and down, and
+            // carry the bar away from the pointer.
+            .on_scroll(|event: &gpui_kit::ScrollEvent, window, cx| {
+                let delta = event.delta.pixel_delta(window.line_height());
+                if delta.x.abs() > delta.y.abs() {
+                    cx.stop_propagation();
+                }
+            })
+            .child(row)
+            .children(more.then(|| {
+                let count = seats.len();
+                design::button("code-cockpit-all-seats", "", cx)
+                    .ghost()
+                    .flex_shrink_0()
+                    .h_auto()
+                    .px(t.cockpit.inset)
+                    .rounded(t.cockpit.line_radius)
+                    .text_color(t.text_secondary)
+                    .accessibility_label(format!("All {count}: show every session in a list"))
+                    .tooltip("Show every session in a list")
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(t.space.compact)
+                            .child(
+                                div()
+                                    .whitespace_nowrap()
+                                    .sovra_text(TextRole::Caption, cx)
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .child(format!("All {count}")),
+                            )
+                            .child(Icon::new(IconName::ChevronRight).xsmall().flex_shrink_0()),
                     )
-                    .id("code-cockpit-no-seats")
-                    .test_support(),
-                )
-                .into_any_element();
-        }
-        row.children(seats.iter().map(|seat| self.cockpit_seat(seat, cx)))
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.cockpit_show(None, window, cx);
+                    }))
+            }))
             .into_any_element()
     }
 
-    /// One session: its ring, where it works, who it is and what it is doing. A
-    /// narrow page keeps the ring and, with a little more room, the place.
+    /// Whether the bar has more seats than it shows at once. On a wide page a
+    /// seat is never under the drawing's 192, so the count and the page's own
+    /// width say it at once; a narrower seat is as wide as what it holds, and the
+    /// row as it was last laid out says it.
+    fn seats_overflow(&self, count: usize, cx: &App) -> bool {
+        let t = design::tokens(cx);
+        if count < 2 {
+            return false;
+        }
+        let across = self.cockpit.room.map(|(across, _)| across);
+        match across.filter(|_| self.cockpit.width >= design::WidthClass::Expanded) {
+            Some(across) => {
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "a project has a handful of sessions, never millions"
+                )]
+                let count = count as f32;
+                let seats = t.cockpit.seat_min_width.0 * count
+                    + t.space.hair.0 * (count - 1.)
+                    + t.space.small.0 * 2.;
+                seats > design::from_points(across).0
+            }
+            None => self.cockpit.presence.max_offset().x.abs() > t.layout.hairline,
+        }
+    }
+
+    /// One session: its program's mark in the ring of its state, the name of its
+    /// work, who does it and what it is doing. The one in front is a tab in the
+    /// colour of the page under it, with a violet line along its top. A narrow
+    /// page keeps the mark and, with a little more room, the name.
     fn cockpit_seat(&self, seat: &Seat, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let width = self.cockpit.width;
         let full = width >= design::WidthClass::Expanded;
-        let ring = ring("seat", seat, design::AvatarSize::Seat, Surface::Chrome);
+        let on = if seat.front {
+            Surface::Canvas
+        } else {
+            Surface::Chrome
+        };
         let mut body = h_flex()
             .w_full()
             .min_w_0()
             .items_start()
-            .gap(t.space.small)
-            .child(ring);
+            .gap(t.cockpit.inset_seat)
+            .child(ring("seat", seat, design::AvatarSize::Seat, on));
         if width >= design::WidthClass::Medium {
-            let mut words = v_flex().flex_1().min_w_0().items_start().child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .truncate()
-                    .sovra_text(TextRole::Item, cx)
-                    .child(seat.title.clone()),
-            );
+            let idle = design::Standing::of(seat.need, seat.state) == design::Standing::Idle;
+            let mut words = v_flex()
+                .flex_1()
+                .min_w_0()
+                .items_start()
+                .when(idle, |words| words.opacity(t.cockpit.idle_opacity))
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
+                        .sovra_text(TextRole::Small, cx)
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(seat.title.clone()),
+                );
             if full {
                 words = words
                     .child(
@@ -113,17 +199,18 @@ impl CodeView {
                             .w_full()
                             .min_w_0()
                             .truncate()
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(t.text_secondary)
+                            .sovra_text(TextRole::Fine, cx)
+                            .text_color(cx.theme().muted_foreground)
                             .child(seat.who.clone()),
                     )
                     .child(
                         div()
                             .w_full()
                             .min_w_0()
+                            .mt(t.space.hair)
                             .whitespace_normal()
                             .line_clamp(2)
-                            .sovra_text(TextRole::Caption, cx)
+                            .sovra_text(TextRole::Fine, cx)
                             .text_color(t.text_secondary)
                             .child(seat.doing.clone()),
                     );
@@ -131,28 +218,58 @@ impl CodeView {
             body = body.child(words);
         }
         let id = seat.id.clone();
+        // It is told by `toggled` and its name that this seat is the one showing;
+        // the look of that is the tab round it, not the button's own chosen fill.
         let button = design::button(format!("code-cockpit-seat-{}", seat.id), "", cx)
             .ghost()
             .h_auto()
-            .flex_shrink_0()
-            .p(t.space.compact)
+            .flex_1()
+            .min_w_0()
+            .items_start()
+            .px(t.cockpit.gap)
+            .pt(t.cockpit.inset_seat)
+            .pb(t.space.hair)
+            .rounded_t(t.cockpit.line_radius)
+            .rounded_b(gpui_kit::Pixels::ZERO)
             .accessibility_label(says(seat))
             .tooltip(says(seat))
-            .selected(seat.front)
             .toggled(seat.front)
             .child(body)
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.cockpit_show(Some(id.clone()), window, cx);
             }));
+        let tab = h_flex()
+            .relative()
+            .flex_shrink_0()
+            .min_w_0()
+            .items_stretch()
+            .rounded_t(t.cockpit.line_radius)
+            .border_1()
+            .border_b_0()
+            .border_color(design::unseen())
+            .when(seat.front, |tab| {
+                tab.bg(Surface::Canvas.ground(cx))
+                    .border_color(cx.theme().border)
+            })
+            .child(button)
+            .children(seat.front.then(|| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(t.cockpit.gap)
+                    .right(t.cockpit.gap)
+                    .h(t.space.hair)
+                    .rounded_b(t.space.hair)
+                    .bg(t.accent.violet_light)
+            }));
         if full {
-            // Seats share a wide page, each up to the width a name reads at.
-            button
-                .flex_grow(1.)
+            // Seats share the bar evenly and never get under the drawing's 192;
+            // past that the row scrolls.
+            tab.flex_grow(1.)
                 .flex_basis(t.cockpit.seat_min_width)
-                .max_w(t.cockpit.seat_width)
                 .into_any_element()
         } else {
-            button.max_w(t.cockpit.seat_width).into_any_element()
+            tab.max_w(t.cockpit.seat_width).into_any_element()
         }
     }
 }

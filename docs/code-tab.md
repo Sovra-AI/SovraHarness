@@ -581,6 +581,9 @@ While a Code project is open, the status bar shows what it has used so far: toke
 cost when the model's price is listed in Models, and how full the model's context is
 (`12.3k tokens · $0.04 · 18% of context`). `/usage` gives the full breakdown: tokens sent
 and written, cache reads and writes, thinking, cost and context.
+On the Cockpit the status bar shows what the session in front has used, and nothing on
+the screen of all sessions: it never shows another session's numbers under that page.
+The model named beside it there is the chat model, not a project's own.
 
 ## Built-in commands
 

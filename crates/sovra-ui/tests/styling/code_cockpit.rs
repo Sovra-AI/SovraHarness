@@ -20,6 +20,10 @@ mod sizes;
 #[path = "code_cockpit_phone.rs"]
 mod phone;
 
+/// The title row and the presence bar as the chosen drawing has them.
+#[path = "code_cockpit_title_presence.rs"]
+mod title_presence;
+
 const RECIPES: &str = "/projects/recipes";
 const COPY: &str = "/projects/garden-photo-page";
 
