@@ -123,6 +123,32 @@ impl Shell {
             .unwrap_or_else(|| self.composer_input.read(cx).value().to_string())
     }
 
+    /// Notes that somebody else or the AI wrote `words`, which Sovra just put into the
+    /// open chat's message box: a message that still holds them was not typed.
+    pub(crate) fn put_not_typed(&mut self, words: Vec<String>) {
+        if !words.is_empty() {
+            self.not_typed
+                .entry(self.state.session_id.clone())
+                .or_default()
+                .extend(words);
+        }
+    }
+
+    /// The box of the open chat holds `now`: words that are gone from it are forgotten.
+    pub(crate) fn keep_not_typed(&mut self, now: &str) {
+        if let Some(words) = self.not_typed.get_mut(&self.state.session_id) {
+            words.retain(|words| now.contains(words.as_str()));
+        }
+    }
+
+    /// Whether the person wrote all that the message box holds. What they put there by
+    /// choosing a skill or an example counts: they see it, and send it themselves.
+    pub(crate) fn the_box_is_typed(&self, cx: &App) -> bool {
+        let held = self.composer_input.read(cx).value();
+        (self.not_typed.get(&self.state.session_id))
+            .is_none_or(|words| !words.iter().any(|words| held.contains(words.as_str())))
+    }
+
     /// Fills the message box for a button, with words nobody typed: an example, or a
     /// shortcut's name. After a press on a phone they are no draft, and what the phone
     /// sends next takes their place, unless the box held somebody's words before.

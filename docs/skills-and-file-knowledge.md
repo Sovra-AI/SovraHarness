@@ -180,7 +180,9 @@ start. `load_skill` neither lists it nor returns its steps or its files, except 
 files in the message in which you picked it. If the AI asks for it by name, it is
 told that you start this skill with its shortcut, so that it can tell you. Nor can it
 start the skill through a [scheduled task](schedules.md#use-a-skill-in-a-task) unless
-you named the skill in your message. In Code the same skill is used only in a request in
+you typed the skill's name yourself in your last three messages of that chat. Words the
+AI wrote for a button, a place on a map or a choice start and name no skill when you
+press them. In Code the same skill is used only in a request in
 which you name it with `@` yourself. A skill you switch off is not used there at all.
 Some built-in
 skills are also left out of the list above, but only to keep the list short: the AI

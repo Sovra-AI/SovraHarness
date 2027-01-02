@@ -5,9 +5,10 @@
   switch off, skills added from someone in your group, and Code, where you name the
   skill with `@`. Turn the switch on for a skill that Sovra may use by itself.
 - **The AI cannot start such a skill through a task.** It can no longer put the skill in
-  a scheduled task, or run or resume a task that begins with it, unless you named the
-  skill in your message. It asks you to do that on the **Schedules** page. Your own
-  tasks keep running.
+  a scheduled task, or run or resume a task that begins with it, unless you typed the
+  skill's name in one of your last three messages of that chat. So it can ask "What
+  time?" first. It asks you to do the rest on the **Schedules** page. Your own tasks
+  keep running.
 - **Words the AI wrote start no skill when you press them.** The AI chooses the names of
   places on a map and in the list under it, and the words on buttons and choices. One
   written like a shortcut could start a skill. It is now sent without the `/`, also when

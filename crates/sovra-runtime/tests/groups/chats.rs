@@ -24,6 +24,8 @@ use sovra_runtime::ModelsConfig;
 
 #[path = "chats/marks.rs"]
 mod marks;
+#[path = "chats/named_before.rs"]
+mod named_before;
 #[path = "chats/task_words.rs"]
 mod task_words;
 #[path = "chats/two_places.rs"]

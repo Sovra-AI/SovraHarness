@@ -210,6 +210,8 @@ pub struct Shell {
     pub(crate) pending_composer_text: Option<String>,
     /// What a press on a phone put into each chat's message box. Nobody typed it.
     pub(crate) phone_words: crate::phone_words::PhoneWords,
+    /// What Sovra put into each chat's message box that somebody else or the AI wrote.
+    pub(crate) not_typed: std::collections::HashMap<String, Vec<String>>,
     /// What the message waits for that was sent last, when it waits.
     message_waits: Option<sovra_core::MessageWaits>,
     /// What was said of the last request that was taken ([`Self::say_taken`]).
@@ -432,6 +434,7 @@ impl Shell {
                     // Until a restored draft is drawn, the box holds another chat's text.
                     if shell.pending_composer_text.is_none() {
                         shell.phone_words.changed(&shell.state.session_id, &held);
+                        shell.keep_not_typed(&held);
                     }
                     let writing = !held.is_empty();
                     if writing {
@@ -2171,6 +2174,7 @@ impl Shell {
             text_drafts: std::collections::HashMap::new(),
             pending_composer_text: None,
             phone_words: crate::phone_words::PhoneWords::default(),
+            not_typed: std::collections::HashMap::new(),
             message_waits: None,
             taken: None,
             draft_stays: None,
@@ -3399,7 +3403,26 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// Sends what the person wrote in the message box.
     pub fn submit_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.the_box_is_typed(cx);
+        self.submit_the_box(typed, window, cx);
+    }
+
+    /// Sends what the message box holds. `typed` says whether the person wrote it there:
+    /// only such a message can name a skill they keep for themselves.
+    pub(crate) fn submit_the_box(
+        &mut self,
+        typed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.state.typing(typed);
+        self.carry_out_the_box(window, cx);
+        self.state.typing(before);
+    }
+
+    fn carry_out_the_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
         if self.accept_project_suggestion(window, cx) {
             return;
@@ -3979,7 +4002,10 @@ impl Shell {
         let held = self.state.messages.len() + self.state.queued_prompts.len();
         self.message_waits = None;
         self.taken = None;
-        self.submit_composer(window, cx);
+        // A phone sends the name of a place as a message when it is pressed there.
+        let pressed =
+            sovra_core::remote_control::activity::names_a_place(text, &self.state.messages);
+        self.submit_the_box(!pressed, window, cx);
         let waits = self.message_waits.take();
         let said: Vec<String> = (self.taken.take().into_iter())
             .chain(waits.map(|waits| waits.words().to_owned()))
@@ -4653,6 +4679,7 @@ impl Shell {
     pub(crate) fn forget_draft_of(&mut self, session_id: &str) {
         self.text_drafts.remove(session_id);
         self.phone_words.forget(session_id);
+        self.not_typed.remove(session_id);
     }
 
     /// Remembers the unsent text of `session_id` (the conversation being left).
@@ -4727,6 +4754,7 @@ impl Shell {
     /// it must not lose it either: the waiting messages go back into the box.
     pub fn stop_generating(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let waiting = self.state.queued_prompts.clone();
+        let not_typed = self.state.waiting_not_typed();
         self.interrupt_active_session(cx);
         if waiting.is_empty() {
             return;
@@ -4737,6 +4765,7 @@ impl Shell {
             parts.push(typed);
         }
         self.fill_composer_draft(&parts.join("\n\n"), window, cx);
+        self.put_not_typed(not_typed);
     }
 
     pub fn set_history_filter(&mut self, filter: ChatHistoryFilter, cx: &mut Context<Self>) {

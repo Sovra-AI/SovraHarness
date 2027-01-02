@@ -414,7 +414,7 @@ impl Shell {
         self.pending_composer_text = None;
         self.clear_composer(window, cx);
         self.stage_skill(&command, prompt, window, cx);
-        self.submit_composer(window, cx);
+        self.submit_the_box(false, window, cx);
         if !writing.trim().is_empty()
             && self.state.session_id == chat
             && self.composer_input.read(cx).value().is_empty()
