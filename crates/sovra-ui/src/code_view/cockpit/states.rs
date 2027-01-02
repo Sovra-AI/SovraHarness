@@ -6,7 +6,7 @@ use super::card::{Parts, more_after_words, not_yet, sentence};
 use super::*;
 use crate::code_view::agents::OwnCopy;
 use crate::design::FitsPane as _;
-use gpui_kit::component::button::ButtonVariants;
+use gpui_kit::component::button::{ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::input::Input as Field;
 use sovra_core::code::cockpit::{CopyState, NOT_SAVED, Save};
 use sovra_core::code::plain;
@@ -118,12 +118,28 @@ impl CodeView {
                 }
             })
             .gap(t.space.small);
+        // A choice under the pointer takes the colour of a chosen one, as drawn.
+        let (ground, chosen, ink) = (
+            cx.theme().button,
+            cx.theme().button_active,
+            cx.theme().foreground,
+        );
         for (index, option) in question.options.iter().enumerate() {
             let (session_id, call, name) =
                 (front.id.clone(), call_id.to_owned(), front.name.clone());
             let label = option.label.clone();
             choices = choices.child(
                 design::button(format!("code-cockpit-choice-{}", index + 1), "", cx)
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .color(ground)
+                            .foreground(ink)
+                            .hover(chosen)
+                            .active(chosen.blend(ink.alpha(0.1))),
+                    )
+                    // The toolkit thins a colour of our own at rest, so the ground
+                    // is given again.
+                    .bg(ground)
                     .h_auto()
                     .w_full()
                     .min_w_0()
@@ -550,7 +566,7 @@ impl CodeView {
                 div()
                     .flex_shrink_0()
                     .sovra_text(TextRole::Small, cx)
-                    .text_color(t.text_secondary)
+                    .text_color(cx.theme().muted_foreground)
                     .child("Saves as"),
             )
             .child(

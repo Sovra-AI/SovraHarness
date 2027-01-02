@@ -8,9 +8,11 @@ use sovra_core::code::cockpit::{Context as Said, GoalLine, waited};
 const NO_GOAL: &str = "No goal yet. Give it something to do.";
 
 /// The state pill in words: "Needs you · waiting 4 min", or without a time when
-/// none was measured in this run.
-fn pill_words(focus: &Focus) -> String {
-    match focus.pill {
+/// none was measured in this run. Where the page is narrow (`short`) it is the
+/// drawing's short form, "Needs you · 4 min".
+fn pill_words(pill: (&str, Option<u32>), short: bool) -> String {
+    match pill {
+        (words, Some(minutes)) if short => format!("{words} · {}", waited(minutes)),
         (words, Some(minutes)) => format!("{words} · waiting {}", waited(minutes)),
         (words, None) => words.to_owned(),
     }
@@ -68,11 +70,15 @@ impl CodeView {
                             .min_w_0()
                             .truncate()
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .text_color(t.text_secondary)
+                            .text_color(cx.theme().muted_foreground)
                             .child(format!(" · {model}"))
                     })),
             )
-            .child(Self::cockpit_pill(front, cx))
+            .child(Self::cockpit_pill(
+                front,
+                self.cockpit.width < design::WidthClass::Expanded,
+                cx,
+            ))
             .child(Self::cockpit_place(focus, cx));
         let goal = focus.goal.text().unwrap_or(NO_GOAL).to_owned();
         let mut words =
@@ -153,7 +159,7 @@ impl CodeView {
                 "In front: {} in {}. {}",
                 focus.who,
                 focus.place.name,
-                pill_words(focus)
+                pill_words(focus.pill, false)
             ))
             .w_full()
             .min_w_0()
@@ -164,15 +170,17 @@ impl CodeView {
     }
 
     /// How it stands, and for how long it has waited.
-    fn cockpit_pill(front: &Front, cx: &App) -> AnyElement {
+    fn cockpit_pill(front: &Front, short: bool, cx: &App) -> AnyElement {
         // The shape before the words says the state; its colour is not the only sign.
         design::tone_pill(
             "code-cockpit-pill",
             design::Standing::of(front.seat.need, front.seat.state),
-            pill_words(&front.focus),
+            pill_words(front.focus.pill, short),
             None,
             cx,
         )
+        // Read aloud in full at every width.
+        .aria_label(pill_words(front.focus.pill, false))
         .into_any_element()
     }
 
@@ -219,6 +227,7 @@ impl CodeView {
                     .truncate()
                     .sovra_text(TextRole::Fine, cx)
                     .font_family(cx.theme().mono_font_family.clone())
+                    .text_color(cx.theme().muted_foreground)
                     .child(branch)
             }))
             .into_any_element()
@@ -260,7 +269,7 @@ impl CodeView {
                     .w(t.cockpit.label_width)
                     .flex_shrink_0()
                     .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
+                    .text_color(cx.theme().muted_foreground)
                     .child(name),
             )
             .child(
@@ -305,7 +314,7 @@ impl CodeView {
                     .aria_label(words.clone())
                     .flex_shrink_0()
                     .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
+                    .text_color(cx.theme().muted_foreground)
                     .child(words)
                     .into_any_element()
             }
@@ -316,7 +325,7 @@ impl CodeView {
                 .aria_label("Nobody is waiting")
                 .flex_shrink_0()
                 .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
+                .text_color(cx.theme().muted_foreground)
                 .child("Nobody is waiting")
                 .into_any_element(),
             // It does not wait itself, and others do: the way back to them.
@@ -426,5 +435,25 @@ impl CodeView {
                     .on_click(cx.listener(|view, _, _, cx| view.show_agents(cx))),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pill_words;
+
+    #[test]
+    fn the_pill_says_how_long_in_full_and_shorter_where_the_page_is_narrow() {
+        assert_eq!(
+            pill_words(("Needs you", Some(4)), false),
+            "Needs you · waiting 4 min"
+        );
+        assert_eq!(
+            pill_words(("Needs you", Some(4)), true),
+            "Needs you · 4 min"
+        );
+        // No time was measured: the state alone, at every width.
+        assert_eq!(pill_words(("Working", None), false), "Working");
+        assert_eq!(pill_words(("Working", None), true), "Working");
     }
 }
